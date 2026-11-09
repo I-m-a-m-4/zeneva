@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useFirestore } from '@/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { DEFAULT_PROMO_CONFIG, THEME_STYLES } from '@/lib/promo-toast';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import { isTauriEnv } from '@/lib/native-notifications';
 import type { PromoToastConfig } from '@/types';
 
@@ -97,7 +98,7 @@ export function PromoToastWindow() {
 
     if (typeof window !== 'undefined' && config.id) {
       const storageKey = `zeneva_promo_dismissed_${config.id}`;
-      localStorage.setItem(storageKey, Date.now().toString());
+      safeSetLocalStorage(storageKey, Date.now().toString());
     }
   };
 

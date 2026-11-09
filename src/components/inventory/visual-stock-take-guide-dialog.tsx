@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import {
   Camera,
   Sparkles,
@@ -35,9 +36,9 @@ export function VisualStockTakeGuideDialog({
 
   const handleDismiss = () => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('zeneva_seen_stocktake_guide', 'true');
+      safeSetLocalStorage('zeneva_seen_stocktake_guide', 'true');
       if (dontShowAgain) {
-        localStorage.setItem('zeneva_never_show_stocktake_guide', 'true');
+        safeSetLocalStorage('zeneva_never_show_stocktake_guide', 'true');
       }
     }
     onOpenChange(false);

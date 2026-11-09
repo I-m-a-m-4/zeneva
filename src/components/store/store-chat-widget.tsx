@@ -21,6 +21,7 @@ import { MessageSquare, X, Send, User, Phone, Package, ChevronDown } from 'lucid
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import Image from 'next/image';
 
 interface StoreChatWidgetProps {
@@ -135,7 +136,7 @@ export default function StoreChatWidget({ businessId, businessName, primaryColor
         e.preventDefault();
         if (!customerName.trim() || !firestore || !businessId) return;
 
-        localStorage.setItem(
+        safeSetLocalStorage(
             'zeneva_store_customer_info',
             JSON.stringify({ name: customerName.trim(), phone: customerPhone.trim() })
         );
@@ -158,7 +159,7 @@ export default function StoreChatWidget({ businessId, businessName, primaryColor
                 });
 
                 setConversationId(newConvoRef.id);
-                localStorage.setItem(`zeneva_store_convo_${businessId}`, newConvoRef.id);
+                safeSetLocalStorage(`zeneva_store_convo_${businessId}`, newConvoRef.id);
 
                 // Add welcome message from system
                 const messagesRef = collection(

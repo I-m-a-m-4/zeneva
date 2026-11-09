@@ -8,6 +8,7 @@ import { useFirestore } from '@/firebase';
 import { collection, query, where, onSnapshot, orderBy, limit } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import { AppConfig } from '@/lib/config';
 
 export interface FeatureUpdate {
@@ -122,7 +123,7 @@ export function FeatureUpdateModal() {
     const dismissed = localStorage.getItem(`dismissed_update_${updateId}`);
     if (!dismissed) {
       // Mark as shown immediately so it NEVER pops up a second time on reload/navigation
-      localStorage.setItem(`dismissed_update_${updateId}`, 'true');
+      safeSetLocalStorage(`dismissed_update_${updateId}`, 'true');
       const timer = setTimeout(() => {
         setIsOpen(true);
       }, 1000);
@@ -132,7 +133,7 @@ export function FeatureUpdateModal() {
 
   const handleDismiss = () => {
     if (typeof window !== 'undefined' && update?.id) {
-      localStorage.setItem(`dismissed_update_${update.id}`, 'true');
+      safeSetLocalStorage(`dismissed_update_${update.id}`, 'true');
     }
     setIsOpen(false);
   };

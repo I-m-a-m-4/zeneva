@@ -39,6 +39,8 @@ next-env.d.ts
 
 .genkit/*
 .env*
+# The example file lists key names only, never values, and needs to stay in the repo.
+!.env.example
 
 # firebase
 firebase-debug.log

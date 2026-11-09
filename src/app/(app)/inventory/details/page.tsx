@@ -475,6 +475,11 @@ function EditProductContent() {
                     actorId: log.actorId || log.userId || '',
                     referenceId: rawReceiptMatch || log.id,
                     receiptRef: rawReceiptMatch,
+                    // The audit stores the receipt document UUID, which never matches
+                    // the display number in `reason`; keep it so a journal row for the
+                    // same sale can be recognised regardless of how far apart the
+                    // backdated business date and the write time are.
+                    receiptIdRaw: (details.receiptId || log.receiptId || '').toString().toLowerCase() || null,
                     _isLegacy: true,
                     _isAuditSale: log.action === 'product.sale' || (details.reason && String(details.reason).toLowerCase().includes('sold in sale'))
                 };
@@ -525,6 +530,12 @@ function EditProductContent() {
                 // that matches an existing inventory transaction MUST be discarded to prevent duplicate display and balance decay.
                 if (l._isAuditSale) {
                     if (l.receiptRef && txReceiptIds.has(l.receiptRef)) return false;
+                    // Same sale, two records: the audit is the booking copy of a
+                    // journal row (backfill, or a queued sale replayed several
+                    // times). The 24-hour quantity heuristic below cannot see this
+                    // when the sale is dated days before it was written, so match
+                    // the receipt UUID the journal carries directly.
+                    if (l.receiptIdRaw && txReceiptIds.has(l.receiptIdRaw)) return false;
                     const legacySec = toSec(l.date);
                     const matchingTx = deduplicatedTxLogs.some((tx: any) => {
                         if (tx.productId && tx.productId !== l.productId) return false;

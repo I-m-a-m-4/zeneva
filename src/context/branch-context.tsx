@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { collection, query, where, getDocs, orderBy, getDoc, doc } from 'firebase/firestore';
 import { useFirestore, useUser } from '@/firebase';
 import { withFirestoreRetry, isOfflineError } from '@/firebase/retry';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import type { Branch } from '@/types';
 import { useToast } from '@/hooks/use-toast';
 
@@ -120,7 +121,7 @@ export function BranchProvider({ children }: { children: ReactNode }) {
         
         if (businessId) {
           if (typeof window !== 'undefined') {
-            localStorage.setItem(cacheKey, businessId);
+            safeSetLocalStorage(cacheKey, businessId);
           }
 
           const branchesQuery = query(

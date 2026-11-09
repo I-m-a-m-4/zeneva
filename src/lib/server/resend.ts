@@ -2,6 +2,7 @@ import { Resend } from 'resend';
 import { adminFirestore } from '@/firebase/admin';
 import { v4 as uuidv4 } from 'uuid';
 import { UNSUBSCRIBE_TOKEN, wrapTransactionalEmail } from '@/lib/email-templates';
+import { isEmailSuppressed } from './suppression';
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'https://zeneva.space';
 
@@ -34,6 +35,11 @@ export interface EmailParams {
   wrap?: boolean;
   /** Behavioural segment this send targeted, for campaign reporting. */
   segment?: string;
+  /**
+   * Plain-text alternative part. Resend sends HTML-only when this is absent,
+   * which reads as bulk mail to spam filters — cold outreach in particular.
+   */
+  text?: string;
 }
 
 /**
@@ -126,9 +132,13 @@ export async function sendEmail(params: EmailParams & { behaviorContext?: any })
   }
 
   // Before the log document is created, so a refused send leaves no row to skew
-  // the campaign's open rate.
-  if (params.type === 'marketing' && (await hasOptedOutOfMarketing(params.to))) {
-    throw new MarketingOptOutError(params.to);
+  // the campaign's open rate. Two independent sources of truth: the address-level
+  // suppression list (covers cold prospects who never had an account) and the
+  // legacy per-user flag.
+  if (params.type === 'marketing') {
+    if ((await isEmailSuppressed(params.to)) || (await hasOptedOutOfMarketing(params.to))) {
+      throw new MarketingOptOutError(params.to);
+    }
   }
 
   const trackId = uuidv4();
@@ -136,6 +146,18 @@ export async function sendEmail(params: EmailParams & { behaviorContext?: any })
   // 1. Brand it (fragments only) and stamp in the tracking pixel + unsubscribe URL
   const shell = params.wrap === false ? params.body : wrapInTemplate(params.body);
   const htmlWithBranding = injectTracking(shell, trackId);
+
+  // The plain-text alternative carries the same opt-out. Only the HTML part is
+  // passed through injectTracking, so without this the text part shipped the
+  // literal placeholder — or, for custom bodies, no unsubscribe line at all.
+  const unsubscribeUrl = `${BASE_URL}/api/unsubscribe?tid=${trackId}`;
+  const resolvedText = params.text ? params.text.split(UNSUBSCRIBE_TOKEN).join(unsubscribeUrl) : undefined;
+  // An operator-written marketing body has no placeholder, so add the opt-out
+  // line explicitly rather than relying on the HTML footer alone.
+  const textBody =
+    params.type === 'marketing' && resolvedText && !resolvedText.includes('/api/unsubscribe')
+      ? `${resolvedText}\n\nUnsubscribe: ${unsubscribeUrl}`
+      : resolvedText;
 
   // 2. Create Log document in Firestore with Behavioral Intelligence
   await adminFirestore.collection('follow_up_logs').doc(trackId).set({
@@ -182,6 +204,7 @@ export async function sendEmail(params: EmailParams & { behaviorContext?: any })
       replyTo: params.replyTo || 'hello@zeneva.space',
       subject: params.subject,
       html: htmlWithBranding,
+      ...(textBody ? { text: textBody } : {}),
       ...(listHeaders ? { headers: listHeaders } : {}),
     });
 

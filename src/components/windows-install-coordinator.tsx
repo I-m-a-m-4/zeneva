@@ -6,6 +6,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { exit } from '@tauri-apps/plugin-process';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import { ArrowUpRight, Loader2, ShoppingBag, X } from 'lucide-react';
 
 type StoreAppInfo = {
@@ -137,7 +138,7 @@ export function WindowsInstallCoordinator() {
 
   const handleOptOut = () => {
     if (notice?.kind === 'remove-store') {
-      localStorage.setItem(KEEP_KEY, notice.storeApp.packageFullName);
+      safeSetLocalStorage(KEEP_KEY, notice.storeApp.packageFullName);
     }
     setNotice(null);
     setPhase('hidden');

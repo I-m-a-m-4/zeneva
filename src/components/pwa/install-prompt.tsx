@@ -12,6 +12,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { usePWA } from '@/context/pwa-context';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 
 export default function InstallPrompt() {
     const { promptInstall, isInstallable, isAppInstalled } = usePWA();
@@ -47,7 +48,7 @@ export default function InstallPrompt() {
 
     const handleDismiss = () => {
         setShowInstallModal(false);
-        localStorage.setItem('pwa-prompt-dismissed', 'true');
+        safeSetLocalStorage('pwa-prompt-dismissed', 'true');
     };
 
     if (!showInstallModal) return null;

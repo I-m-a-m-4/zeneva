@@ -94,18 +94,22 @@ export default function DailyCustomerRetentionChart({ receipts, customers }: Dai
         });
     }, [receipts, customers, timeRange]);
 
+    // Literal values on purpose. ChartContainer injects these as `--color-*`
+    // custom properties, and every other report chart also passes an inline
+    // fallback to `var()` — this one did not, so a desktop build where the
+    // injected <style> is not applied painted all three series black.
     const chartConfig = {
         New: {
             label: "New Customers",
-            color: "hsl(var(--chart-1))",
+            color: "#f47125",
         },
         Returning: {
             label: "Returning Customers",
-            color: "hsl(var(--chart-2))",
+            color: "#fb9851",
         },
         WalkIn: {
             label: "Walk-ins (Unregistered)",
-            color: "hsl(var(--chart-3))",
+            color: "#cf4517",
         }
     };
 
@@ -153,9 +157,9 @@ export default function DailyCustomerRetentionChart({ receipts, customers }: Dai
                                     />
                                     <ChartTooltip content={<ChartTooltipContent />} />
                                     <Legend wrapperStyle={{ paddingTop: '20px', fontSize: '12px' }} />
-                                    <Bar dataKey="Returning" stackId="a" fill="var(--color-Returning)" radius={[0, 0, 4, 4]} />
-                                    <Bar dataKey="New" stackId="a" fill="var(--color-New)" />
-                                    <Bar dataKey="WalkIn" stackId="a" fill="var(--color-WalkIn)" radius={[4, 4, 0, 0]} />
+                                    <Bar dataKey="Returning" stackId="a" fill="var(--color-Returning, #fb9851)" radius={[0, 0, 4, 4]} />
+                                    <Bar dataKey="New" stackId="a" fill="var(--color-New, #f47125)" />
+                                    <Bar dataKey="WalkIn" stackId="a" fill="var(--color-WalkIn, #cf4517)" radius={[4, 4, 0, 0]} />
                                 </BarChart>
                             </ResponsiveContainer>
                         </ChartContainer>

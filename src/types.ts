@@ -574,6 +574,7 @@ export interface BusinessInstance {
         paymentBankCode?: string;
         paymentInstructions?: string;
         paystackSubaccount?: string;
+        paystackSubaccountCode?: string;
         usdToNgnRate?: number;
         vendorPolicyEnabled?: boolean;
         vendorPolicyText?: string;

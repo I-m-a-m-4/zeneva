@@ -8,6 +8,21 @@ import { usePOS } from '@/context/pos-context';
 
 let posthogInitialized = false;
 
+// Exceptions that are already classified as non-actionable noise in-app
+// (see NOISE_PATTERNS / isSurfaceableError in src/lib/error-logger.ts).
+// Firestore's persistent cache throws INTERNAL ASSERTION when a stale tab on
+// an old service-worker chunk shares its IndexedDB with the new build, the
+// old tab then refuses the (newer) database version, and the ServiceWorker
+// registration aborts for the same stale-chunk reason. None of these are
+// fixable from a stack trace — the SDK recovers by itself — but they
+// dominate the weekly exception digest and crowd out real issues.
+const POSTHOG_EXCEPTION_NOISE = [
+  'INTERNAL ASSERTION FAILED',
+  'refusing to open IndexedDB',
+  'Failed to register a ServiceWorker',
+  'ResizeObserver loop completed with undelivered notifications',
+];
+
 function initPostHog() {
   if (posthogInitialized || typeof window === 'undefined') return;
 
@@ -28,6 +43,18 @@ function initPostHog() {
       capture_pageview: false, // captured manually via PostHogPageView to support SPA Next.js routing
       capture_pageleave: true,
       autocapture: true,
+      before_send: (event) => {
+        if (event.event === '$exception') {
+          const props = event.properties ?? {};
+          const haystack = Object.values(props)
+            .filter((v): v is string => typeof v === 'string')
+            .join('\n');
+          if (POSTHOG_EXCEPTION_NOISE.some((p) => haystack.includes(p))) {
+            return null;
+          }
+        }
+        return event;
+      },
       session_recording: {
         maskAllInputs: true,
         maskTextSelector: '.sensitive-data',

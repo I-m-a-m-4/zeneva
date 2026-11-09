@@ -1,4 +1,5 @@
 import { UNSUBSCRIBE_TOKEN } from '@/lib/email-templates';
+import { escapeHtml, sanitizeSubject } from './outreach-copy';
 
 export interface RetailOutreachEmailData {
   businessName: string;
@@ -9,32 +10,35 @@ export interface RetailOutreachEmailData {
 }
 
 export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { subject: string; html: string; text: string } {
-  const { businessName, category, recipientName, location = 'Nigeria' } = data;
-  const cleanName = recipientName ? recipientName.split(' ')[0] : 'there';
-  const displayBiz = businessName.split(/[-–|]/)[0].trim() || 'your retail storefront';
+  const { category, recipientName } = data;
+  const location = data.location || 'Nigeria';
+  // Every one of these values can originate from a scraped page title, so they
+  // are escaped before they reach the HTML body. A title containing markup must
+  // render as text, not become part of the document.
+  const rawName = recipientName ? recipientName.split(' ')[0] : 'there';
+  const rawBiz = data.businessName.split(/[-–|]/)[0].trim() || 'your retail storefront';
+  const cleanName = escapeHtml(rawName);
+  const displayBiz = escapeHtml(rawBiz);
+  const safeCategory = escapeHtml(category);
+  const safeLocation = escapeHtml(location);
 
-  let categoryHook = "high-volume customer checkouts and multi-staff inventory accuracy";
   let categoryPillar = "Lightning-fast barcode scanning and instant end-of-day sales reconciliation without server timeouts.";
 
+  const rawCategory = category;
   const lowerCat = category.toLowerCase();
   if (lowerCat.includes('electric') || lowerCat.includes('gadget') || lowerCat.includes('phone')) {
-    categoryHook = "tracking high-value electronics, warranty receipts, and protecting margins against inventory shrinkage";
-    categoryPillar = "Serial number tracking, variant matrices, and cashier accountability to eliminate phantom stock loss.";
+    categoryPillar = "Serial number tracking, variant matrices, and cashier-level audit trails when stock goes missing.";
   } else if (lowerCat.includes('supermarket') || lowerCat.includes('grocer') || lowerCat.includes('market')) {
-    categoryHook = "keeping checkout lanes moving when internet dips and matching physical shelf stock to sales";
     categoryPillar = "Ultra-fast offline cashier lanes that never freeze during network downtime, with instant thermal receipts.";
   } else if (lowerCat.includes('pharmacy') || lowerCat.includes('drug') || lowerCat.includes('health') || lowerCat.includes('chem')) {
-    categoryHook = "drug expiry tracking, supplier purchase reconciliation, and customer debt ledgers";
     categoryPillar = "Automated batch expiry reminders, supplier purchase tracking, and prescription debt accounting.";
   } else if (lowerCat.includes('cosmetic') || lowerCat.includes('skin') || lowerCat.includes('beauty')) {
-    categoryHook = "customer retention, WhatsApp receipt dispatch, and branch inventory transfers";
     categoryPillar = "Customer purchase history, digital WhatsApp receipts, and multi-branch inventory routing.";
   } else if (lowerCat.includes('fashion') || lowerCat.includes('boutique') || lowerCat.includes('cloth')) {
-    categoryHook = "size/color variant tracking, digital receipts, and customer debt records";
     categoryPillar = "SKU variant matrices (size, color, brand) with instant barcode label printing and debt tracking.";
   }
 
-  const subject = `Quick question regarding checkout & inventory speed at ${displayBiz}`;
+  const subject = sanitizeSubject(`Quick question regarding checkout & inventory speed at ${rawBiz}`);
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -65,14 +69,14 @@ export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { sub
           <span style="font-size: 20px;">🌌</span> ZENEVA RETAIL OS
         </div>
         <h1 style="margin: 16px 0 0; font-size: 22px; color: #0f172a; line-height: 1.3;">
-          Speed up cashier checkout and eliminate shelf stock discrepancies at ${displayBiz}.
+          Keep cashier checkout moving and match shelf stock to register sales at ${displayBiz}.
         </h1>
       </div>
 
       <div class="content">
         <p>Hi ${cleanName},</p>
 
-        <p>I came across ${displayBiz} while looking at high-performing retail businesses in ${location}.</p>
+        <p>I came across ${displayBiz} while looking at high-performing retail businesses in ${safeLocation}.</p>
 
         <p>From our work with growing storefronts across Nigeria, owners consistently tell us their two biggest day-to-day headaches are:</p>
 
@@ -89,7 +93,7 @@ export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { sub
             <div style="font-size: 14px; color: #475569;">Keep ringing up sales and printing thermal receipts even during full internet outages. Everything reconciles automatically once back online.</div>
           </div>
           <div class="feature-item">
-            <div class="feature-title">📦 Tailored for ${category}</div>
+            <div class="feature-title">📦 Tailored for ${safeCategory}</div>
             <div style="font-size: 14px; color: #475569;">${categoryPillar}</div>
           </div>
           <div class="feature-item">
@@ -98,11 +102,11 @@ export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { sub
           </div>
           <div class="feature-item" style="margin-bottom: 0;">
             <div class="feature-title">📸 AI Visual Stock Take</div>
-            <div style="font-size: 14px; color: #475569;">Scan physical shelves with your smartphone camera to audit in-store inventory counts in under 5 minutes.</div>
+            <div style="font-size: 14px; color: #475569;">Scan physical shelves with your smartphone camera to audit in-store inventory counts from your phone.</div>
           </div>
         </div>
 
-        <p>Store owners running Zeneva have reduced cashier checkout times by <strong>over 60%</strong> and virtually eliminated untracked inventory shrinkage.</p>
+        <p>Zeneva keeps the till selling when the network drops and puts stock, cash and receipts into one record you can reconcile at the end of the day.</p>
 
         <div style="text-align: center; margin: 28px 0 20px;">
           <a href="https://zeneva.space/sales/pos" class="btn-primary" target="_blank">
@@ -117,7 +121,7 @@ export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { sub
         <p style="margin-top: 28px;">
           Would you be open to a brief 5-minute video walkthrough or a trial on one of your checkout terminals this week? 
           Feel free to reply directly to this email or chat with our growth team on WhatsApp at 
-          <a href="https://wa.me/2348146049223?text=Hi%20Zeneva%2C%20I%20would%20like%20to%20learn%20more%20about%20the%20POS%20for%20${encodeURIComponent(displayBiz)}" style="color: #25D366; font-weight: 600; text-decoration: none;">+234 814 604 9223</a>.
+          <a href="https://wa.me/2348146049223?text=Hi%20Zeneva%2C%20I%20would%20like%20to%20learn%20more%20about%20the%20POS%20for%20${encodeURIComponent(rawBiz)}" style="color: #25D366; font-weight: 600; text-decoration: none;">+234 814 604 9223</a>.
         </p>
 
         <p style="margin-top: 24px; margin-bottom: 0;">
@@ -133,7 +137,7 @@ export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { sub
           Zeneva Retail Technologies • Victoria Island, Lagos, Nigeria
         </p>
         <p style="margin: 0;">
-          You received this message because ${displayBiz} operates in retail in ${location}.<br>
+          You received this message because ${displayBiz} operates in retail in ${safeLocation}.<br>
           If you prefer not to receive growth insights from us, you can <a href="${UNSUBSCRIBE_TOKEN}">unsubscribe here</a>.
         </p>
       </div>
@@ -142,17 +146,17 @@ export function generateRetailOutreachHtml(data: RetailOutreachEmailData): { sub
 </body>
 </html>`;
 
-  const text = `Hi ${cleanName},
+  const text = `Hi ${rawName},
 
-I came across ${displayBiz} while looking at high-performing retail businesses in ${location}.
+I came across ${rawBiz} while looking at high-performing retail businesses in ${location}.
 
 From our work with growing storefronts across Nigeria, owners consistently tell us their two biggest day-to-day headaches are:
 1. Cashier lanes freezing or slowing down whenever the internet connection fluctuates.
 2. Discrepancies at the end of the month between physical stock on shelves and recorded register sales.
 
-We engineered Zeneva (zeneva.space) specifically to solve this for ${displayBiz}:
+We engineered Zeneva (zeneva.space) specifically to solve this for ${rawBiz}:
 - 100% Offline-First Cashier Lanes: Keep ringing up sales and printing thermal receipts even during full internet outages.
-- Tailored for ${category}: ${categoryPillar}
+- Tailored for ${rawCategory}: ${categoryPillar}
 - Loss Prevention Forensics: Instant anomaly audits on cashier voids and cash drawer discrepancies.
 - AI Visual Stock Take: Scan physical shelves with your smartphone camera to audit in-store inventory counts.
 

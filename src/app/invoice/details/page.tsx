@@ -47,6 +47,10 @@ function InvoiceContent() {
     const currencySymbol = business?.settings?.currency ? CURRENCY_SYMBOLS[business.settings.currency] : '₦';
 
     const receiptContentRef = useRef<HTMLDivElement>(null);
+    // The viewport-height scroll wrapper around the document. The document
+    // itself stays full-height inside it (that is what PDF capture and print
+    // render), so before capturing we temporarily unclip the wrapper.
+    const receiptScrollerRef = useRef<HTMLDivElement>(null);
     const [mounted, setMounted] = React.useState(false);
 
     React.useEffect(() => {
@@ -92,21 +96,33 @@ function InvoiceContent() {
             const html2canvas = (await import('html2canvas')).default;
             const { jsPDF } = await import('jspdf');
 
-            const canvas = await html2canvas(receiptContentRef.current, {
-                scale: 2,
-                useCORS: true,
-                logging: false,
-                backgroundColor: '#ffffff'
-            });
-            const imgData = canvas.toDataURL('image/png');
-            const pdf = new jsPDF({
-                orientation: 'p',
-                unit: 'px',
-                format: [canvas.width, canvas.height]
-            });
-            pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
-            pdf.save(`invoice-${invoice.id.substring(0, 8)}.pdf`);
-            toast({ title: "Download Started", description: "Invoice has been generated.", variant: 'success' });
+            const scroller = receiptScrollerRef.current;
+            const prevCss = scroller ? scroller.style.cssText : null;
+            if (scroller) {
+                // Unclip the scroll wrapper so the capture spans the whole
+                // document, not just the slice visible in the preview.
+                scroller.style.maxHeight = 'none';
+                scroller.style.overflow = 'visible';
+            }
+            try {
+                const canvas = await html2canvas(receiptContentRef.current, {
+                    scale: 2,
+                    useCORS: true,
+                    logging: false,
+                    backgroundColor: '#ffffff'
+                });
+                const imgData = canvas.toDataURL('image/png');
+                const pdf = new jsPDF({
+                    orientation: 'p',
+                    unit: 'px',
+                    format: [canvas.width, canvas.height]
+                });
+                pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+                pdf.save(`invoice-${invoice.id.substring(0, 8)}.pdf`);
+                toast({ title: "Download Started", description: "Invoice has been generated.", variant: 'success' });
+            } finally {
+                if (scroller && prevCss !== null) scroller.style.cssText = prevCss;
+            }
         }
     };
 
@@ -265,8 +281,13 @@ function InvoiceContent() {
                 </div>
             )}
 
-            <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden">
-                <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+            <div
+                ref={receiptScrollerRef}
+                className="invoice-preview-scroll max-h-[calc(100vh-280px)] overflow-y-auto"
+            >
+                <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden">
+                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+                </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3 no-print">

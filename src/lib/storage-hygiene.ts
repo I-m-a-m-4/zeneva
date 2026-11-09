@@ -7,6 +7,40 @@
  * or SQLite, never in localStorage.
  */
 
+/**
+ * Drop-in replacement for `localStorage.setItem` that cannot throw.
+ *
+ * Any write can hit QuotaExceededError once the ~5MB mobile quota is full —
+ * even a 12-byte timestamp — and an uncaught throw from a click handler is
+ * exactly what lands in the exception tracker. On quota failure, purge the
+ * recoverable bloat once and retry; if the store is still full, warn and
+ * drop the write. Every current caller's value is re-creatable, so a dropped
+ * write degrades a preference, never data (the write-ahead queue keeps its
+ * own IndexedDB fallback and is not routed through here).
+ */
+export function safeSetLocalStorage(key: string, value: string): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err: any) {
+    const isQuota =
+      err?.name === 'QuotaExceededError' || err?.code === 22 || err?.number === 0x8007000E;
+    if (!isQuota) {
+      console.warn(`safeSetLocalStorage: blocked write for "${key}":`, err);
+      return false;
+    }
+    purgeBloatedLocalStorage();
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      console.warn(`safeSetLocalStorage: quota still full after purge; dropped write for "${key}"`);
+      return false;
+    }
+  }
+}
+
 export function purgeBloatedLocalStorage(): boolean {
   if (typeof window === 'undefined' || !window.localStorage) return false;
 

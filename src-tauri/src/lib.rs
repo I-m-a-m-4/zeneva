@@ -81,8 +81,19 @@ fn run_powershell(script: &str) -> Result<String, String> {
 /// Reports the Store copy only when it exists for the current user. A missing
 /// package and a PowerShell failure both return `None`: this is a convenience
 /// check, never a reason to block startup.
+///
+/// Async on purpose: a synchronous command runs on the main thread, and
+/// `Get-AppxPackage` takes seconds on a busy machine, freezing the window on
+/// every launch.
 #[tauri::command]
-fn store_app_status() -> Option<StoreAppInfo> {
+async fn store_app_status() -> Option<StoreAppInfo> {
+    tauri::async_runtime::spawn_blocking(store_app_status_blocking)
+        .await
+        .ok()
+        .flatten()
+}
+
+fn store_app_status_blocking() -> Option<StoreAppInfo> {
     #[cfg(target_os = "windows")]
     {
         let script = format!(
@@ -119,7 +130,13 @@ fn store_app_status() -> Option<StoreAppInfo> {
 /// never reached Firestore can still be recovered. The copy is best-effort: it
 /// must never block the removal the user asked for.
 #[tauri::command]
-fn remove_store_app(package_full_name: String) -> Result<(), String> {
+async fn remove_store_app(package_full_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || remove_store_app_blocking(package_full_name))
+        .await
+        .unwrap_or_else(|e| Err(format!("Removal task failed: {e}")))
+}
+
+fn remove_store_app_blocking(package_full_name: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let is_expected_package = package_full_name
@@ -177,8 +194,18 @@ struct StandaloneInstall {
 /// Finds the auto-updating NSIS install of this same product. The Store package
 /// uses it to hand the user over instead of letting them keep working in a
 /// copy that only Microsoft can update.
+///
+/// Async for the same reason as `store_app_status`: this shells out to
+/// PowerShell and must never run on the main thread.
 #[tauri::command]
-fn standalone_install_status() -> Option<StandaloneInstall> {
+async fn standalone_install_status() -> Option<StandaloneInstall> {
+    tauri::async_runtime::spawn_blocking(standalone_install_status_blocking)
+        .await
+        .ok()
+        .flatten()
+}
+
+fn standalone_install_status_blocking() -> Option<StandaloneInstall> {
     #[cfg(target_os = "windows")]
     {
         let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \

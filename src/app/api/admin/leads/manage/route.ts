@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSuperAdmin } from '@/actions/admin-guard';
-import { adminFirestore } from '@/firebase/admin';
-import { FieldValue } from 'firebase-admin/firestore';
+import { leadDocId, listLeads, saveLead, updateLeadNotes, updateLeadStatus, type LeadStatus } from '@/lib/server/leads-store';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -16,6 +16,11 @@ export async function OPTIONS() {
   return NextResponse.json({}, { headers: corsHeaders });
 }
 
+function failureStatus(message: string): number {
+  if (/not authorized|server not configured/i.test(message)) return 401;
+  return 500;
+}
+
 function extractToken(req: NextRequest): string | undefined {
   const authHeader = req.headers.get('Authorization') || req.headers.get('authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
@@ -26,86 +31,90 @@ function extractToken(req: NextRequest): string | undefined {
   return undefined;
 }
 
-// GET: List saved leads from admin_leads
+// GET: list leads. Default scope is the CRM (everything except raw discovery).
 export async function GET(req: NextRequest) {
   try {
     const token = extractToken(req);
     await requireSuperAdmin(token);
 
-    if (!adminFirestore) {
-      return NextResponse.json({ ok: false, error: 'Database uninitialized' }, { status: 500, headers: corsHeaders });
-    }
+    const scope = req.nextUrl.searchParams.get('scope') || 'crm';
+    const leads = await listLeads({ includeDiscovered: scope === 'all', limit: 200 });
 
-    const snapshot = await adminFirestore
-      .collection('admin_leads')
-      .orderBy('createdAt', 'desc')
-      .limit(100)
-      .get();
-
-    const leads = snapshot.docs.map((doc: any) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
-
-    return NextResponse.json({ ok: true, leads }, { status: 200, headers: corsHeaders });
+    return NextResponse.json({ ok: true, scope, leads }, { status: 200, headers: corsHeaders });
   } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: corsHeaders });
+    const message = error?.message || 'Failed to list leads.';
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: failureStatus(message), headers: corsHeaders },
+    );
   }
 }
 
-// POST: Save or bookmark a new lead
+// POST: save a discovered lead into the CRM. Upsert by domain, so saving the
+// same shop from two different searches produces one row, not a duplicate.
 export async function POST(req: NextRequest) {
   try {
     const token = extractToken(req);
     await requireSuperAdmin(token);
 
-    if (!adminFirestore) {
-      return NextResponse.json({ ok: false, error: 'Database uninitialized' }, { status: 500, headers: corsHeaders });
-    }
-
-    const lead = await req.json();
-    if (!lead || !lead.title) {
+    const lead = await req.json().catch(() => null);
+    if (!lead || typeof lead !== 'object' || (!lead.title && !lead.domain && !lead.url)) {
       return NextResponse.json({ ok: false, error: 'Invalid lead payload' }, { status: 400, headers: corsHeaders });
     }
 
-    const leadRef = adminFirestore.collection('admin_leads').doc();
-    await leadRef.set({
-      ...lead,
-      status: lead.status || 'new',
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    const expectedId = leadDocId(lead);
+    const saved = await saveLead(lead);
+    if (saved.id !== expectedId) {
+      console.warn('[leads/manage] upsert id mismatch', { expectedId, actualId: saved.id });
+    }
 
-    return NextResponse.json({ ok: true, id: leadRef.id }, { status: 200, headers: corsHeaders });
+    return NextResponse.json(
+      { ok: true, id: saved.id, status: saved.status, domain: lead.domain || null },
+      { status: 200, headers: corsHeaders },
+    );
   } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: corsHeaders });
+    const message = error?.message || 'Failed to save lead.';
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: failureStatus(message), headers: corsHeaders },
+    );
   }
 }
 
-// PUT: Update lead status or notes
+// PUT: move a lead through the state machine.
 export async function PUT(req: NextRequest) {
   try {
     const token = extractToken(req);
     await requireSuperAdmin(token);
 
-    if (!adminFirestore) {
-      return NextResponse.json({ ok: false, error: 'Database uninitialized' }, { status: 500, headers: corsHeaders });
-    }
-
-    const { id, status, notes } = await req.json();
+    const { id, status, notes } = await req.json().catch(() => ({}));
     if (!id) {
       return NextResponse.json({ ok: false, error: 'Missing lead ID' }, { status: 400, headers: corsHeaders });
     }
+    if (!status && notes === undefined) {
+      return NextResponse.json(
+        { ok: false, error: 'Provide a status, notes, or both.' },
+        { status: 400, headers: corsHeaders },
+      );
+    }
 
-    const leadRef = adminFirestore.collection('admin_leads').doc(id);
-    const updates: any = { updatedAt: FieldValue.serverTimestamp() };
-    if (status) updates.status = status;
-    if (notes !== undefined) updates.notes = notes;
+    const extra: Record<string, any> = {};
+    if (notes !== undefined) extra.notes = notes;
 
-    await leadRef.update(updates);
+    if (status) {
+      const updated = await updateLeadStatus(id, status as LeadStatus, extra);
+      return NextResponse.json({ ok: true, updated: true, status: updated.status }, { status: 200, headers: corsHeaders });
+    }
+
+    await updateLeadNotes(id, notes);
     return NextResponse.json({ ok: true, updated: true }, { status: 200, headers: corsHeaders });
   } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: corsHeaders });
+    const message = error?.message || 'Update failed';
+    const status = /not authorized|server not configured/i.test(message)
+      ? 401
+      : /cannot move|not found|Unknown lead status/i.test(message)
+        ? 409
+        : 500;
+    return NextResponse.json({ ok: false, error: message }, { status, headers: corsHeaders });
   }
 }
-

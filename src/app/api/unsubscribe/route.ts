@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminFirestore } from '@/firebase/admin';
+import { suppressEmail } from '@/lib/server/suppression';
 
 /**
  * Marketing opt-out, reached from the footer of a campaign email.
@@ -114,6 +115,15 @@ export async function POST(req: NextRequest) {
 
     const sentTo = String(logSnap.data()?.sentTo || '').trim();
     if (!sentTo) return done;
+
+    // The address-level suppression list is what actually stops mail. Most people
+    // who unsubscribe from outreach are cold prospects with no `users` document,
+    // so flagging accounts alone let the next batch mail them again.
+    await suppressEmail(sentTo, {
+      reason: 'unsubscribe',
+      source: 'unsubscribe',
+      detail: tid,
+    });
 
     // Flag every account on that address. One person may hold both an owner and a
     // staff account, and they unsubscribed the address, not one row of a table.

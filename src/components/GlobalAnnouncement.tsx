@@ -7,6 +7,7 @@ import { AlertTriangle, Info, Bell, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { SystemBroadcast } from '@/types';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 
 import { useRouter } from 'next/navigation';
 
@@ -58,7 +59,7 @@ export function GlobalAnnouncement() {
             e.stopPropagation();
         }
         if (broadcast) {
-            localStorage.setItem('dismissed_broadcast', broadcast.id);
+            safeSetLocalStorage('dismissed_broadcast', broadcast.id);
         }
         setIsVisible(false);
     };

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import { useFirestore } from '@/firebase';
 import { collection, doc, serverTimestamp, writeBatch, addDoc, updateDoc, increment } from 'firebase/firestore';
 import { Loader2, MessageSquare, MessageCircle, CreditCard, Building, Globe } from 'lucide-react';
@@ -300,11 +301,11 @@ export default function CheckoutDialog({ isOpen, onOpenChange }: CheckoutDialogP
             });
 
             // 5. Store customer info in localStorage
-            localStorage.setItem(
+            safeSetLocalStorage(
                 'zeneva_store_customer_info',
                 JSON.stringify({ name: name.trim(), phone: phone.trim(), email: email.trim(), address: address.trim() })
             );
-            localStorage.setItem(`zeneva_store_convo_${business.id}`, convoId);
+            safeSetLocalStorage(`zeneva_store_convo_${business.id}`, convoId);
 
             // 6. Automatically open the in-store chat widget so customer sees their confirmation
             window.dispatchEvent(

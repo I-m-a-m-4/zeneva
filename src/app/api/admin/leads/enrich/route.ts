@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSuperAdmin } from '@/actions/admin-guard';
 import { enrichLeadWithProspeo } from '@/lib/server/prospeo-client';
-import { adminFirestore } from '@/firebase/admin';
+import { upsertDiscoveredLead } from '@/lib/server/leads-store';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -54,24 +55,35 @@ export async function POST(req: NextRequest) {
       contactName,
     });
 
-    // If a saved leadId was provided and an email was found, update the lead in Firestore
-    if (leadId && result.email && adminFirestore) {
+    // Persist onto the same row the CRM and the queue read from. This used to
+    // update a different collection that nothing ever wrote, so the enriched
+    // address vanished on refresh. Upsert rather than update: a lead discovered
+    // in a cached search may not have a row yet, and losing the address the
+    // operator just paid Prospeo for is exactly the failure this replaces.
+    let persisted = false;
+    if (result.email) {
       try {
-        await adminFirestore.collection('discovered_leads').doc(leadId).update({
+        await upsertDiscoveredLead({
+          domain: domain || (leadId && String(leadId).includes('.') ? leadId : undefined),
+          title: companyName || domain || 'Retail lead',
           email: result.email,
           emailStatus: result.emailStatus,
-          decisionMaker: result.fullName || null,
-          jobTitle: result.jobTitle || null,
-          enrichedAt: new Date().toISOString(),
-          ...(result.phone ? { phone: result.phone } : {}),
+          decisionMaker: result.fullName,
+          jobTitle: result.jobTitle,
+          linkedinUrl: result.linkedinUrl,
+          phone: result.phone,
         });
-      } catch (_) {}
+        persisted = true;
+      } catch (error: any) {
+        console.warn('[leads/enrich] could not persist enrichment:', error?.message);
+      }
     }
 
     return NextResponse.json(
       {
         ok: true,
         enrichment: result,
+        persisted,
         timestamp: new Date().toISOString(),
       },
       { status: 200, headers: corsHeaders }

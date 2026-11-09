@@ -2,15 +2,17 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, Minus, Square, Copy, ArrowLeft, ArrowRight } from 'lucide-react';
+import { X, Minus, Square, Copy, ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppConfig } from '@/lib/config';
 import { CachedImage } from '@/components/shared/cached-image';
+import { requestUpdateRestart, useUpdateStatus } from '@/lib/update-status';
 import { usePOS } from '@/context/pos-context';
 
 export function DesktopTitleBar() {
   const router = useRouter();
   const { business } = usePOS();
+  const update = useUpdateStatus();
   const [isTauri, setIsTauri] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   
@@ -137,7 +139,46 @@ export function DesktopTitleBar() {
          </div>
       </div>
 
-      <div data-tauri-drag-region className="flex-1 h-full cursor-default" />
+      <div
+        data-tauri-drag-region
+        className="flex-1 h-full cursor-default flex items-center justify-center min-w-0 px-3"
+      >
+        {update.phase !== 'idle' && (
+          <div
+            className="flex items-center gap-2 h-6 pl-2.5 pr-1 rounded-full border border-border/60 bg-muted/50"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
+            {update.phase === 'downloading' ? (
+              <>
+                <RefreshCw className="h-3 w-3 animate-spin text-primary" />
+                <span className="text-[10px] font-semibold tabular-nums text-muted-foreground">
+                  v{update.version} · {update.progress}%
+                </span>
+                <div className="mr-1.5 h-1 w-8 overflow-hidden rounded-full bg-border">
+                  <div
+                    className="h-full bg-primary transition-[width] duration-300"
+                    style={{ width: `${update.progress}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span className="text-[10px] font-semibold text-muted-foreground">
+                  v{update.version} ready
+                </span>
+                <button
+                  onClick={() => requestUpdateRestart()}
+                  disabled={update.restarting}
+                  className="h-5 rounded-full px-2.5 text-[10px] font-bold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-60"
+                >
+                  {update.restarting ? 'Restarting…' : 'Restart'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center h-full" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <button 

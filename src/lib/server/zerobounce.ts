@@ -66,11 +66,13 @@ export async function validateEmailWithZeroBounce(email: string): Promise<EmailV
 
     if (!res.ok) {
       console.warn(`[ZeroBounce API Warning] HTTP ${res.status}: ${await res.text()}`);
-      // Fallback: don't permanently fail if ZeroBounce experiences rate limits or server dips
+      // Fail closed. Allowing the send here means an outage silently disables
+      // validation for every address in the batch, which is how a spam trap gets
+      // mailed. A skipped lead costs one prospect; a mailed trap costs the domain.
       return {
-        canSend: true,
+        canSend: false,
         status: 'api_unavailable',
-        reason: 'ZeroBounce returned non-200. Passed fallback check.',
+        reason: 'ZeroBounce returned non-200; send blocked until validation succeeds.',
       };
     }
 
@@ -79,9 +81,9 @@ export async function validateEmailWithZeroBounce(email: string): Promise<EmailV
     if (data.error) {
       console.warn('[ZeroBounce Error]', data.error);
       return {
-        canSend: true,
-        status: 'error_bypass',
-        reason: data.error,
+        canSend: false,
+        status: 'error',
+        reason: `ZeroBounce could not validate this address: ${data.error}`,
       };
     }
 
@@ -101,10 +103,12 @@ export async function validateEmailWithZeroBounce(email: string): Promise<EmailV
     };
   } catch (err: any) {
     console.error('[ZeroBounce Exception]', err);
+    // Same reasoning as the non-200 branch: an unreachable validator is not a
+    // licence to send.
     return {
-      canSend: true,
-      status: 'network_fallback',
-      reason: 'Network error validating with ZeroBounce; allowed by fallback.',
+      canSend: false,
+      status: 'network_error',
+      reason: 'Could not reach ZeroBounce; send blocked until validation succeeds.',
     };
   }
 }

@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminFirestore } from '@/firebase/admin';
 import crypto from 'crypto';
-import { notifyAdminsOfSubscription } from '@/lib/server/notifications';
 import { verifyAndApplySubscription } from '@/lib/server/subscription-service';
 
 // Webhooks must never be statically rendered — this handler verifies an HMAC over
@@ -62,7 +61,22 @@ export async function POST(request: Request) {
       const customFields = Array.isArray(metadata.custom_fields) ? metadata.custom_fields : [];
       const businessIdFromMeta = metadata.business_id || customFields.find((f: any) => f.variable_name === 'business_id')?.value;
       const planFromMeta = metadata.plan || customFields.find((f: any) => f.variable_name === 'plan')?.value;
-      const isSubscriptionPayment = reference.startsWith('z-') || !!businessIdFromMeta || !!planFromMeta || (!subaccountCode && amountInNaira >= 5000);
+      // Subscription detection requires the payment to carry NO subaccount.
+      // Platform subscriptions are charged straight to the platform account
+      // (subscription-section never passes `subaccount`), while storefront
+      // and POS split payments always do — and the storefront checkout
+      // generates `z-{businessId}-{ts}` references too. Without the
+      // subaccount gate, a large storefront order (e.g. ₦102,000) matched
+      // its store's own z- prefix and minted the store a free 12-month
+      // Business plan. The `>= 5000` catch-all must also not swallow POS
+      // bank-transfer payments: those arrive with `terminal-` customer
+      // emails and belong to the reconciliation path below.
+      const isSubscriptionPayment =
+        !subaccountCode &&
+        (reference.startsWith('z-') ||
+          !!businessIdFromMeta ||
+          !!planFromMeta ||
+          (!customerEmail.startsWith('terminal-') && amountInNaira >= 5000));
 
       if (isSubscriptionPayment) {
         console.log(`[paystack-webhook] Processing platform subscription payment for ref: ${reference}`);
@@ -76,6 +90,13 @@ export async function POST(request: Request) {
 
         if (!result.ok) {
           console.warn(`[paystack-webhook] Subscription processing warning: ${result.error}`);
+          // Transient failures (Firestore blip, Paystack unreachable) must
+          // surface as 500 so Paystack redelivers; a permanent refusal
+          // (underpayment, unmatchable business) gets 200 so the retry
+          // loop stops. The Dodo handler makes the same distinction.
+          if (result.retryable) {
+            return new NextResponse('Subscription processing failed; will retry', { status: 500 });
+          }
         }
         return new NextResponse('Subscription webhook processed', { status: 200 });
       }
@@ -85,11 +106,23 @@ export async function POST(request: Request) {
       let businessId = '';
 
       if (subaccountCode) {
-        const businessQuery = await adminFirestore
+        let businessQuery = await adminFirestore
           .collection('businessInstances')
           .where('settings.paystackSubaccountCode', '==', subaccountCode)
           .limit(1)
           .get();
+
+        // Storefront setups store the code under `paystackSubaccount` while
+        // terminal setups use `paystackSubaccountCode`; a storefront-only
+        // store otherwise 404s here and never gets its payment notification
+        // or receipt reconciliation.
+        if (businessQuery.empty) {
+          businessQuery = await adminFirestore
+            .collection('businessInstances')
+            .where('settings.paystackSubaccount', '==', subaccountCode)
+            .limit(1)
+            .get();
+        }
 
         if (!businessQuery.empty) {
           businessDoc = businessQuery.docs[0];

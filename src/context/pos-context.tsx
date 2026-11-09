@@ -9,6 +9,7 @@ import { collection, doc, query, where, orderBy, limit, addDoc, updateDoc, delet
 import { v4 as uuidv4 } from 'uuid';
 import { logAuditEvent } from '@/lib/audit';
 import { secureStorage } from '@/lib/secure-storage';
+import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 import { idb } from '@/lib/idb';
 import {   syncProductsToOffline, 
   syncProductToOffline,
@@ -1212,9 +1213,15 @@ export function POSProvider({ children }: { children: ReactNode }) {
    * survive a switch to another. `businessId` moves on impersonation, on stopping
    * it, and on a profile that resolves late — all three would otherwise let one
    * shop's emptiness vouch for another's.
+   *
+   * `hasFullSyncedProducts` is the same kind of statement: "the catalogue is in
+   * hand". Left standing across a switch, the admin's own completed sync would
+   * certify a tenant's emptied cache, and `isProductCatalogPending` would resolve
+   * to false over zero rows — a silent empty inventory instead of a skeleton.
    */
   useEffect(() => {
     setCatalogConfirmedEmpty(false);
+    setHasFullSyncedProducts(false);
     refusalProbedRef.current = false;
   }, [businessId]);
 
@@ -1850,7 +1857,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       const lastToast = Number(localStorage.getItem('last_sync_toast_time') || 0);
       if (Date.now() - lastToast > 24 * 60 * 60 * 1000) {
         toast({ title: "Full Sync Successful", description: `Synchronized ${allFetched.length} customers for offline access.` });
-        localStorage.setItem('last_sync_toast_time', Date.now().toString());
+        safeSetLocalStorage('last_sync_toast_time', Date.now().toString());
       }
     } catch (error: any) {
       if (isServerRefusal(error)) {
@@ -2049,7 +2056,22 @@ export function POSProvider({ children }: { children: ReactNode }) {
        * withheld, and the owner's next login syncs as though this never ran.
        */
       if (isImpersonating) {
-        setLastSyncMetadata(businessId, 'impersonation_products_peek', Date.now());
+        /*
+         * The peek stamp suppresses the next visit's fetch, so it is a claim
+         * about *disk* exactly like `full_products_sync` below — and it used to
+         * be written even when the mirror rejected every page, then returned
+         * before the failure could be reported. One locked write bought 24 hours
+         * of empty impersonated catalogues with nothing logged.
+         */
+        if (persisted) {
+          setLastSyncMetadata(businessId, 'impersonation_products_peek', Date.now());
+        } else {
+          reportAnomaly(
+            'product_cache_write_failed',
+            `Fetched ${allFetched.length} products while impersonating but the local mirror rejected the write. The peek stamp is withheld so the next visit re-fetches.`,
+            { userId: user.uid, businessId, details: { fetched: allFetched.length, impersonating: true } },
+          );
+        }
         return;
       }
 
@@ -2072,7 +2094,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       const lastToast = Number(localStorage.getItem('last_product_sync_toast_time') || 0);
       if (Date.now() - lastToast > 24 * 60 * 60 * 1000) {
         toast({ title: "Product Catalog Synced", description: `Synchronized ${allFetched.length} products for offline access.` });
-        localStorage.setItem('last_product_sync_toast_time', Date.now().toString());
+        safeSetLocalStorage('last_product_sync_toast_time', Date.now().toString());
       }
     } catch (error: any) {
       /*
@@ -2308,7 +2330,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       const lastToast = Number(localStorage.getItem('last_receipt_sync_toast_time') || 0);
       if (Date.now() - lastToast > 24 * 60 * 60 * 1000) {
         toast({ title: "Sales History Synced", description: `Synchronized ${allFetched.length} receipts and invoices for full offline access.` });
-        localStorage.setItem('last_receipt_sync_toast_time', Date.now().toString());
+        safeSetLocalStorage('last_receipt_sync_toast_time', Date.now().toString());
       }
     } catch (error: any) {
       if (isServerRefusal(error)) {
@@ -4414,7 +4436,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [syncedCustomers.length, stats, isCacheHydrated, isFullSyncingCustomers, isRealOnline, fetchFullCustomers]);
 
   useEffect(() => {
-    if (!isMounted || !businessId || !firestore || isFullSyncingCustomers || !isRealOnline || !user || !canFetchSubData) return;
+    /*
+     * `isFullSyncingCustomers` deliberately does not gate this whole pass.
+     *
+     * It used to, and it is not in the dependency list below — so whenever a
+     * customer sync was already in flight when the last dependency settled
+     * (which is the normal order entering an impersonated account: the cache is
+     * empty, so the stats-driven shortfall check starts one first), the product
+     * and receipt checks were skipped and never re-armed for the session. Every
+     * customer branch below tests the flag itself, so dropping it here only
+     * stops it from taking the other two collections down with it.
+     */
+    if (!isMounted || !businessId || !firestore || !isRealOnline || !user || !canFetchSubData) return;
 
     const checkFullSyncStatus = async () => {
       const [lastCustSync, lastProdSync, lastReceiptSync, lastProdPeek, lastCustPeek] = await Promise.all([
@@ -4520,9 +4553,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
          * and this branch would re-fetch the 500-product slice on every reload.
          * The peek stamp is the throttle: it is a different key, so it satisfies
          * nothing for the real owner and cannot make them skip their own sync.
+         *
+         * The stamp only speaks for rows that are actually here. Hydration
+         * purges the global-key caches on every identity switch, and the peek
+         * write can fail, so "peeked today" and "the cache still has it" are not
+         * the same fact — treating them as one left the admin looking at an
+         * empty catalogue for the rest of the day, with nothing logged.
          */
-        if (isImpersonating && now - lastProdPeek < dayInterval) {
-          // Already peeked at this catalogue today — the cache still has it.
+        const catalogueInHand = syncedProductCountRef.current > 0;
+        if (isImpersonating && catalogueInHand && now - lastProdPeek < dayInterval) {
+          // Peeked at this catalogue today, and the rows are still in hand.
         } else {
           fetchFullProducts();
         }

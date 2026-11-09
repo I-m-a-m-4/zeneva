@@ -425,6 +425,10 @@ function StorefrontCustomizationPage() {
                 'settings.paymentBankAccountId': bankDetails.accountNumber,
                 'settings.paymentAccountName': bankDetails.accountName,
                 'settings.paystackSubaccount': subaccountCode,
+                // Keep the terminal-setup field in sync too: the Paystack
+                // webhook looks businesses up by `paystackSubaccountCode`,
+                // and a storefront-only store otherwise 404s there.
+                'settings.paystackSubaccountCode': subaccountCode,
                 'settings.publicStore.enabled': true
             });
 

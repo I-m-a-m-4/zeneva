@@ -405,6 +405,11 @@
       color: #dc2626 !important;
       /* Keep destructive text red for emphasis */
     }
+
+    .invoice-preview-scroll {
+      overflow: visible !important;
+      max-height: none !important;
+    }
   }
 
   @keyframes whatsapp-pulse {

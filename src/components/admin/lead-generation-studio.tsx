@@ -125,6 +125,9 @@ export function LeadGenerationStudio() {
 
   const [loading, setLoading] = useState(false);
   const [leads, setLeads] = useState<any[]>([]);
+  const [engineHealth, setEngineHealth] = useState<any[]>([]);
+  const [searchCached, setSearchCached] = useState(false);
+  const [searchProviderLabel, setSearchProviderLabel] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedPlaybookId, setExpandedPlaybookId] = useState<string | null>(null);
 
@@ -157,7 +160,7 @@ export function LeadGenerationStudio() {
     setCategory(preset.category);
   };
 
-  const handleSearch = async (e?: React.FormEvent) => {
+  const handleSearch = async (e?: React.FormEvent, forceRefresh = false) => {
     if (e) e.preventDefault();
     if (!searchQuery.trim()) {
       toast({ variant: 'destructive', title: 'Query Required', description: 'Please enter a search query.' });
@@ -166,6 +169,8 @@ export function LeadGenerationStudio() {
 
     setLoading(true);
     setLeads([]);
+    setEngineHealth([]);
+    setSearchCached(false);
 
     try {
       const token = await idToken();
@@ -183,18 +188,23 @@ export function LeadGenerationStudio() {
           persona: selectedPersona.id,
           provider: searchProvider,
           autoWaterfall,
+          refresh: forceRefresh,
         }),
       });
 
       const data = await res.json();
       if (!res.ok || !data.ok) {
+        setEngineHealth(Array.isArray(data.engines) ? data.engines : []);
         throw new Error(data.error || 'Failed to search leads.');
       }
 
       setLeads(data.leads || []);
+      setEngineHealth(data.engines || []);
+      setSearchCached(Boolean(data.cached));
+      setSearchProviderLabel(data.provider || searchProvider);
       toast({
         variant: 'success',
-        title: 'Prospects Discovered!',
+        title: data.cached ? 'Showing Cached Prospects' : 'Prospects Discovered!',
         description: `Found ${data.leads?.length || 0} targeted retail stores via ${data.provider || searchProvider}.`,
       });
     } catch (err: any) {
@@ -219,7 +229,13 @@ export function LeadGenerationStudio() {
       const data = await res.json();
       if (data.ok && Array.isArray(data.leads)) {
         setSavedLeads(data.leads);
-        setSavedIds(new Set(data.leads.map((l: any) => l.url || l.title)));
+        setSavedIds(
+          new Set(
+            data.leads.flatMap((l: any) =>
+              [l.id, l.domain, l.url, l.title].filter(Boolean).map((v: string) => String(v).toLowerCase()),
+            ),
+          ),
+        );
       }
     } catch (err) {
       console.warn('Failed to load saved leads:', err);
@@ -246,11 +262,19 @@ export function LeadGenerationStudio() {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to save lead');
 
-      setSavedIds(prev => new Set(prev).add(lead.url || lead.title));
+      setSavedIds(
+        prev =>
+          new Set([
+            ...Array.from(prev),
+            ...[data.id, lead.domain, lead.url, lead.title]
+              .filter(Boolean)
+              .map((v: string) => String(v).toLowerCase()),
+          ]),
+      );
       toast({
         variant: 'success',
         title: 'Lead Bookmarked!',
-        description: `${lead.title} saved to CRM pipeline.`,
+        description: `${lead.title} saved to CRM pipeline as ${data.status || 'saved'}.`,
       });
       fetchSavedLeads();
     } catch (err: any) {
@@ -261,7 +285,7 @@ export function LeadGenerationStudio() {
   const handleUpdateLeadStatus = async (id: string, newStatus: string) => {
     try {
       const token = await idToken();
-      await fetch('/api/admin/leads/manage', {
+      const res = await fetch('/api/admin/leads/manage', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -269,8 +293,12 @@ export function LeadGenerationStudio() {
         },
         body: JSON.stringify({ id, status: newStatus }),
       });
-      setSavedLeads(prev => prev.map(l => (l.id === id ? { ...l, status: newStatus } : l)));
-      toast({ title: 'Status Updated', description: `Lead moved to ${newStatus}.` });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to update lead status.');
+
+      const applied = data.status || newStatus;
+      setSavedLeads(prev => prev.map(l => (l.id === id ? { ...l, status: applied } : l)));
+      toast({ title: 'Status Updated', description: `Lead moved to ${applied}.` });
     } catch (err: any) {
       toast({ variant: 'destructive', title: 'Update Failed', description: err.message });
     }
@@ -288,7 +316,9 @@ export function LeadGenerationStudio() {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          leadId: lead.id,
+          // Firestore ids are domain-keyed; the engine's `id` is only a display
+          // handle and would point enrichment at a document that does not exist.
+          leadId: lead.domain || lead.id,
           domain: lead.domain,
           companyName: lead.title,
         }),
@@ -364,13 +394,14 @@ export function LeadGenerationStudio() {
         },
         body: JSON.stringify({
           mode: 'single',
-          leadId: outreachModalLead.id,
+          leadId: outreachModalLead.domain || outreachModalLead.id,
           email: outreachModalLead.email,
           businessName: outreachModalLead.title,
           category: outreachModalLead.category,
           recipientName: outreachModalLead.decisionMaker,
           location: outreachModalLead.location,
           customSubject: outreachSubject,
+          customBody: outreachBody.trim() || undefined,
         }),
       });
 
@@ -451,7 +482,31 @@ export function LeadGenerationStudio() {
     setTimeout(() => setCopiedId(null), 2500);
   };
 
-  const verifiedSavedCount = savedLeads.filter(l => l.email && l.status !== 'contacted').length;
+  const queuedReadyCount = savedLeads.filter(l => l.email && l.status === 'queued').length;
+
+  const statusBadgeClass = (status: string) => {
+    switch (status) {
+      case 'converted':
+        return 'bg-emerald-600 text-white';
+      case 'demo':
+        return 'bg-purple-600 text-white';
+      case 'replied':
+        return 'bg-indigo-600 text-white';
+      case 'contacted':
+        return 'bg-blue-600 text-white';
+      case 'queued':
+        return 'bg-amber-500 text-white';
+      case 'lost':
+        return 'bg-rose-600 text-white';
+      case 'invalid':
+        return 'bg-slate-500 text-white';
+      default:
+        return 'bg-slate-200 text-slate-800';
+    }
+  };
+
+  const leadLockedForSending = (lead: any) =>
+    ['converted', 'lost', 'invalid'].includes(String(lead?.status || ''));
 
   return (
     <div className="space-y-6">
@@ -711,20 +766,58 @@ export function LeadGenerationStudio() {
 
           {!loading && leads.length > 0 && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-sm font-bold text-slate-900">
                     Discovered Store Leads ({leads.length})
                   </h3>
                   <Badge variant="outline" className="border-orange-200 text-orange-700 bg-orange-50">
                     {category} · {location}
                   </Badge>
+                  {searchProviderLabel && (
+                    <Badge variant="outline" className="text-[10px] border-slate-200 text-slate-600">
+                      {searchProviderLabel}
+                    </Badge>
+                  )}
+                  {searchCached && (
+                    <Badge className="bg-amber-50 text-amber-800 border-amber-200 text-[10px]">
+                      Cached · 24h
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  {engineHealth.map(engine => (
+                    <Badge
+                      key={engine.id}
+                      title={engine.error || ''}
+                      className={`text-[10px] ${
+                        engine.ok
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-rose-50 text-rose-800 border-rose-200'
+                      }`}
+                    >
+                      {engine.id}: {engine.ok ? `${engine.count} · ${engine.ms}ms` : 'failed'}
+                    </Badge>
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleSearch(undefined, true)}
+                    disabled={loading}
+                    className="h-7 text-[11px] gap-1"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Fresh search
+                  </Button>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4">
                 {leads.map((lead) => {
-                  const isSaved = savedIds.has(lead.url || lead.title);
+                  const isSaved =
+                    savedIds.has(String(lead.id || '').toLowerCase()) ||
+                    savedIds.has(String(lead.domain || '').toLowerCase()) ||
+                    (!!lead.crmStatus && lead.crmStatus !== 'discovered');
                   const isPlaybookOpen = expandedPlaybookId === lead.id;
                   const isEnriching = enrichingId === lead.id;
 
@@ -754,6 +847,20 @@ export function LeadGenerationStudio() {
                               ) : (
                                 <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 text-[10px] gap-1">
                                   Email Missing
+                                </Badge>
+                              )}
+                              {typeof lead.score === 'number' && (
+                                <Badge
+                                  variant="outline"
+                                  title="Contact-completeness score, not a fit prediction"
+                                  className="text-[10px] border-slate-300 text-slate-700 bg-white"
+                                >
+                                  Score {lead.score}
+                                </Badge>
+                              )}
+                              {lead.crmStatus && lead.crmStatus !== 'discovered' && (
+                                <Badge className={`text-[10px] ${statusBadgeClass(lead.crmStatus)}`}>
+                                  IN CRM · {String(lead.crmStatus).toUpperCase()}
                                 </Badge>
                               )}
                             </div>
@@ -1012,7 +1119,8 @@ export function LeadGenerationStudio() {
                 </div>
                 <p className="text-xs text-slate-600">
                   Sends personalized retail pitch emails to queued prospects with 1x1 open-tracking. Currently 
-                  <strong className="text-orange-950 font-bold mx-1">{verifiedSavedCount} leads</strong> ready.
+                  <strong className="text-orange-950 font-bold mx-1">{queuedReadyCount} leads</strong> queued
+                  (daily cap and 30-day per-domain cooldown enforced server-side).
                 </p>
               </div>
 
@@ -1033,7 +1141,7 @@ export function LeadGenerationStudio() {
 
                 <Button
                   onClick={handleRunDailyBatch}
-                  disabled={isDispatchingBatch || verifiedSavedCount === 0}
+                  disabled={isDispatchingBatch || queuedReadyCount === 0}
                   className="bg-orange-600 hover:bg-orange-700 text-white gap-2 text-xs h-8 shadow-sm"
                 >
                   {isDispatchingBatch ? (
@@ -1086,19 +1194,21 @@ export function LeadGenerationStudio() {
                           <Badge variant="outline" className="text-[10px]">
                             {item.category}
                           </Badge>
-                          <Badge
-                            className={`text-[10px] ${
-                              item.status === 'converted'
-                                ? 'bg-emerald-600 text-white'
-                                : item.status === 'contacted'
-                                ? 'bg-blue-600 text-white'
-                                : item.status === 'demo_scheduled'
-                                ? 'bg-purple-600 text-white'
-                                : 'bg-slate-200 text-slate-800'
-                            }`}
-                          >
-                            {item.status?.toUpperCase() || 'NEW'}
+                          <Badge className={`text-[10px] ${statusBadgeClass(item.status)}`}>
+                            {String(item.status || 'saved').toUpperCase()}
                           </Badge>
+                          {typeof item.score === 'number' && (
+                            <Badge
+                              variant="outline"
+                              title="Contact-completeness score, not a fit prediction"
+                              className="text-[10px] border-slate-300 text-slate-700"
+                            >
+                              Score {item.score}
+                            </Badge>
+                          )}
+                          {item.outreachCount > 0 && (
+                            <span className="text-[10px] text-slate-500">{item.outreachCount}× emailed</span>
+                          )}
                           {item.decisionMaker && (
                             <Badge className="bg-blue-50 text-blue-800 border-blue-200 text-[10px]">
                               {item.decisionMaker}
@@ -1161,6 +1271,12 @@ export function LeadGenerationStudio() {
                           <Button
                             size="sm"
                             onClick={() => openOutreachModal(item)}
+                            disabled={leadLockedForSending(item)}
+                            title={
+                              leadLockedForSending(item)
+                                ? `Reopen this ${item.status} lead before emailing`
+                                : 'Send an outreach email'
+                            }
                             className="h-8 text-xs bg-orange-600 hover:bg-orange-700 text-white gap-1 shadow-sm"
                           >
                             <Send className="h-3.5 w-3.5" /> Send Email
@@ -1168,16 +1284,18 @@ export function LeadGenerationStudio() {
                         )}
 
                         <select
-                          value={item.status || 'new'}
+                          value={item.status || 'saved'}
                           onChange={(e) => handleUpdateLeadStatus(item.id, e.target.value)}
                           className="h-8 rounded-md border border-input bg-white px-2 py-1 text-xs font-medium"
                         >
-                          <option value="new">New Lead</option>
+                          <option value="saved">Saved</option>
                           <option value="queued">Queued for Daily Dispatch</option>
                           <option value="contacted">Contacted</option>
-                          <option value="demo_scheduled">Demo Scheduled</option>
+                          <option value="replied">Replied</option>
+                          <option value="demo">Demo Scheduled</option>
                           <option value="converted">Converted (Signed Up)</option>
-                          <option value="not_interested">Not Interested</option>
+                          <option value="lost">Lost / Not Interested</option>
+                          <option value="invalid">Invalid</option>
                         </select>
                       </div>
                     </CardContent>
@@ -1231,7 +1349,9 @@ export function LeadGenerationStudio() {
                 <span>Deliverability Protection Enabled</span>
               </div>
               <p className="text-[11px] text-orange-900/80">
-                Email will be sent from <strong>hello@zeneva.space</strong> using the responsive Zeneva retail shell, with RFC 8058 one-click unsubscribe and behavioral open-rate tracking.
+                Email will be sent from <strong>growth@outreach.zeneva.space</strong> on its own sending
+                subdomain, so an outreach complaint never affects receipts and password resets. Includes
+                RFC 8058 one-click unsubscribe, the suppression list, and open tracking.
               </p>
             </div>
           </div>

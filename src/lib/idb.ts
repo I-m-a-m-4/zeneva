@@ -1,7 +1,10 @@
 export const idb = {
   dbPromise: typeof window !== 'undefined' ? new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('zeneva_offline_storage', 1);
-    request.onerror = () => reject(request.error);
+    // request.error is null when the transaction aborts rather than fails
+    // outright, and rejecting with null surfaces in the tracker as a
+    // "Non-Error promise rejection" with no information.
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
     request.onsuccess = () => resolve(request.result);
     request.onupgradeneeded = () => {
       request.result.createObjectStore('keyval');
@@ -17,7 +20,10 @@ export const idb = {
         const store = tx.objectStore('keyval');
         const request = store.get(key);
         request.onsuccess = () => resolve(request.result as T || null);
-        request.onerror = () => reject(request.error);
+        // request.error is null when the transaction aborts rather than fails
+    // outright, and rejecting with null surfaces in the tracker as a
+    // "Non-Error promise rejection" with no information.
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
       } catch (e) {
         resolve(null);
       }
@@ -33,7 +39,10 @@ export const idb = {
         const store = tx.objectStore('keyval');
         const request = store.put(val, key);
         request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
+        // request.error is null when the transaction aborts rather than fails
+    // outright, and rejecting with null surfaces in the tracker as a
+    // "Non-Error promise rejection" with no information.
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
       } catch (e) {
         resolve();
       }
@@ -49,7 +58,10 @@ export const idb = {
         const store = tx.objectStore('keyval');
         const request = store.delete(key);
         request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
+        // request.error is null when the transaction aborts rather than fails
+    // outright, and rejecting with null surfaces in the tracker as a
+    // "Non-Error promise rejection" with no information.
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
       } catch (e) {
         resolve();
       }
@@ -65,7 +77,10 @@ export const idb = {
         const store = tx.objectStore('keyval');
         const request = store.clear();
         request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
+        // request.error is null when the transaction aborts rather than fails
+    // outright, and rejecting with null surfaces in the tracker as a
+    // "Non-Error promise rejection" with no information.
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
       } catch (e) {
         resolve();
       }

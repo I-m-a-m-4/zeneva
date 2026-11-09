@@ -15,7 +15,7 @@ export type SubscriptionVerificationParams = {
 
 export type SubscriptionVerificationResult =
   | { ok: true; plan: string; expiresAt: string; businessId: string; alreadyProcessed?: boolean }
-  | { ok: false; error: string; needsAdminIntervention?: boolean };
+  | { ok: false; error: string; needsAdminIntervention?: boolean; retryable?: boolean };
 
 const PRICES: Record<string, { ngn: number; usd: number }> = {
   pro: { ngn: 10000, usd: 10 },
@@ -44,6 +44,26 @@ export async function verifyAndApplySubscription(
   const secret = process.env.PAYSTACK_SECRET_KEY;
   if (!secret || secret.includes('xxx')) {
     return { ok: false, error: 'Paystack Secret Key is not configured on the server.' };
+  }
+
+  // Idempotency marker, checked before anything expensive (the Paystack
+  // verify call below costs a network round-trip). The grant commits a
+  // `processed_payments` doc with this reference as its id in the same
+  // batch as the plan update, so a replayed webhook or a client callback
+  // racing this one converges on this early return instead of granting
+  // twice. The purchases check underneath stays as a backstop for
+  // references recorded before the marker existed.
+  const markerRef = adminFirestore.collection('processed_payments').doc(reference);
+  const markerSnap = await markerRef.get();
+  if (markerSnap.exists) {
+    const m = markerSnap.data() || {};
+    return {
+      ok: true,
+      plan: m.plan || 'pro',
+      expiresAt: m.expiresAt || new Date().toISOString(),
+      businessId: m.businessId || '',
+      alreadyProcessed: true,
+    };
   }
 
   // Check if reference is already recorded in purchases
@@ -81,7 +101,10 @@ export async function verifyAndApplySubscription(
     }
   } catch (err: any) {
     console.error('[subscription-service] Paystack API reach error:', err);
-    return { ok: false, error: 'Could not communicate with Paystack API.' };
+    // Retryable: a webhook receiving this must answer 500 so Paystack
+    // redelivers, otherwise a network blip at the wrong moment strands a
+    // paying customer with no grant.
+    return { ok: false, error: 'Could not communicate with Paystack API.', retryable: true };
   }
 
   const txData = paystackPayload.data;
@@ -198,16 +221,73 @@ export async function verifyAndApplySubscription(
   }
 
   // 5. Resolve Duration / Cycle
+  const currencyKey = currency === 'USD' ? 'usd' : 'ngn';
+  const monthlyPrice = PRICES[targetPlan]?.[currencyKey] ?? 0;
   let months = 1;
+  let matchedCycle: (typeof CYCLES)[keyof typeof CYCLES] | null = null;
+
   if (params.cycleId && CYCLES[params.cycleId]) {
     months = CYCLES[params.cycleId].months;
+    matchedCycle = CYCLES[params.cycleId];
   } else {
-    // Deduce months from amount paid
-    if (amountInUnits >= 80000) months = 12;
-    else if (amountInUnits >= 45000) months = 6;
-    else if (amountInUnits >= 24000 && targetPlan === 'pro') months = 3;
-    else if (amountInUnits >= 70000 && targetPlan === 'business') months = 3;
-    else months = 1;
+    // Deduce the cycle from the amount actually paid, matched against the
+    // exact discounted price of each cycle. The old threshold table
+    // overlapped between plans: a Business 3-month payment is ₦85,500,
+    // which the >= 80000 threshold read as a full year, and the
+    // `>= 70000 && business` 3-month branch beneath it was unreachable.
+    const candidates = (Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>)
+      .map((cycle) => ({
+        cycle,
+        price: Math.round(monthlyPrice * cycle.months * (1 - cycle.discount / 100)),
+      }))
+      .filter((c) => c.price > 0 && Math.abs(amountInUnits - c.price) <= 1)
+      .sort((a, b) => b.cycle.months - a.cycle.months);
+
+    if (candidates.length > 0) {
+      months = candidates[0].cycle.months;
+      matchedCycle = candidates[0].cycle;
+    }
+  }
+
+  // 5b. Server-side price check. The client chooses the amount it sends to
+  // Paystack, so a modded build could pay ₦100 and claim a year by passing
+  // cycleId '12m' — the old code never compared the paid amount to the
+  // plan's price. The paid amount is the one fact only Paystack holds, so
+  // the grant is refused unless it matches the resolved plan and cycle
+  // (±1 unit for floating-point rounding). The Dodo path gets this
+  // guarantee for free because its prices live in Dodo's product catalog.
+  if (monthlyPrice > 0) {
+    const expected = Math.round(monthlyPrice * months * (1 - (matchedCycle?.discount ?? 0) / 100));
+    if (Math.abs(amountInUnits - expected) > 1) {
+      console.error(
+        `[subscription-service] Amount mismatch for ref ${reference}: paid ${currency} ${amountInUnits}, expected ${expected} for ${targetPlan}/${months}mo`
+      );
+      try {
+        await adminFirestore.collection('unmatched_payments').doc(reference).set({
+          reference,
+          amount: amountInUnits,
+          currency,
+          customerEmail,
+          metadata,
+          businessId: targetBusinessId,
+          reason: `amount_mismatch: paid ${amountInUnits}, expected ${expected} (${targetPlan}, ${months}mo)`,
+          txData: {
+            id: txData.id,
+            paidAt: txData.paid_at,
+            channel: txData.channel,
+          },
+          receivedAt: FieldValue.serverTimestamp(),
+          status: 'pending_manual_match',
+        });
+      } catch (e) {
+        console.error('[subscription-service] Failed to record mismatched payment:', e);
+      }
+      return {
+        ok: false,
+        error: `Payment of ${currency} ${amountInUnits} does not match the ${targetPlan} plan price. Please contact support with reference: ${reference}`,
+        needsAdminIntervention: true,
+      };
+    }
   }
 
   // 6. Fetch Business Doc
@@ -260,7 +340,37 @@ export async function verifyAndApplySubscription(
     timestamp: FieldValue.serverTimestamp(),
   });
 
-  await batch.commit();
+  // Idempotency marker, committed atomically with the grant. create() fails
+  // if the document already exists, and it sits in the same batch as the
+  // plan update, so two deliveries racing on the same reference cannot both
+  // grant: one batch wins, the other's commit throws and converges on the
+  // marker early-return above. Same pattern as the Dodo webhook handler.
+  batch.create(markerRef, {
+    reference,
+    type: 'paystack',
+    businessId: targetBusinessId,
+    plan: targetPlan,
+    months,
+    expiresAt: newExpiry.toISOString(),
+    processedAt: FieldValue.serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (commitErr: any) {
+    // A lost race is a success, not a failure — the other delivery granted.
+    const winner = await markerRef.get();
+    if (winner.exists) {
+      return {
+        ok: true,
+        plan: targetPlan,
+        expiresAt: newExpiry.toISOString(),
+        businessId: targetBusinessId,
+        alreadyProcessed: true,
+      };
+    }
+    throw commitErr;
+  }
 
   console.log(
     `[subscription-service] Successfully upgraded ${businessData.name} (${targetBusinessId}) to ${targetPlan} for ${months} mo until ${newExpiry.toISOString()}`
