@@ -1,32 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
-import { ErrorScreen } from '@/components/shared/error-screen';
-import { isSurfaceableError, logErrorToFirestore } from '@/lib/error-logger';
+import { useEffect } from 'react';
+import { logErrorToFirestore } from '@/lib/error-logger';
 import { getErrorContext } from '@/lib/error-context';
 
-interface Incident {
-  key: string;
-}
-
 /**
- * React error boundaries only catch errors thrown while rendering. Most of the
- * failures users actually hit in Zeneva are asynchronous — Firestore listeners,
- * IndexedDB/SQLite sync, dynamic imports, event handlers — and those escape
- * every boundary silently. This listener renders the same crash card for them,
- * so an error always produces a visible, consistent screen instead of a frozen
- * or half-rendered page.
+ * Logs uncaught async errors (Firestore listeners, sync, dynamic imports,
+ * event handlers) without interrupting the user.
+ *
+ * Rendering errors still get the crash card from the route/app-shell
+ * boundaries, which is where a broken UI can actually be recovered from.
+ * An async rejection, on the other hand, is often a single retried request or
+ * a listener that reconnects on its own — taking over the whole screen for it
+ * made every minor hiccup look like a fatal crash.
  */
 export function GlobalErrorCatcher() {
-  const [incident, setIncident] = useState<Incident | null>(null);
-  const pathname = usePathname();
-
-  // A crash belongs to the page that caused it; navigating away clears it.
-  useEffect(() => {
-    setIncident(null);
-  }, [pathname]);
-
   useEffect(() => {
     let lastKey = '';
     let lastAt = 0;
@@ -41,19 +29,12 @@ export function GlobalErrorCatcher() {
       lastKey = key;
       lastAt = now;
 
-      // Log every uncaught error here, on every route — this is the single
-      // logging point, so public/auth pages are covered as well as the app
-      // shell. `logErrorToFirestore` still drops the noise patterns.
       const err = error instanceof Error ? error : new Error(String(error ?? 'unknown'));
       logErrorToFirestore(err, type, getErrorContext()).catch(() => {});
-
-      if (!isSurfaceableError(error)) return;
-      setIncident({ key });
     };
 
     const handleError = (event: ErrorEvent) => {
-      // Skip resource load failures and errors another handler already owns
-      // (Firestore recovery, chunk reloads, console guard suppressions).
+      // Resource load failures are owned by ChunkErrorListener.
       if (event.defaultPrevented || !event.error) return;
       report(event.error, 'window');
     };
@@ -72,11 +53,5 @@ export function GlobalErrorCatcher() {
     };
   }, []);
 
-  if (!incident) return null;
-
-  return (
-    <div className="fixed inset-0 z-[10000] overflow-y-auto bg-background/95 backdrop-blur-sm">
-      <ErrorScreen fullPage onRetry={() => setIncident(null)} />
-    </div>
-  );
+  return null;
 }
