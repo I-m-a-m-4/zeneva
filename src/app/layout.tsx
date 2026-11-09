@@ -16,6 +16,7 @@ import { GlobalAnnouncement } from '@/components/GlobalAnnouncement';
 import { PromoToastWindow } from '@/components/marketing/promo-toast-window';
 import InstallPrompt from '@/components/pwa/install-prompt';
 import { TauriUpdater } from '@/components/TauriUpdater';
+import { WindowsInstallCoordinator } from '@/components/windows-install-coordinator';
 import { UpdatePrompt } from '@/components/update-prompt';
 import { DesktopTitleBar } from '@/components/desktop/TitleBar';
 import { DesktopLauncher } from '@/components/desktop/DesktopLauncher';
@@ -422,6 +423,7 @@ export default function RootLayout({
                 <Loader />
                 <InstallPrompt />
                 <TauriUpdater />
+                <WindowsInstallCoordinator />
                 <UpdatePrompt />
                 <BranchProvider>
                   <POSProvider>

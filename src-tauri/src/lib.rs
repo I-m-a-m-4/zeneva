@@ -33,6 +33,219 @@ fn validate_subscription(access_level: String, trial_expires_at: i64) -> bool {
     trial_expires_at > now
 }
 
+/// The Microsoft Store package for the same product. It is a separate install
+/// identity from this NSIS/standalone build, so the Store copy never receives
+/// updates from the GitHub release feed and both end up side by side.
+const STORE_PACKAGE_NAME: &str = "Zeneva.ZenevaPOSInventoryApp";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoreAppInfo {
+    package_full_name: String,
+    version: String,
+}
+
+#[cfg(target_os = "windows")]
+fn run_powershell(script: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+
+    // Without CREATE_NO_WINDOW every check flashes a console window over the app.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Could not start PowerShell: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() { stdout } else { stderr };
+        return Err(if detail.is_empty() {
+            "PowerShell failed".to_string()
+        } else {
+            detail
+        });
+    }
+    Ok(stdout)
+}
+
+/// Reports the Store copy only when it exists for the current user. A missing
+/// package and a PowerShell failure both return `None`: this is a convenience
+/// check, never a reason to block startup.
+#[tauri::command]
+fn store_app_status() -> Option<StoreAppInfo> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+             $p = Get-AppxPackage -Name '{STORE_PACKAGE_NAME}' | Select-Object -First 1; \
+             if ($p) {{ $p.PackageFullName + '|' + $p.Version.ToString() }}"
+        );
+        let out = run_powershell(&script).ok()?;
+        if out.is_empty() {
+            return None;
+        }
+        let mut parts = out.splitn(2, '|');
+        let package_full_name = parts.next()?.trim().to_string();
+        let version = parts.next().unwrap_or("").trim().to_string();
+        return Some(StoreAppInfo {
+            package_full_name,
+            version,
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// Removes the Store copy for the current user. The package name comes from the
+/// webview, so it is restricted to the exact package we report and to
+/// characters that are inert inside a single-quoted PowerShell string.
+///
+/// The Store copy keeps its own offline queue inside the MSIX container. Before
+/// uninstalling we copy the SQLite mirror, IndexedDB and localStorage into
+/// `%APPDATA%\com.zeneva.app\store-backup\<package family>`, so a sale that
+/// never reached Firestore can still be recovered. The copy is best-effort: it
+/// must never block the removal the user asked for.
+#[tauri::command]
+fn remove_store_app(package_full_name: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let is_expected_package = package_full_name
+            .starts_with(&format!("{STORE_PACKAGE_NAME}_"))
+            && package_full_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+
+        if !is_expected_package {
+            return Err("Unexpected package name.".to_string());
+        }
+
+        let script = format!(
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+             try {{ \
+               $p = Get-AppxPackage -Name '{STORE_PACKAGE_NAME}' | \
+                    Where-Object {{ $_.PackageFullName -eq '{package_full_name}' }} | \
+                    Select-Object -First 1; \
+               if (-not $p) {{ exit 0 }}; \
+               $root = Join-Path $env:LOCALAPPDATA ('Packages\\' + $p.PackageFamilyName); \
+               $backup = Join-Path $env:APPDATA ('com.zeneva.app\\store-backup\\' + $p.PackageFamilyName); \
+               $items = @( \
+                 (Join-Path $root 'LocalCache\\Local\\com.zeneva.app\\EBWebView\\Default\\IndexedDB'), \
+                 (Join-Path $root 'LocalCache\\Local\\com.zeneva.app\\EBWebView\\Default\\Local Storage'), \
+                 (Join-Path $root 'LocalCache\\Roaming\\com.zeneva.app\\zeneva.db') \
+               ); \
+               foreach ($item in $items) {{ \
+                 if (Test-Path $item) {{ \
+                   New-Item -ItemType Directory -Force -Path $backup | Out-Null; \
+                   Copy-Item $item -Destination $backup -Recurse -Force -ErrorAction SilentlyContinue; \
+                 }} \
+               }}; \
+               Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop; \
+               exit 0 \
+             }} catch {{ Write-Output $_.Exception.Message; exit 1 }}"
+        );
+
+        run_powershell(&script).map(|_| ())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = package_full_name;
+        Err("Only supported on Windows.".to_string())
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StandaloneInstall {
+    path: String,
+    version: String,
+}
+
+/// Finds the auto-updating NSIS install of this same product. The Store package
+/// uses it to hand the user over instead of letting them keep working in a
+/// copy that only Microsoft can update.
+#[tauri::command]
+fn standalone_install_status() -> Option<StandaloneInstall> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+             $entry = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | \
+                 Where-Object { $_.DisplayName -eq 'zeneva' -and $_.InstallLocation } | \
+                 Select-Object -First 1; \
+             if ($entry) { \
+                 $exe = Join-Path $entry.InstallLocation.Trim('\"') 'app.exe'; \
+                 if (Test-Path $exe) { $exe + '|' + $entry.DisplayVersion } \
+             }";
+        let out = run_powershell(script).ok()?;
+        if out.is_empty() {
+            return None;
+        }
+        let mut parts = out.splitn(2, '|');
+        let path = parts.next()?.trim().to_string();
+        let version = parts.next().unwrap_or("").trim().to_string();
+        return Some(StandaloneInstall { path, version });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// Starts the standalone install. The Store webview exits itself once the child
+/// process is up, so the two copies never run side by side.
+#[tauri::command]
+fn launch_standalone_app(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let local_app_data =
+            std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA is not set.".to_string())?;
+        let expected_dir = std::path::Path::new(&local_app_data).join("zeneva");
+        let exe = std::path::PathBuf::from(&path);
+
+        let is_expected_exe = exe
+            .file_name()
+            .map(|name| name.to_string_lossy().eq_ignore_ascii_case("app.exe"))
+            .unwrap_or(false);
+        let in_expected_dir = exe
+            .parent()
+            .map(|parent| {
+                parent
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&expected_dir.to_string_lossy())
+            })
+            .unwrap_or(false);
+
+        if !is_expected_exe || !in_expected_dir || !exe.is_file() {
+            return Err("Unexpected Zeneva install path.".to_string());
+        }
+
+        std::process::Command::new(&exe)
+            .spawn()
+            .map_err(|e| format!("Could not start Zeneva: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Err("Only supported on Windows.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   #[cfg(target_os = "android")]
@@ -49,6 +262,10 @@ pub fn run() {
         calculate_secure_loyalty, 
         calculate_royalty, 
         validate_subscription,
+        store_app_status,
+        remove_store_app,
+        standalone_install_status,
+        launch_standalone_app,
         win_grid::list_desktop_windows,
         win_grid::read_desktop_grid
     ])
