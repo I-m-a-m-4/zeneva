@@ -1,6 +1,6 @@
 {
   "name": "nextn",
-  "version": "3.5.10",
+  "version": "3.5.11",
   "private": true,
   "scripts": {
     "predev": "node scripts/clean-sw.mjs",
@@ -25,6 +25,8 @@
     "trailer": "node scripts/record/record.mjs --flow trailer --store --narrate --url https://zeneva.space",
     "trailer:assets": "node scripts/record/store.mjs",
     "test:customer-health": "tsx scripts/check-customer-health.ts",
+    "test:gtm": "tsx scripts/test-gtm.ts",
+    "test:outreach": "tsx scripts/test-outreach-writer.ts",
     "test:customer-import": "tsx scripts/check-customer-import.ts",
     "test:launch-funnel": "tsx scripts/check-launch-funnel.ts",
     "test:catalog-state": "tsx scripts/check-catalog-state.ts",

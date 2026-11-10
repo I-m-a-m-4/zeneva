@@ -878,6 +878,28 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const businessDocRef = useMemoFirebase(() => (user && businessId ? doc(firestore, 'businessInstances', businessId) : null), [user, businessId, firestore]);
   const { data: initialBusiness, isLoading: isLoadingBusiness, mutate: mutateBusiness } = useDoc<BusinessInstance>(businessDocRef);
 
+  /*
+   * "The business document does not exist" and "we have not looked at it yet"
+   * both arrive from `useDoc` as `data === null` with `isLoading === false` —
+   * the null-ref branch settles synchronously while the profile is still
+   * resolving a businessId. Treating that as deletion made every login flash
+   * the "Business Deleted" card until the real snapshot landed.
+   *
+   * Deletion is now asserted only after a direct read of the resolved
+   * businessId says the document is gone. A failed read asserts nothing, and
+   * the result is keyed by businessId so a switch cannot inherit it.
+   */
+  const [businessLookup, setBusinessLookup] = useState<{ businessId: string; exists: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!businessId || !firestore || !isRealOnline || isLoadingBusiness || initialBusiness) return;
+    let alive = true;
+    getDoc(doc(firestore, 'businessInstances', businessId))
+      .then((snap) => { if (alive) setBusinessLookup({ businessId, exists: snap.exists() }); })
+      .catch(() => { if (alive) setBusinessLookup({ businessId, exists: true }); });
+    return () => { alive = false; };
+  }, [businessId, firestore, isRealOnline, isLoadingBusiness, initialBusiness]);
+
   // Sync to local storage for fast subsequent loads
   /**
    * On desktop, SQLite is the durable store - so the bulk collections do not go
@@ -1218,11 +1240,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
    * hand". Left standing across a switch, the admin's own completed sync would
    * certify a tenant's emptied cache, and `isProductCatalogPending` would resolve
    * to false over zero rows — a silent empty inventory instead of a skeleton.
+   *
+   * The forced-resync guards belong here too. They are "already repaired this
+   * session" markers for a *different* business, so a switch must re-arm them:
+   * one repair in the owner's catalogue used to be enough to suppress the repair
+   * an impersonated tenant needed, leaving the admin on an empty screen.
    */
   useEffect(() => {
     setCatalogConfirmedEmpty(false);
     setHasFullSyncedProducts(false);
     refusalProbedRef.current = false;
+    forcedProductResyncRef.current = false;
+    forcedCustomerResyncRef.current = false;
   }, [businessId]);
 
   const allProducts = useMemo(() => {
@@ -1282,8 +1311,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [currentUserProfile, offlineProfile, user?.uid]);
 
   const business = useMemo(() => {
-    // If we successfully fetched the business document while online but it doesn't exist, it was definitively deleted.
-    if (!isLoadingBusiness && initialBusiness === null && isRealOnline && !!businessId) {
+    // Deleted only when a direct read of this exact businessId found no document.
+    const confirmedMissing = !!businessId && businessLookup?.businessId === businessId && businessLookup.exists === false;
+    if (!isLoadingBusiness && initialBusiness === null && isRealOnline && confirmedMissing) {
       return { ...(offlineBusiness || {}), status: 'deleted' } as BusinessInstance;
     }
 
@@ -1304,7 +1334,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       });
     });
     return result;
-  }, [initialBusiness, offlineBusiness, queuedActions, businessId]);
+  }, [initialBusiness, offlineBusiness, queuedActions, businessId, isLoadingBusiness, isRealOnline, businessLookup]);
 
   const allReceipts = useMemo(() => {
     const queuedSales = queuedActions.filter(
@@ -1988,6 +2018,28 @@ export function POSProvider({ children }: { children: ReactNode }) {
        *    described where that constant is declared.
        */
       if (!isImpersonating) {
+        /*
+         * A walk that returned a fraction of the catalogue is not an
+         * authoritative id set, and pruning against it deletes real products
+         * from the device. `stats` is the independent witness: a run that
+         * returns 24 of 221 is a bad answer (index, rules, a query that silently
+         * skips documents), not 197 deletions. Keep everything and let the
+         * shortfall check re-fetch; rows the server really dropped will leave on
+         * the next run, when the aggregate agrees.
+         */
+        const expectedProducts = expectedProductCountRef.current;
+        const looksTruncated =
+          expectedProducts > 0 &&
+          allFetched.length < Math.floor(expectedProducts * 0.9);
+
+        if (looksTruncated) {
+          reportAnomaly(
+            'product_prune_skipped_short_catalog',
+            `A full product walk returned ${allFetched.length} rows where the business aggregate says ${expectedProducts}. Skipped the local prune so a truncated answer cannot delete the rest of the catalogue.`,
+            { userId: user.uid, businessId, details: { fetched: allFetched.length, expected: expectedProducts } },
+          );
+        }
+
         const serverIds = new Set(allFetched.map(p => p.id));
         const inFlightIds = new Set<string>(
           queuedActionsRef.current.flatMap(a => {
@@ -2018,7 +2070,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
           })
           .map(local => local.id);
 
-        if (purgedIds.length > 0) {
+        if (!looksTruncated && purgedIds.length > 0) {
           const drop = new Set(purgedIds);
           setSyncedProducts(prev => prev.filter(p => !drop.has(p.id)));
           if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
@@ -4390,13 +4442,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
    */
   const syncedProductCountRef = useRef(0);
   const expectedProductCountRef = useRef(0);
+  /**
+   * Mirrors the aggregate into a dependency the sync-status check can watch.
+   *
+   * The stats document arrives from Firestore a network round trip after
+   * hydration finishes, so the first status check usually runs while this is
+   * still 0. With a plain ref, a cache that is short but non-empty was judged
+   * against nothing and stayed short until the 24-hour branch next fired.
+   * React bails out on an unchanged value, so this re-renders only when the
+   * catalogue actually grows or shrinks.
+   */
+  const [expectedProductCount, setExpectedProductCount] = useState(0);
   useEffect(() => {
     syncedProductCountRef.current = syncedProducts.length;
     syncedProductsRef.current = syncedProducts;
     // `stats.totalProducts` is maintained by the reconciliation effect above and
     // is the only independent evidence of what the catalogue *should* hold.
     const known = Number((stats as any)?.totalProducts ?? 0);
-    if (Number.isFinite(known) && known > 0) expectedProductCountRef.current = known;
+    if (Number.isFinite(known) && known > 0) {
+      expectedProductCountRef.current = known;
+      setExpectedProductCount(known);
+    }
   }, [syncedProducts, stats]);
 
   /*
@@ -4514,29 +4580,72 @@ export function POSProvider({ children }: { children: ReactNode }) {
        * The stamp is a claim about the store, so verify it against the store.
        * Re-fetching an empty catalogue costs a single read, which is the right
        * price for making this self-heal.
+       *
+       * `productCacheShort` is the same test for a *partial* store. Hydration
+       * skips rows whose JSON no longer parses, and a page write can land while
+       * an older, half-written row survives, so "some products are here" is not
+       * the same as "the catalogue is here". One shop reported 24 of 221 after
+       * a Windows install switch: non-zero, so the empty-store check stayed
+       * silent, and the stamp suppressed the re-fetch for a day. `stats` is the
+       * only independent witness of what the server holds, exactly as it is for
+       * customers above.
        */
-      const cacheContradictsStamp =
+      const expectedProducts = expectedProductCountRef.current;
+      const inHandProducts = syncedProductCountRef.current;
+      const productCacheShort =
         lastProdSync > 0 &&
         isCacheHydrated &&
-        syncedProductCountRef.current === 0 &&
+        expectedProducts > 0 &&
+        inHandProducts < Math.floor(expectedProducts * SHORTFALL_TOLERANCE) &&
         !isImpersonating &&
         !forcedProductResyncRef.current;
 
-      if (cacheContradictsStamp) {
+      const cacheContradictsStamp =
+        lastProdSync > 0 &&
+        isCacheHydrated &&
+        inHandProducts === 0 &&
+        !isImpersonating &&
+        !forcedProductResyncRef.current;
+
+      /*
+       * An impersonated catalogue has the same rule, and it kept being missed.
+       *
+       * Entering another tenant resets `businessId`, which purges the
+       * global-key caches and leaves this store empty. The stamp, however, is
+       * per business and stays: an older build wrote `full_products_sync` after
+       * a capped peek, so a stamp younger than a day silences the 24-hour
+       * branch, `cacheContradictsStamp` excludes impersonation, and the peek
+       * throttle only lived in the `lastProdSync <= 0` branch. The admin then
+       * saw an empty tenant catalogue that no branch would refill. A stamp
+       * cannot speak for rows that are not on this machine.
+       */
+      const impersonatedCatalogMissing =
+        isImpersonating &&
+        isCacheHydrated &&
+        inHandProducts === 0 &&
+        !forcedProductResyncRef.current;
+
+      if (impersonatedCatalogMissing) {
+        forcedProductResyncRef.current = true;
+        if (!isFullSyncingProducts) fetchFullProducts();
+      } else if (cacheContradictsStamp || productCacheShort) {
         forcedProductResyncRef.current = true;
 
         // Only tell the admin when something independently says there *are*
         // products; a brand-new shop with an empty catalogue is not an anomaly.
-        if (expectedProductCountRef.current > 0) {
+        if (expectedProducts > 0) {
           reportAnomaly(
-            'product_cache_lost',
-            `full_products_sync is stamped ${Math.round((now - lastProdSync) / 60000)} minutes old but the local product store is empty while the business is expected to hold ${expectedProductCountRef.current} products. Forcing a re-sync.`,
+            productCacheShort ? 'product_cache_short' : 'product_cache_lost',
+            productCacheShort
+              ? `full_products_sync is stamped ${Math.round((now - lastProdSync) / 60000)} minutes old but only ${inHandProducts} of an expected ${expectedProducts} products are readable locally. Forcing a re-sync.`
+              : `full_products_sync is stamped ${Math.round((now - lastProdSync) / 60000)} minutes old but the local product store is empty while the business is expected to hold ${expectedProducts} products. Forcing a re-sync.`,
             {
               userId: user.uid,
               businessId,
               details: {
                 stampAgeMs: now - lastProdSync,
-                expected: expectedProductCountRef.current,
+                expected: expectedProducts,
+                inHand: inHandProducts,
                 platform: (window as any).__TAURI_INTERNALS__ ? 'native' : 'web',
               },
             }
@@ -4577,7 +4686,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
     checkFullSyncStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMounted, businessId, firestore, isRealOnline, user, isCacheHydrated, canFetchSubData, isImpersonating]);
+  }, [isMounted, businessId, firestore, isRealOnline, user, isCacheHydrated, canFetchSubData, isImpersonating, expectedProductCount]);
   
   // Initial Delta Sync (Silent Catch-up on mount)
   // Runs once on becoming online. The "no-op → reconnect → effect re-fires"
