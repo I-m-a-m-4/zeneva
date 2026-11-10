@@ -83,9 +83,20 @@ export function ConsoleGuard() {
       originalLog.apply(console, args);
     };
 
+    const isExtensionOrigin = (value: string) =>
+      /(chrome|moz|safari|safari-web|ms-browser)-extension:\/\//i.test(value);
+
     const handleErrorEvent = (event: ErrorEvent) => {
       const message = event.message || '';
       const filename = event.filename || '';
+      // A content script that patches fetch can throw from its own background
+      // request. That rejection belongs to the extension, not to this app, and
+      // must not replace the page with an error overlay.
+      if (isExtensionOrigin(filename) || isExtensionOrigin(message)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (
         suppressedPatterns.some(pattern => message.includes(pattern) || filename.includes(pattern)) ||
         filename.includes('bundle.js') ||
@@ -99,6 +110,12 @@ export function ConsoleGuard() {
     const handleRejectionEvent = (event: PromiseRejectionEvent) => {
       const reason = event.reason;
       const message = reason?.message || String(reason) || '';
+      const stack = String(reason?.stack || '');
+      if (isExtensionOrigin(stack) || isExtensionOrigin(message)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (suppressedPatterns.some(pattern => message.includes(pattern))) {
         event.preventDefault();
         event.stopPropagation();

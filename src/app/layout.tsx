@@ -233,6 +233,26 @@ const bootErrorFallbackScript = `
   if (window.__zenevaBootFallback) return;
   window.__zenevaBootFallback = true;
   var shown = false;
+  // A browser extension that wraps window.fetch owns its own failures. Left
+  // alone, one of its background requests rejecting shows a full-screen error
+  // overlay over a page that is working. Registered before any framework
+  // listener so the event never reaches it.
+  function isExtensionFrame(value) {
+    return /(chrome|moz|safari|safari-web|ms-browser)-extension:\\/\\//i.test(String(value || ''));
+  }
+  window.addEventListener('unhandledrejection', function (e) {
+    var reason = e && e.reason;
+    if (isExtensionFrame(reason && (reason.stack || reason.message))) {
+      e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+  }, true);
+  window.addEventListener('error', function (e) {
+    if (isExtensionFrame(e && e.filename) || isExtensionFrame(e && e.message)) {
+      e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+  }, true);
   function showBootError() {
     if (shown || window.__ZENEVA_READY__) return;
     if (document.getElementById('zeneva-boot-error')) return;
