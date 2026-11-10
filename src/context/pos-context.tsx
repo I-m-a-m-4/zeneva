@@ -457,7 +457,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const { user, isUserLoading } = useUser();
   const firestore = useFirestore();
   const [refreshKey, setRefreshKey] = useState(0);
-  const { activeBranchId } = useBranch();
+  const { activeBranchId, branches } = useBranch();
 
   // --- States ---
   const [impersonatedUserId, setImpersonatedUserId] = useState<string | null>(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zeneva_impersonated_user_id') : null));
@@ -1293,16 +1293,29 @@ export function POSProvider({ children }: { children: ReactNode }) {
     return merged.sort((a, b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
   }, [initialProducts, syncedProducts, queuedActions, isRealOnline, businessId, isProductCatalogPending]);
 
+  /*
+   * A branch id belongs to the business that issued it, but
+   * `zeneva_active_branch` is one global key: it survives impersonation and
+   * business switches. The admin's own branch id then narrowed a tenant's
+   * catalogue to the few rows that happened to match — or to nothing at all.
+   * Narrow only when the selected id is one this business's branch list actually
+   * contains, so an unverified selection cannot masquerade as an empty store.
+   */
+  const branchScopesBusiness = useMemo(() => {
+    if (!activeBranchId || activeBranchId === 'all') return false;
+    return branches.some(b => b.id === activeBranchId && b.businessId === businessId);
+  }, [activeBranchId, branches, businessId]);
+
   const products = useMemo(() => {
     if (!allProducts) return null;
-    if (!activeBranchId || activeBranchId === 'all') return allProducts;
+    if (!branchScopesBusiness) return allProducts;
     return allProducts.filter(p => {
       if (activeBranchId === businessId) {
         return !p.branchId || p.branchId === businessId || p.branchId === 'all';
       }
       return p.branchId === activeBranchId;
     });
-  }, [allProducts, activeBranchId, businessId]);
+  }, [allProducts, activeBranchId, businessId, branchScopesBusiness]);
 
   const profile = useMemo(() => {
     if (currentUserProfile) return currentUserProfile;
@@ -1384,14 +1397,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const receipts = useMemo(() => {
     if (!allReceipts) return null;
-    if (!activeBranchId || activeBranchId === 'all') return allReceipts;
+    if (!branchScopesBusiness) return allReceipts;
     return allReceipts.filter(r => {
       if (activeBranchId === businessId) {
         return !r.branchId || r.branchId === businessId || r.branchId === 'all';
       }
       return r.branchId === activeBranchId;
     });
-  }, [allReceipts, activeBranchId, businessId]);
+  }, [allReceipts, activeBranchId, businessId, branchScopesBusiness]);
 
   const allCustomers = useMemo(() => {
     let merged = [...(initialCustomers || [])];
@@ -1442,25 +1455,25 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const customers = useMemo(() => {
     if (!allCustomers) return null;
-    if (!activeBranchId || activeBranchId === 'all') return allCustomers;
+    if (!branchScopesBusiness) return allCustomers;
     return allCustomers.filter(c => {
       if (activeBranchId === businessId) {
         return !c.branchId || c.branchId === businessId || c.branchId === 'all';
       }
       return c.branchId === activeBranchId;
     });
-  }, [allCustomers, activeBranchId, businessId]);
+  }, [allCustomers, activeBranchId, businessId, branchScopesBusiness]);
 
   const onlineOrders = useMemo(() => {
     if (!initialOnlineOrders) return [];
-    if (!activeBranchId || activeBranchId === 'all') return initialOnlineOrders;
+    if (!branchScopesBusiness) return initialOnlineOrders;
     return initialOnlineOrders.filter(o => {
       if (activeBranchId === businessId) {
         return !o.branchId || o.branchId === businessId || o.branchId === 'all';
       }
       return o.branchId === activeBranchId;
     });
-  }, [initialOnlineOrders, activeBranchId, businessId]);
+  }, [initialOnlineOrders, activeBranchId, businessId, branchScopesBusiness]);
 
   const users = useMemo(() => {
     if (syncedUsers.length > 0) return syncedUsers;
@@ -2122,6 +2135,23 @@ export function POSProvider({ children }: { children: ReactNode }) {
             'product_cache_write_failed',
             `Fetched ${allFetched.length} products while impersonating but the local mirror rejected the write. The peek stamp is withheld so the next visit re-fetches.`,
             { userId: user.uid, businessId, details: { fetched: allFetched.length, impersonating: true } },
+          );
+        }
+
+        /*
+         * A short peek is a different fault from a short cache: the cache was
+         * rebuilt from this very answer, so the numbers can only be reconciled
+         * by what the query returned. `stats` says how many documents carry this
+         * businessId, and the cap is a known slice, so anything below the target
+         * means the read itself is missing rows (a missing `name`, an index, a
+         * rule that filters silently).
+         */
+        const peekExpected = Math.min(expectedProductCountRef.current, IMPERSONATION_PRODUCT_CAP);
+        if (peekExpected > 0 && allFetched.length < Math.floor(peekExpected * 0.9)) {
+          reportAnomaly(
+            'product_peek_truncated',
+            `An impersonation read returned ${allFetched.length} products where the aggregate expects ${peekExpected} (cap ${IMPERSONATION_PRODUCT_CAP}). The server answer itself is short.`,
+            { userId: user.uid, businessId, details: { fetched: allFetched.length, expected: peekExpected, impersonating: true } },
           );
         }
         return;
@@ -4541,8 +4571,22 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
       if (isImpersonating) {
         // While impersonating, local storage belongs to the admin machine, not the tenant.
-        // If in-memory customers are empty, or the peek stamp is stale, fetch full customers.
-        if ((inHand === 0 || now - lastCustPeek > dayInterval) && !isFullSyncingCustomers) {
+        // If in-memory customers are empty or short, or the peek stamp is stale, fetch full customers.
+        // Customers sync in full (no cap), so a partial mirror is the same lie
+        // the product peek told: non-empty, stamped, and never re-fetched.
+        if (
+          (inHand === 0 || short || now - lastCustPeek > dayInterval) &&
+          !isFullSyncingCustomers &&
+          !forcedCustomerResyncRef.current
+        ) {
+          forcedCustomerResyncRef.current = true;
+          if (expected > 0 && inHand > 0) {
+            reportAnomaly(
+              'customer_cache_short',
+              `Impersonating a business with ${expected} customers, but only ${inHand} are readable locally. Forcing a customer re-sync.`,
+              { userId: user?.uid, businessId, details: { inHand, expected, impersonating: true } },
+            );
+          }
           fetchFullCustomers();
         }
       } else if (!isFullSyncingCustomers && (unreadable || emptyContradictsStamp || short) && !forcedCustomerResyncRef.current && isCacheHydrated) {
@@ -4618,15 +4662,43 @@ export function POSProvider({ children }: { children: ReactNode }) {
        * throttle only lived in the `lastProdSync <= 0` branch. The admin then
        * saw an empty tenant catalogue that no branch would refill. A stamp
        * cannot speak for rows that are not on this machine.
+       *
+       * The empty test alone was not enough either. A mirror holding one
+       * readable row is still "the peek ran, keep it for a day" as far as the
+       * throttle is concerned, so an admin opening a 221-product shop saw one
+       * tile and nothing fetched. The peek is capped, so the honest target is
+       * `min(expected, cap)`: falling below it means the slice on disk is not
+       * the slice the server has.
        */
-      const impersonatedCatalogMissing =
+      const impersonationTarget = Math.min(expectedProducts, IMPERSONATION_PRODUCT_CAP);
+      const impersonatedCatalogShort =
         isImpersonating &&
         isCacheHydrated &&
-        inHandProducts === 0 &&
-        !forcedProductResyncRef.current;
+        !forcedProductResyncRef.current &&
+        (inHandProducts === 0 ||
+          (impersonationTarget > 0 &&
+            inHandProducts < Math.floor(impersonationTarget * SHORTFALL_TOLERANCE)));
 
-      if (impersonatedCatalogMissing) {
+      if (impersonatedCatalogShort) {
         forcedProductResyncRef.current = true;
+
+        if (expectedProducts > 0) {
+          reportAnomaly(
+            'product_cache_short',
+            `Impersonating a business that holds ${expectedProducts} products, but only ${inHandProducts} are readable locally (peek target ${impersonationTarget}). Forcing a re-fetch of the slice.`,
+            {
+              userId: user.uid,
+              businessId,
+              details: {
+                expected: expectedProducts,
+                inHand: inHandProducts,
+                target: impersonationTarget,
+                impersonating: true,
+              },
+            }
+          );
+        }
+
         if (!isFullSyncingProducts) fetchFullProducts();
       } else if (cacheContradictsStamp || productCacheShort) {
         forcedProductResyncRef.current = true;

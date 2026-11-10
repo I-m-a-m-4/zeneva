@@ -1,6 +1,6 @@
 {
   "name": "nextn",
-  "version": "3.5.11",
+  "version": "3.5.12",
   "private": true,
   "scripts": {
     "predev": "node scripts/clean-sw.mjs",
@@ -32,7 +32,8 @@
     "test:catalog-state": "tsx scripts/check-catalog-state.ts",
     "test:plan": "tsx scripts/test-plan-expiry.ts",
     "test:i18n": "tsx scripts/check-i18n.ts",
-    "validate:android": "node scripts/validate-android-bundle.mjs"
+    "validate:android": "node scripts/validate-android-bundle.mjs",
+    "audit:stock": "tsx scripts/reconcile-stock-ledger.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.36",
