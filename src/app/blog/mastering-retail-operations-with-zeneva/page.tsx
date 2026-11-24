@@ -1,6 +1,7 @@
 import { Metadata } from 'next';
 import { BLOG_ARCHIVE_DATE, truncateMeta } from '@/lib/blog-data';
-import MasteringZenevaClient, { MASTERING_RETAIL_FAQS } from './mastering-retail-client';
+import MasteringZenevaClient from './mastering-retail-client';
+import { MASTERING_RETAIL_FAQS } from './faqs';
 
 const siteUrl = 'https://zeneva.space';
 const postUrl = `${siteUrl}/blog/mastering-retail-operations-with-zeneva`;
