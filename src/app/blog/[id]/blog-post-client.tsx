@@ -43,8 +43,12 @@ import {
   Briefcase,
   ExternalLink,
   ChevronLeft,
-  Instagram,
-  ArrowRight
+  ArrowRight,
+  Wrench,
+  Layers,
+  List,
+  Download,
+  ShieldCheck
 } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -52,7 +56,14 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useToast } from '@/hooks/use-toast';
 import { ThemeProvider } from '@/components/theme-provider';
-import { allBlogPosts, getPostDate, getReadingMinutes, getRelatedPosts } from '@/lib/blog-data';
+import {
+  allBlogPosts,
+  buildBlogAttributionUrl,
+  getContextualToolForPost,
+  getPostDate,
+  getReadingMinutes,
+  getRelatedPosts,
+} from '@/lib/blog-data';
 
 // Plan promo shown at the end of every article.
 //
@@ -106,7 +117,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
       excerpt: initialPostData.excerpt,
       imageUrl: initialPostData.imageUrl,
       authorId: 'admin',
-      authorName: 'Zeneva Editorial',
+      authorName: initialPostData.authorName || 'Zeneva Editorial',
       published: true,
       category: initialPostData.category,
       directAnswer: initialPostData.directAnswer,
@@ -208,7 +219,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                 excerpt: staticPost.excerpt,
                 imageUrl: staticPost.imageUrl,
                 authorId: 'admin',
-                authorName: 'Zeneva Editorial',
+                authorName: staticPost.authorName || 'Zeneva Editorial',
                 published: true,
                 category: staticPost.category,
                 directAnswer: staticPost.directAnswer,
@@ -235,9 +246,31 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
     fetchPost();
   }, [firestore, id, router]);
 
+  const contextualTool = React.useMemo(
+    () =>
+      getContextualToolForPost({
+        slug: post?.slug || id,
+        category: post?.category,
+      }),
+    [post?.slug, post?.category, id],
+  );
+
+  const activeSlug = post?.slug || id;
+
   const copyLink = () => {
     navigator.clipboard.writeText(window.location.href);
     toast({ title: 'Link Copied', description: 'Article link added to clipboard.' });
+  };
+
+  const shareOnX = () => {
+    const url = encodeURIComponent(window.location.href);
+    const text = encodeURIComponent(post?.title || 'Zeneva Retail Guide');
+    window.open(`https://twitter.com/intent/tweet?text=${text}&url=${url}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const shareOnWhatsApp = () => {
+    const message = encodeURIComponent(`${post?.title || 'Zeneva Retail Guide'}\n${window.location.href}`);
+    window.open(`https://wa.me/?text=${message}`, '_blank', 'noopener,noreferrer');
   };
 
   if (isLoading) {
@@ -325,7 +358,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                 [&_strong]:text-slate-900 [&_strong]:font-semibold
                 [&_a]:text-orange-600 [&_a]:no-underline hover:[&_a]:underline [&_a]:transition-all
                 [&_blockquote]:border-l-2 [&_blockquote]:border-slate-200 [&_blockquote]:pl-6 [&_blockquote]:italic [&_blockquote]:text-slate-500
-                [&_img]:rounded-3xl [&_img]:shadow-sm
+                [&_img]:rounded-2xl [&_img]:border [&_img]:border-slate-200 [&_img]:bg-white [&_img]:p-1.5 [&_img]:shadow-sm [&_img]:my-8 [&_img]:w-full [&_img]:h-auto
                 [&_hr]:border-slate-100 [&_hr]:my-16
                 [&_table]:border-collapse [&_th]:text-left [&_th]:font-semibold [&_th]:text-slate-900 [&_th]:pb-4 [&_td]:py-4 [&_td]:border-t [&_td]:border-slate-100
               ">
@@ -334,14 +367,45 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                     of prose. Keeping it above the body is the single biggest
                     AI-citation lever on these pages. */}
                 {(post as any).directAnswer && (
-                  <div className="mb-12 rounded-2xl border border-orange-200 bg-orange-50/60 p-6">
+                  <div className="mb-8 rounded-2xl border border-orange-200 bg-orange-50/60 p-6">
                     <p className="mb-2 text-[11px] font-black uppercase tracking-widest text-orange-700">
                       Quick answer
                     </p>
-                    <p className="text-lg font-medium leading-relaxed text-slate-800">
+                    <p className="text-lg font-medium leading-relaxed text-slate-800 !mb-0">
                       {(post as any).directAnswer}
                     </p>
                   </div>
+                )}
+
+                {/* Collapsible Mobile Table of Contents (75%+ Nigerian traffic is mobile) */}
+                {headings.length > 0 && (
+                  <details className="lg:hidden mb-10 rounded-2xl border border-slate-200 bg-slate-50/80 px-5 py-4 group">
+                    <summary className="flex items-center justify-between cursor-pointer list-none text-xs font-black uppercase tracking-widest text-slate-800">
+                      <span className="inline-flex items-center gap-2">
+                        <List className="h-3.5 w-3.5 text-orange-600" />
+                        On this page ({headings.length} sections)
+                      </span>
+                      <ChevronRight className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-90" />
+                    </summary>
+                    <nav className="mt-4 pt-3 border-t border-slate-200/80 flex flex-col gap-2.5">
+                      {headings.map((heading) => {
+                        const hid = heading.toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, '-');
+                        return (
+                          <button
+                            key={hid}
+                            type="button"
+                            onClick={() => {
+                              const el = document.getElementById(hid);
+                              if (el) el.scrollIntoView({ behavior: 'smooth' });
+                            }}
+                            className="text-left text-xs font-semibold text-slate-600 hover:text-orange-600 transition-colors"
+                          >
+                            {heading}
+                          </button>
+                        );
+                      })}
+                    </nav>
+                  </details>
                 )}
 
                 <ReactMarkdown 
@@ -416,13 +480,13 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                       </div>
                       <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto shrink-0">
                         <Link 
-                          href="/signup" 
+                          href={buildBlogAttributionUrl('/signup', activeSlug, 'table_cta')} 
                           className="w-full sm:w-auto px-6 py-2.5 bg-primary hover:bg-orange-600 active:scale-95 text-white rounded-xl font-bold text-xs shadow-sm transition-all whitespace-nowrap text-center"
                         >
                           Create Free Account &rarr;
                         </Link>
                         <Link 
-                          href="/download" 
+                          href={buildBlogAttributionUrl('/download', activeSlug, 'table_download')} 
                           className="w-full sm:w-auto px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl font-semibold text-xs shadow-sm transition-all whitespace-nowrap text-center"
                         >
                           Download App
@@ -432,30 +496,73 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                   </div>
                 )}
 
+                {/* Free Manual Utility / Comparison Bridge */}
+                <div className="mt-14 rounded-2xl border-2 border-dashed border-slate-200 bg-[#F9F8F6] p-6 sm:p-8">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                    <div className="space-y-2 max-w-xl">
+                      <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-orange-700 bg-orange-100 px-2.5 py-1 rounded-full">
+                        <Wrench className="h-3 w-3" />
+                        <span>{contextualTool.badge}</span>
+                      </div>
+                      <h4 className="text-lg sm:text-xl font-black text-slate-950 tracking-tight !mt-2 !mb-1">
+                        {contextualTool.title}
+                      </h4>
+                      <p className="text-sm text-slate-600 leading-relaxed !mb-0">
+                        {contextualTool.description}
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 shrink-0">
+                      <Link
+                        href={contextualTool.href}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 !text-white font-bold text-xs whitespace-nowrap transition-colors no-underline"
+                      >
+                        {contextualTool.ctaLabel}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                      {contextualTool.templateHref && (
+                        <a
+                          href={contextualTool.templateHref}
+                          download
+                          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 !text-emerald-900 font-bold text-xs whitespace-nowrap transition-colors no-underline"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {contextualTool.templateLabel || 'Download Stocktake CSV'}
+                        </a>
+                      )}
+                      <Link
+                        href={buildBlogAttributionUrl(contextualTool.secondaryHref, activeSlug, 'tool_bridge')}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-orange-50 border border-slate-200 !text-slate-900 font-bold text-xs whitespace-nowrap transition-colors no-underline"
+                      >
+                        {contextualTool.secondaryLabel}
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+
                 {/* FAQ Section */}
                 <div className="mt-24 pt-16 border-t border-slate-100">
                   <h3 className="text-2xl font-black text-slate-950 mb-8 tracking-tight font-bricolage">Operational FAQ</h3>
                   <Accordion type="multiple" className="w-full">
                     {((post as any).faq || [
                       {
-                        question: "How does Zeneva track profit automatically?",
-                        answer: "Zeneva links every transaction to your product cost and sales price in real-time. Our system calculates your gross and net margins instantly across all outlets, so you always know exactly how much profit you've made today."
+                        question: "How does Zeneva calculate gross profit and margin?",
+                        answer: "Zeneva compares the cost price recorded on each product against the selling price on every completed receipt. Reports show gross margin per item, category, and branch — provided cost prices are entered and updated when supplier prices move."
                       },
                       {
-                        question: "What makes Zeneva different from other inventory tools?",
-                        answer: "Most tools report the past. Zeneva predicts the future. Zen AI analyzes demand patterns and recommends exact stock decisions to maximize profit and reduce wastage."
+                        question: "What makes Zeneva different from generic cloud inventory tools?",
+                        answer: "Two things: an embedded local SQLite engine on desktop (and IndexedDB on mobile) so the till keeps selling and printing receipts during internet outages, and pure-arithmetic peer-median forensics that flag unusual cashier voids, discounts, and price overrides without guessing."
                       },
                       {
-                        question: "Does Zeneva work without internet?",
-                        answer: "Yes. The Zeneva POS works fully offline. All transactions are queued and synced automatically once connectivity returns—ensuring no sales are ever lost even in low-signal areas."
+                        question: "Does Zeneva work when the internet goes down?",
+                        answer: "Yes. Cash and card-terminal sales, barcode scanning, and 58mm/80mm ESC/POS thermal receipt printing continue locally offline. All queued mutations sync automatically through the offline reconciliation queue once connectivity returns."
                       },
                       {
-                        question: "Can I manage multiple shops from one account?",
-                        answer: "Absolutely. Zeneva was built for enterprise scale. You can monitor stock levels, sales, and staff across 50+ locations from a single high-fidelity dashboard."
+                        question: "Can I manage multiple branches from one account?",
+                        answer: "Yes. You can scope cashier logins to a single branch, record inter-branch stock transfers with a mandatory receiving confirmation so goods do not vanish in transit, and compare margin percentage, stock turn, and shrinkage across locations."
                       },
                       {
-                        question: "How accurate are the Zen AI predictions?",
-                        answer: "Zen AI improves continuously using your historical sales, time-based demand, and customer behavior. Accuracy typically reaches over 94% after just 30 days of consistent data."
+                        question: "Can Zen AI modify my prices or stock without permission?",
+                        answer: "No. Zen AI never writes directly to your database. Every action it suggests — restock orders, price adjustments, or dead-stock markdowns — is presented as a proposal card that an authorized manager or owner must review and approve first."
                       }
                     ]).map((item: any, index: number) => (
                       <AccordionItem key={index} value={`item-${index}`} className="border-slate-100">
@@ -468,6 +575,37 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                       </AccordionItem>
                     ))}
                   </Accordion>
+                </div>
+
+                {/* Verified E-E-A-T Editorial & Technical Review Credential Box */}
+                <div className="mt-14 rounded-2xl border border-slate-200 bg-slate-50/70 p-6 flex flex-col sm:flex-row items-start gap-4">
+                  <div className="h-11 w-11 rounded-xl bg-slate-950 text-white flex items-center justify-center shrink-0">
+                    <ShieldCheck className="h-5 w-5 text-orange-400" />
+                  </div>
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-black text-slate-950 !mb-0">
+                        Authored &amp; Technically Reviewed by Zeneva Retail Engineering
+                      </p>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        CAC Reg: BN 9673520
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed !mb-0">
+                      Every pricing breakdown, offline SQLite procedure, and loss-prevention formula in this guide is verified against Zeneva&apos;s production POS codebase and published Nigerian vendor tiers. Built in Lagos for physical retail stores across West Africa.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] font-bold">
+                      <Link href="/about/our-mission" className="text-orange-600 hover:underline">
+                        Our Mission &amp; Team
+                      </Link>
+                      <Link href="/compare" className="text-slate-700 hover:text-slate-950 hover:underline">
+                        Live Competitor Matrix
+                      </Link>
+                      <Link href="/status" className="text-slate-700 hover:text-slate-950 hover:underline">
+                        System Uptime Observatory
+                      </Link>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -546,8 +684,8 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-4 sm:items-center">
-                    <Link href="/signup" className="hover:bg-[#0f172a] transition-colors text-sm font-medium text-white tracking-tight font-dm-sans bg-[#1e293b] rounded-md pt-2.5 pr-8 pb-2.5 pl-8 shadow-sm text-center">Start free</Link>
-                    <Link href="/pricing" className="transition-colors text-sm font-medium bg-[#ffffff] border rounded-md px-8 py-2.5 font-dm-sans tracking-tight hover:text-slate-600 text-slate-900 border-stone-200 shadow-sm text-center">Compare plans</Link>
+                    <Link href={buildBlogAttributionUrl('/signup', activeSlug, 'footer_plans')} className="hover:bg-[#0f172a] transition-colors text-sm font-medium text-white tracking-tight font-dm-sans bg-[#1e293b] rounded-md pt-2.5 pr-8 pb-2.5 pl-8 shadow-sm text-center">Start free</Link>
+                    <Link href={buildBlogAttributionUrl('/pricing', activeSlug, 'footer_plans_pricing')} className="transition-colors text-sm font-medium bg-[#ffffff] border rounded-md px-8 py-2.5 font-dm-sans tracking-tight hover:text-slate-600 text-slate-900 border-stone-200 shadow-sm text-center">Compare plans</Link>
                     <p className="text-xs text-slate-500 font-medium sm:ml-2">No card needed for Starter.</p>
                   </div>
                 </div>
@@ -558,11 +696,14 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                  <div className="flex items-center gap-6">
                     <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Share</span>
                     <div className="flex gap-4">
-                      <button onClick={copyLink} className="text-slate-400 hover:text-slate-900 transition-colors">
+                      <button type="button" onClick={copyLink} aria-label="Copy article link" title="Copy link" className="text-slate-400 hover:text-slate-900 transition-colors">
                         <Share2 className="h-4 w-4" />
                       </button>
-                      <button className="text-slate-400 hover:text-slate-900 transition-colors">
+                      <button type="button" onClick={shareOnX} aria-label="Share on X" title="Share on X" className="text-slate-400 hover:text-slate-900 transition-colors">
                         <Twitter className="h-4 w-4" />
+                      </button>
+                      <button type="button" onClick={shareOnWhatsApp} aria-label="Share on WhatsApp" title="Share on WhatsApp" className="text-slate-400 hover:text-emerald-600 transition-colors">
+                        <MessageCircle className="h-4 w-4" />
                       </button>
                     </div>
                  </div>
@@ -609,28 +750,38 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                  </div>
 
                   <div className="pt-10 border-t border-slate-100">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 mb-6 font-mono">Follow Mission</p>
-                    <Link 
-                      href="https://instagram.com/zeneva_pos" 
-                      target="_blank"
-                      className="group flex flex-col gap-4 p-5 rounded-2xl bg-slate-50 hover:bg-white border border-transparent hover:border-slate-200 transition-all duration-300 shadow-sm hover:shadow-md"
-                    >
-                      <div className="flex items-center gap-3">
-                         <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-purple-600 to-orange-500 p-[2px]">
-                            <div className="h-full w-full rounded-[10px] bg-white flex items-center justify-center">
-                               <Instagram className="h-5 w-5 text-slate-900" />
-                            </div>
-                         </div>
-                         <div>
-                            <p className="text-xs font-black text-slate-950 uppercase tracking-tighter">@zeneva_pos</p>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Follow Tactical Feed</p>
-                         </div>
-                      </div>
-                      <p className="text-[10px] leading-relaxed text-slate-500 font-medium">Join 2.5k+ retailers getting daily growth tactics and operational insights on the gram.</p>
-                      <div className="flex items-center gap-1.5 text-[10px] font-black text-slate-950 uppercase tracking-widest group-hover:gap-2 transition-all">
-                        Follow Now <ArrowRight className="h-3 w-3" />
-                      </div>
-                    </Link>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 mb-4 font-mono">Take Action</p>
+                    <div className="flex flex-col gap-3 p-5 rounded-2xl bg-[#FFF7ED]/80 border-2 border-dashed border-orange-200 shadow-sm">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-orange-700">
+                        Free 1-Till Starter Plan
+                      </span>
+                      <p className="text-sm font-extrabold text-slate-950 leading-snug">
+                        Test Zeneva offline on your shop counter
+                      </p>
+                      <p className="text-xs leading-relaxed text-slate-600">
+                        Unlimited products, thermal &amp; WhatsApp receipts, and margin tracking. No card required.
+                      </p>
+                      <Link
+                        href={buildBlogAttributionUrl('/signup', activeSlug, 'sidebar_cta')}
+                        className="mt-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors"
+                      >
+                        Start Free on 1 Till <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                      <Link
+                        href={contextualTool.href}
+                        className="inline-flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-slate-200 hover:border-orange-300 text-slate-800 text-[11px] font-bold transition-colors"
+                      >
+                        <span className="truncate">{contextualTool.ctaLabel}</span>
+                        <Wrench className="h-3 w-3 text-orange-600 shrink-0 ml-1" />
+                      </Link>
+                      <Link
+                        href={buildBlogAttributionUrl('/compare', activeSlug, 'sidebar_compare')}
+                        className="inline-flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 text-[11px] font-bold transition-colors"
+                      >
+                        <span>Compare POS Systems</span>
+                        <Layers className="h-3 w-3 text-slate-500 shrink-0 ml-1" />
+                      </Link>
+                    </div>
                   </div>
 
                   <div className="pt-10 border-t border-slate-100">
@@ -666,7 +817,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <Link
-              href="/signup"
+              href={buildBlogAttributionUrl('/signup', activeSlug, 'mobile_bar')}
               className="px-4 py-2 bg-primary hover:bg-orange-600 active:scale-95 text-white font-bold text-xs rounded-lg shadow-sm transition-transform"
             >
               Start Free &rarr;

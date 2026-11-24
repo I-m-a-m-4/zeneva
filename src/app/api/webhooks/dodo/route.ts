@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { adminFirestore } from '@/firebase/admin';
 import { notifyAdminsOfSubscription } from '@/lib/server/notifications';
+import { recordFailedPaymentAndRecover, markPaymentRecovered } from '@/lib/server/gtm-intelligence';
 
 /**
  * POST /api/webhooks/dodo — Dodo Payments Standard Webhooks receiver.
@@ -252,6 +253,13 @@ export async function POST(req: Request) {
               await batch.commit();
               console.log(`[dodo-webhook] Applied plan update to business: ${businessId} (${planId}, ${currency} ${calculatedAmount})`);
               
+              // Mark any prior failed checkout for this business as recovered
+              markPaymentRecovered({
+                reference: pData.payment_id || null,
+                businessId,
+                customerEmail: pData.customer?.email || null,
+              }).catch(() => {});
+
               // Notify platform admins/owners about the new subscription
               notifyAdminsOfSubscription({
                 businessName: bData.name || 'Another Business',
@@ -275,6 +283,24 @@ export async function POST(req: Request) {
         break;
       }
         
+      case 'payment.failed':
+      case 'subscription.failed':
+      case 'subscription.on_hold': {
+        const pData = event.data || {};
+        const metadata = pData.metadata || {};
+        await recordFailedPaymentAndRecover({
+          gateway: 'dodo',
+          reference: String(pData.payment_id || pData.subscription_id || `dodo_fail_${Date.now()}`),
+          businessId: metadata.businessId || metadata.business_id || pData.business_id || null,
+          customerEmail: pData.customer?.email || metadata.email || null,
+          planId: metadata.planId || metadata.plan || 'pro',
+          amount: Number(pData.total_amount || pData.amount || 0) / 100,
+          currency: String(pData.currency || 'USD').toUpperCase(),
+          failureReason: pData.error_message || pData.failure_reason || `Dodo ${event.type}`,
+        }).catch((err) => console.warn('[dodo-webhook] Payment recovery error:', err));
+        break;
+      }
+
       case 'subscription.cancelled':
         console.log('Subscription Cancelled:', event.data?.business_id);
         // TODO: Handle cancellation

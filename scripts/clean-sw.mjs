@@ -49,3 +49,19 @@ if (fs.existsSync(publicDir)) {
     );
   }
 }
+
+// Launch ZenGTM Autonomous Outreach Background Daemon
+try {
+  const { spawn } = await import('child_process');
+  const daemonPath = path.join(process.cwd(), 'scripts', 'zengtm-daemon.mjs');
+  if (fs.existsSync(daemonPath)) {
+    const child = spawn(process.execPath, [daemonPath], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    console.log('[predev] 🚀 ZenGTM Autonomous Outreach Daemon spawned in background.');
+  }
+} catch (e) {
+  console.warn('[predev] ZenGTM daemon spawn note:', e.message);
+}

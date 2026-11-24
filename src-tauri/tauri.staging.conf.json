@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Stress Test Lab",
+  "version": "3.5.12",
+  "identifier": "com.zeneva.stresslab",
+  "build": {
+    "frontendDist": "stress-test-lab",
+    "devUrl": "http://127.0.0.1:9007",
+    "beforeDevCommand": "",
+    "beforeBuildCommand": ""
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "stress-test-lab",
+        "title": "Stress Test Lab",
+        "url": "index.html",
+        "create": false,
+        "width": 1024,
+        "height": 768,
+        "resizable": true,
+        "decorations": true,
+        "visible": true,
+        "devtools": false,
+        "dragDropEnabled": false,
+        "dataDirectory": "com.zeneva.stresslab"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'",
+      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'",
+      "assetProtocol": { "enable": false, "scope": [] },
+      "capabilities": [
+        {
+          "identifier": "stress-test-lab-only",
+          "description": "Offline lab only: no SQL, filesystem, network, shell, updater or window creation access.",
+          "local": true,
+          "windows": ["stress-test-lab"],
+          "permissions": ["core:app:allow-version"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "createUpdaterArtifacts": false,
+    "icon": ["icons/icon.ico", "icons/32x32.png"]
+  },
+  "plugins": {
+    "updater": { "endpoints": [], "pubkey": "" }
+  }
+}

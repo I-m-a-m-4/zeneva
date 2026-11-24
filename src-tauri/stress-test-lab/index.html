@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Stress Test Lab</title>
+  <link rel="stylesheet" href="lab.css">
+  <script type="module" src="lab.mjs"></script>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">ZENEVA / ISOLATED NATIVE SANDBOX</p>
+    <h1>Stress Test Lab</h1>
+    <p class="badge">Offline only · synthetic data · bounded workload</p>
+    <section aria-labelledby="scope">
+      <h2 id="scope">A safe place to measure, not a second POS</h2>
+      <p>This dedicated frontend does not load the retail app. Firebase, emulators, API routes, telemetry, payments, updates and install coordination are absent. No production data is read or written.</p>
+      <p>Runs exercise an in-memory synthetic catalogue. Results do not certify POS correctness, SQLite durability, offline reconciliation or full-app performance. Closing this window discards the workload.</p>
+      <p class="identity">Native identity: <code>com.zeneva.stresslab</code></p>
+    </section>
+    <section aria-labelledby="workload">
+      <h2 id="workload">Synthetic workload</h2>
+      <div class="controls">
+        <label>Products (1–50,000)<input id="products" type="number" min="1" max="50000" step="1" value="1000"></label>
+        <label>Operations (1–250,000)<input id="operations" type="number" min="1" max="250000" step="1" value="10000"></label>
+      </div>
+      <div class="actions"><button id="run" type="button">Run workload</button><button id="stop" type="button" disabled>Stop</button></div>
+      <progress id="progress" max="1" value="0" aria-label="Workload progress"></progress>
+      <pre id="result" role="status" aria-live="polite">Ready. Nothing runs until you choose Run workload.</pre>
+    </section>
+  </main>
+</body>
+</html>

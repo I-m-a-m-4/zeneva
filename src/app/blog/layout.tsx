@@ -1,7 +1,7 @@
 import { Metadata } from 'next';
 
-const blogTitle = 'Blog - Retail Operations, Inventory & POS Insights | Zeneva';
-const blogDescription = 'Guides on retail operations, inventory control, POS systems and profit in Nigeria — from the team building Zeneva, the offline-first retail OS.';
+const blogTitle = 'POS Pricing, Comparisons & Retail Operations | Zeneva Blog';
+const blogDescription = 'Buying guides, POS price breakdowns, Bumpa/Loyverse/Square comparisons, free retail calculators, and offline POS playbooks for Nigerian & African stores.';
 
 export const metadata: Metadata = {
   // Absolute so the root `%s | Zeneva` template does not append a second brand
@@ -9,14 +9,14 @@ export const metadata: Metadata = {
   title: { absolute: blogTitle },
   description: blogDescription,
   keywords: [
-    'retail case studies nigeria',
-    'how to manage boutique inventory',
-    'pos system tutorials',
-    'business growth tactics for mini-marts',
-    'reducing inventory shrinkage',
-    'zeneva retail insights',
-    'offline point of sale guide',
-    'multi-currency retail billing'
+    'pos system price in nigeria',
+    'best offline pos software nigeria',
+    'zeneva vs loyverse vs bumpa',
+    'free pos system for small shop nigeria',
+    'excel to pos inventory migration',
+    'stop cashier theft audit logs',
+    'supermarket and pharmacy pos nigeria',
+    'retail vat calculator and barcode maker'
   ],
   alternates: {
     canonical: '/blog'

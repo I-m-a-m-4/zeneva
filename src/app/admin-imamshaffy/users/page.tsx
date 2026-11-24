@@ -40,6 +40,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  CustomerIntelligenceTab,
+  WhatsAppIcon,
+  buildWhatsAppLink,
+} from '@/components/admin/user-detail/whatsapp-intelligence';
 import {
   PlusCircle,
   User,
@@ -115,7 +121,7 @@ const UserPlatformsBadges = ({ user }: { user: UserProfile }) => {
 
   if (!platforms.length) return <span className="text-muted-foreground">—</span>;
 
-  const ua = (user.userAgent || '').toLowerCase();
+  const ua = ((user as any).userAgent || '').toLowerCase();
   const hasDesktop = platforms.some(p => {
     const s = String(p).toLowerCase();
     return s.includes('desktop') || s.includes('microsoft') || s.includes('windows');
@@ -198,6 +204,7 @@ const COLUMNS = [
   { key: 'seen', label: 'Last active', className: 'hidden sm:table-cell min-w-[140px]' },
   { key: 'segment', label: 'Segment', className: 'hidden lg:table-cell min-w-[100px]' },
   { key: 'status', label: 'Status', className: 'min-w-[90px]' },
+  { key: 'whatsapp', label: 'WhatsApp', className: 'min-w-[110px]' },
   { key: 'device', label: 'Device', className: 'hidden xl:table-cell min-w-[130px]' },
   { key: 'version', label: 'Version', className: 'hidden lg:table-cell min-w-[120px]' },
   { key: 'actions', label: '', className: 'w-[80px] text-right' },
@@ -301,19 +308,19 @@ export default function UsersPage() {
 
     const microsoftCount = all.filter(u => {
       const p = (u.platformsUsed || []).map(x => String(x).toLowerCase());
-      const ua = (u.userAgent || '').toLowerCase();
+      const ua = ((u as any).userAgent || '').toLowerCase();
       return p.some(x => x.includes('desktop') || x.includes('microsoft') || x.includes('windows')) || u.deviceType === 'Desktop App' || (ua.includes('windows') && ua.includes('tauri'));
     }).length;
 
     const mobileCount = all.filter(u => {
       const p = (u.platformsUsed || []).map(x => String(x).toLowerCase());
-      const ua = (u.userAgent || '').toLowerCase();
+      const ua = ((u as any).userAgent || '').toLowerCase();
       return p.some(x => x.includes('mobile app') || x.includes('android') || x.includes('ios')) || u.deviceType === 'Mobile App' || ((ua.includes('android') || ua.includes('iphone')) && ua.includes('tauri'));
     }).length;
 
     const multiCount = all.filter(u => {
       const p = (u.platformsUsed || []).map(x => String(x).toLowerCase());
-      const ua = (u.userAgent || '').toLowerCase();
+      const ua = ((u as any).userAgent || '').toLowerCase();
       const hasD = p.some(x => x.includes('desktop') || x.includes('microsoft') || x.includes('windows')) || u.deviceType === 'Desktop App' || (ua.includes('windows') && ua.includes('tauri'));
       const hasM = p.some(x => x.includes('mobile app') || x.includes('android') || x.includes('ios')) || u.deviceType === 'Mobile App' || ((ua.includes('android') || ua.includes('iphone')) && ua.includes('tauri'));
       return hasD && hasM;
@@ -321,7 +328,7 @@ export default function UsersPage() {
 
     const webCount = all.length - (all.filter(u => {
       const p = (u.platformsUsed || []).map(x => String(x).toLowerCase());
-      const ua = (u.userAgent || '').toLowerCase();
+      const ua = ((u as any).userAgent || '').toLowerCase();
       return p.some(x => x.includes('desktop') || x.includes('microsoft') || x.includes('windows') || x.includes('mobile app')) || u.deviceType === 'Desktop App' || u.deviceType === 'Mobile App';
     }).length);
     
@@ -364,7 +371,7 @@ export default function UsersPage() {
           if (!v || v === 'unknown' || v === cur) return false;
         } else {
           const platforms = (u.platformsUsed && u.platformsUsed.length > 0 ? u.platformsUsed : u.deviceType ? [u.deviceType] : []).map(p => String(p).toLowerCase());
-          const ua = (u.userAgent || '').toLowerCase();
+          const ua = ((u as any).userAgent || '').toLowerCase();
           const hasDesktop = platforms.some(p => p.includes('desktop') || p.includes('microsoft') || p.includes('windows')) || (ua.includes('windows') && (ua.includes('tauri') || u.deviceType === 'Desktop App'));
           const hasMobile = platforms.some(p => p.includes('mobile app') || p.includes('android') || p.includes('ios')) || ((ua.includes('android') || ua.includes('iphone') || ua.includes('mobile')) && (ua.includes('tauri') || u.deviceType === 'Mobile App'));
           const hasWeb = platforms.some(p => p.includes('web') && !p.includes('desktop app')) || (!hasDesktop && !hasMobile);
@@ -453,8 +460,23 @@ export default function UsersPage() {
 
   return (
     <>
-      <div className="grid gap-6">
-        <Card className="w-full">
+      <Tabs defaultValue="directory" className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <TabsList className="bg-muted/70 p-1">
+            <TabsTrigger value="directory" className="text-xs font-semibold gap-1.5">
+              <User className="h-3.5 w-3.5" />
+              All Users Directory ({summary.total})
+            </TabsTrigger>
+            <TabsTrigger value="intelligence" className="text-xs font-semibold gap-1.5 text-emerald-800 dark:text-emerald-400 data-[state=active]:text-emerald-950 dark:data-[state=active]:text-emerald-100">
+              <WhatsAppIcon className="h-3.5 w-3.5" />
+              Customer Intelligence &amp; WhatsApp Radar 📡
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="directory" className="space-y-6 mt-0">
+          <div className="grid gap-6">
+            <Card className="w-full">
           <CardHeader>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -683,6 +705,22 @@ export default function UsersPage() {
                               {user.status || 'active'}
                             </Badge>
                           </TableCell>
+                          <TableCell onClick={e => e.stopPropagation()}>
+                            {user.phone ? (
+                              <a
+                                href={buildWhatsAppLink(user.phone, user.name, business?.name || user.businessName)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#25D366] hover:bg-[#1EBE5D] text-white text-[11px] font-bold shadow-2xs hover:shadow-xs transition-all active:scale-95"
+                                title={`Chat with ${user.phone} on WhatsApp`}
+                              >
+                                <WhatsAppIcon className="h-3 w-3" />
+                                <span>Chat</span>
+                              </a>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground/60 italic">—</span>
+                            )}
+                          </TableCell>
                           <TableCell className="hidden xl:table-cell">
                             <DeviceIcon device={user.deviceType} />
                             {user.country && <div className="text-[10px] text-muted-foreground">{user.country}</div>}
@@ -828,7 +866,17 @@ export default function UsersPage() {
             </CardContent>
           </Card>
         )}
-      </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="intelligence" className="mt-0">
+          <CustomerIntelligenceTab
+            users={users || []}
+            businesses={businesses || []}
+            onOpenUser={openUser}
+          />
+        </TabsContent>
+      </Tabs>
 
       {currentUser?.businessId && (
         <AddUserDialog

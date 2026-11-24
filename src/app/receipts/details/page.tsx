@@ -60,6 +60,7 @@ function ReceiptContent() {
   const [mounted, setMounted] = React.useState(false);
   const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
   const [isVoiding, setIsVoiding] = React.useState(false);
+  const [hasVoided, setHasVoided] = React.useState(false);
 
   React.useEffect(() => {
       setMounted(true);
@@ -72,6 +73,15 @@ function ReceiptContent() {
   }, [receipt, router]);
 
   const isLoading = isReceiptLoading || (receipt && !business && isBusinessLoading);
+
+  if (hasVoided || isVoiding) {
+    return (
+      <div className="flex flex-col justify-center items-center h-64 gap-3">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <span className="text-sm text-muted-foreground">Voiding sale and returning to receipts...</span>
+      </div>
+    );
+  }
 
   if (!mounted || (isLoading && !receipt) || !firestore) {
       return <div className="flex justify-center items-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /> <span className="ml-2">Loading document...</span></div>;
@@ -222,6 +232,7 @@ function ReceiptContent() {
   const handleVoidSale = async () => {
     if (!receipt || !firestore || !business) return;
     setIsVoiding(true);
+    setHasVoided(true);
 
     try {
       await runTransaction(firestore, async (transaction) => {
@@ -293,7 +304,7 @@ function ReceiptContent() {
         variant: 'success'
       });
       await voidReceipt(receipt.id);
-      router.push('/receipts');
+      router.replace('/receipts');
     } catch (e: any) {
       console.error("Failed to void sale:", e);
       await voidReceipt(receipt.id);
@@ -301,7 +312,7 @@ function ReceiptContent() {
         title: "Offline Void Queued",
         description: "The void has been queued and will synchronize when online.",
       });
-      router.push('/receipts');
+      router.replace('/receipts');
     } finally {
       setIsVoiding(false);
       setIsVoidDialogOpen(false);
@@ -388,12 +399,12 @@ function ReceiptContent() {
             Manage your sales, inventory, and invoices with Zeneva POS.
           </p>
           <Link 
-            href="https://zeneva.space" 
+            href={`https://zeneva.space/signup?utm_source=receipt_viral${business?.id ? `&ref_biz=${encodeURIComponent(business.id)}` : ''}${(business as any)?.referralCode ? `&ref=${encodeURIComponent((business as any).referralCode)}` : ''}`}
             target="_blank" 
             rel="noopener noreferrer"
             className="text-xs font-bold text-primary hover:underline mt-1.5"
           >
-            Get Started Free
+            Powered by Zeneva Retail OS &mdash; Get Started Free
           </Link>
         </div>
       </footer>

@@ -254,6 +254,8 @@ interface POSContextType {
   setDiscount: (discountAmount: number) => void;
   paymentMethod: string;
   setPaymentMethod: (method: string) => void;
+  splitPayments?: { method: string; amount: number }[];
+  setSplitPayments?: (splits: { method: string; amount: number }[]) => void;
   amountReceived: number;
   setAmountReceived: (amount: number) => void;
   autoPrint: boolean;
@@ -844,6 +846,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [taxRate, setTaxRate] = useState<number>(() => secureStorage.getItem<number>(POS_TAX_RATE_KEY) || 0);
   const [discount, setDiscount] = useState<number>(() => secureStorage.getItem<number>(POS_DISCOUNT_KEY) || 0);
   const [paymentMethod, setPaymentMethod] = useState<string>(() => secureStorage.getItem<string>(POS_PAYMENT_METHOD_KEY) || 'Cash');
+  const [splitPayments, setSplitPayments] = useState<{ method: string; amount: number }[]>([]);
   const [amountReceived, setAmountReceived] = useState<number>(0);
   const [autoPrint, setAutoPrint] = useState<boolean>(() => {
     const s = secureStorage.getItem<boolean>(POS_AUTO_PRINT_KEY);
@@ -1249,6 +1252,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setCatalogConfirmedEmpty(false);
     setHasFullSyncedProducts(false);
+    expectedProductCountRef.current = 0;
+    setExpectedProductCount(0);
     refusalProbedRef.current = false;
     forcedProductResyncRef.current = false;
     forcedCustomerResyncRef.current = false;
@@ -2043,7 +2048,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         const expectedProducts = expectedProductCountRef.current;
         const looksTruncated =
           expectedProducts > 0 &&
-          allFetched.length < Math.floor(expectedProducts * 0.9);
+          allFetched.length < expectedProducts * 0.9;
 
         if (looksTruncated) {
           reportAnomaly(
@@ -2092,6 +2097,19 @@ export function POSProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const syncTarget = Math.min(expectedProductCountRef.current, cap);
+      if (syncTarget > 0 && allFetched.length < syncTarget * 0.9) {
+        if (isImpersonating) {
+          reportAnomaly(
+            'product_peek_truncated',
+            `An impersonation read returned ${allFetched.length} products where the aggregate expects ${syncTarget} (cap ${IMPERSONATION_PRODUCT_CAP}). The server answer itself is short.`,
+            { userId: user.uid, businessId, details: { fetched: allFetched.length, expected: syncTarget, impersonating: true } },
+          );
+        }
+        // A contradicted answer must enter bounded retry before claiming completion or stamping disk.
+        throw Object.assign(new Error(`Incomplete product catalogue: received ${allFetched.length} of ${syncTarget} expected products.`), { code: 'unavailable' });
+      }
+
       // The catalogue is in memory, so this session can sell either way.
       productSyncAttemptsRef.current = 0;
       setProductSyncError(null);
@@ -2138,22 +2156,6 @@ export function POSProvider({ children }: { children: ReactNode }) {
           );
         }
 
-        /*
-         * A short peek is a different fault from a short cache: the cache was
-         * rebuilt from this very answer, so the numbers can only be reconciled
-         * by what the query returned. `stats` says how many documents carry this
-         * businessId, and the cap is a known slice, so anything below the target
-         * means the read itself is missing rows (a missing `name`, an index, a
-         * rule that filters silently).
-         */
-        const peekExpected = Math.min(expectedProductCountRef.current, IMPERSONATION_PRODUCT_CAP);
-        if (peekExpected > 0 && allFetched.length < Math.floor(peekExpected * 0.9)) {
-          reportAnomaly(
-            'product_peek_truncated',
-            `An impersonation read returned ${allFetched.length} products where the aggregate expects ${peekExpected} (cap ${IMPERSONATION_PRODUCT_CAP}). The server answer itself is short.`,
-            { userId: user.uid, businessId, details: { fetched: allFetched.length, expected: peekExpected, impersonating: true } },
-          );
-        }
         return;
       }
 
@@ -3623,7 +3625,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [addToQueue, toast]);
 
   const resetPOS = useCallback(async () => {
-    setCart([]); setSelectedCustomer(null); setDiscount(0); setTaxRate(0); setPaymentMethod('Cash');
+    setCart([]); setSelectedCustomer(null); setDiscount(0); setTaxRate(0); setPaymentMethod('Cash'); setSplitPayments([]);
     secureStorage.removeItem(POS_CART_KEY); 
     secureStorage.removeItem(POS_CUSTOMER_KEY);
   }, []);
@@ -4488,8 +4490,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
     syncedProductsRef.current = syncedProducts;
     // `stats.totalProducts` is maintained by the reconciliation effect above and
     // is the only independent evidence of what the catalogue *should* hold.
-    const known = Number((stats as any)?.totalProducts ?? 0);
-    if (Number.isFinite(known) && known > 0) {
+    const known = Number((stats as any)?.totalProducts);
+    if (Number.isFinite(known) && known >= 0) {
       expectedProductCountRef.current = known;
       setExpectedProductCount(known);
     }
@@ -5216,6 +5218,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
     subtotal, tax, taxRate, discount, total, setTax: setTaxRate, setDiscount,
       paymentMethod,
       setPaymentMethod,
+      splitPayments,
+      setSplitPayments,
       amountReceived,
       setAmountReceived,
       autoPrint,
@@ -5240,7 +5244,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats, 
     isSubscriptionActive: resolveSubscriptionActive(business),
     isReadOnly: isCoreFeatureBlocked(business)
-  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, isUserLoading, user, firestore, cart, selectedCustomer, taxRate, discount, paymentMethod, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, isUserLoading, user, firestore, cart, selectedCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
 
   return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
 }

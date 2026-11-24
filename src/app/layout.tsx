@@ -67,23 +67,38 @@ export const metadata: Metadata = {
     default: 'Zeneva - Advanced Inventory Management & Global POS Operating System',
     template: '%s | Zeneva'
   },
-  description: 'Zeneva is a borderless retail operating system unifying inventory, offline-capable POS, analytics, and USD/NGN payments into a powerful platform for modern retailers and mini-marts.',
+  description: 'Zeneva is the operating system for serious retail—combining POS, inventory, storefront, CRM, and AI to predict demand and maximize profit. Built for modern retail. Works offline. Scales online. Powered by Zen AI.',
   keywords: [
     'inventory management software', 
     'retail pos system', 
+    'offline capable point of sale',
     'cloud pos nigeria', 
     'multi-currency billing', 
     'usd payment gateway for retail', 
     'pharmacy inventory software', 
+    'supermarket pos system',
     'boutique management system', 
     'business analytics dashboard', 
     'global retail OS',
     'pos for mini-marts',
-    'offline capable point of sale',
-    'inventory system with no subscription options',
+    'free retail pos',
+    'loyverse alternative',
+    'square pos alternative',
     'zeneva vs quickbooks pos',
-    'pos for open markets'
+    'pos with whatsapp receipt',
+    'thermal receipt printer pos software'
   ],
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
+  },
   applicationName: 'Zeneva',
   authors: [{ name: 'Zeneva Team' }],
   generator: 'Next.js',
@@ -106,7 +121,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: 'Zeneva - Advanced Inventory Management & Global POS',
-    description: 'Track every product, capture every sale, and scale globally. Zeneva unifies inventory, analytics, and multi-currency payments for the modern retailer.',
+    description: 'Zeneva is the operating system for serious retail—combining POS, inventory, storefront, CRM, and AI to predict demand and maximize profit. Works offline. Scales online.',
     url: siteUrl,
     siteName: 'Zeneva',
     images: [
@@ -124,7 +139,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'Zeneva - Global Retail OS & POS Platform',
-    description: 'Transform your retail operations with Zeneva. Inventory, analytics, and global payments in one unified platform.',
+    description: 'Never Lose a Sale. Never Waste Stock. The operating system for serious retail—combining POS, inventory, storefront, and AI demand forecasting.',
     images: [`${siteUrl}/zeneva-og-image.png?v=5`],
     creator: '@zeneva_retail',
   }
@@ -173,45 +188,88 @@ const jsonLd = {
         'https://x.com/zeneva_retail',
         'https://www.instagram.com/zeneva_pos/',
         'https://www.tiktok.com/@zeneva_retail',
-        'https://www.youtube.com/@ZenevaPos'
+        'https://www.youtube.com/@ZenevaPos',
+        'https://apps.microsoft.com/detail/9nvn0f8njwmj?hl=en-US&gl=NG',
+        'https://play.google.com/store/apps/details?id=com.zeneva.app',
+        'https://whop.com/zeneva/zeneva-pos-inventory',
       ]
     },
     {
       '@type': 'SoftwareApplication',
-      name: 'Zeneva',
+      '@id': `${siteUrl}/#software`,
+      name: 'Zeneva Retail OS',
+      alternateName: 'Zeneva POS',
+      url: siteUrl,
+      downloadUrl: `${siteUrl}/download`,
+      installUrl: [
+        'https://apps.microsoft.com/detail/9nvn0f8njwmj?hl=en-US&gl=NG',
+        'https://play.google.com/store/apps/details?id=com.zeneva.app',
+      ],
       applicationCategory: 'BusinessApplication',
-      operatingSystem: 'Web, Android, iOS, Windows, macOS, Linux',
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'NGN',
-        description: 'Starter plan is free forever. Paid plans start at ₦10,000/month.'
+      applicationSubCategory: 'Point of Sale & Retail ERP',
+      operatingSystem: 'Windows 10, Windows 11, macOS, Android, iOS, Web',
+      description: 'Zeneva is the local-first retail operating system for supermarkets, pharmacies, boutiques, gadget shops, and multi-branch stores — combining offline SQLite POS, ESC/POS thermal printing, live bank transfer verification (Zeneva Terminal), peer-median cashier theft forensics, and Zen AI.',
+      publisher: {
+        '@id': `${siteUrl}/#organization`,
       },
-      aggregateRating: {
-        '@type': 'AggregateRating',
-        ratingValue: '4.9',
-        ratingCount: '156'
-      }
+      featureList: [
+        'Local SQLite offline-first POS (zeneva.db) with automatic cloud sync',
+        'ESC/POS thermal receipt printing (58mm/80mm USB, Bluetooth & LAN)',
+        '1D/2D laser barcode & IMEI/serial number scanning',
+        'Zeneva Terminal live bank transfer alert verification at the counter',
+        'One-click itemized WhatsApp digital receipt dispatch',
+        'Pure-arithmetic peer-median cashier loss prevention forensics',
+        'Multi-branch inventory with three-state stock transfer confirmation',
+        'Zen AI proposal-only demand & inventory assistant',
+        'Multi-currency checkout & reporting (NGN ₦ and USD $)'
+      ],
+      offers: [
+        {
+          '@type': 'Offer',
+          name: 'Starter Plan',
+          price: '0',
+          priceCurrency: 'NGN',
+          description: '₦0 / $0 per month. 1 staff account, unlimited products, unlimited offline sales and receipts, no card required.',
+          url: `${siteUrl}/pricing`,
+        },
+        {
+          '@type': 'Offer',
+          name: 'Pro Plan',
+          price: '10000',
+          priceCurrency: 'NGN',
+          description: '₦10,000 / $10 per month (₦100,000 / $100 yearly). Up to 5 staff accounts with RBAC, barcode POS, debt ledger, and 150 Zen AI credits/month.',
+          url: `${siteUrl}/pricing`,
+        },
+        {
+          '@type': 'Offer',
+          name: 'Business Plan',
+          price: '30000',
+          priceCurrency: 'NGN',
+          description: '₦30,000 / $30 per month (₦300,000 / $300 yearly). Unlimited staff accounts, multi-branch stock transfers, peer-median forensics, and 600 Zen AI credits/month.',
+          url: `${siteUrl}/pricing`,
+        },
+      ],
     },
     {
       // This was a BreadcrumbList. It is not one: a breadcrumb describes where
       // the *current* page sits in the hierarchy, and this is a fixed list of
-      // seven top-level pages emitted from the root layout onto every route.
-      // As a breadcrumb it was both wrong everywhere and in direct conflict
-      // with the real per-page trail (e.g. the one in blog/[id]/page.tsx),
-      // which is how you get breadcrumb rich results dropped sitewide.
+      // top-level pages emitted from the root layout onto every route.
       // SiteNavigationElement is the correct type for a global nav.
       '@type': 'SiteNavigationElement',
       '@id': `${siteUrl}/#nav`,
-      'name': ['Home', 'Pricing', 'Download', 'Blog', 'Contact', 'Help Center', 'Use Cases', 'Our Mission'],
+      'name': ['Home', 'Pricing', 'Download', 'Compare', 'Zeneva Terminal', 'Zen AI', 'Free Retail Tools', 'Market POS Hubs', 'Blog', 'Use Cases', 'Help Center', 'Our Mission'],
       'url': [
         siteUrl,
         `${siteUrl}/pricing`,
         `${siteUrl}/download`,
+        `${siteUrl}/compare`,
+        `${siteUrl}/terminal`,
+        `${siteUrl}/zen-ai`,
+        `${siteUrl}/tools`,
+        `${siteUrl}/pos`,
         `${siteUrl}/blog`,
-        `${siteUrl}/contact`,
-        `${siteUrl}/help-center`,
         `${siteUrl}/use-cases`,
+        `${siteUrl}/help-center`,
         `${siteUrl}/about/our-mission`,
       ]
     }
@@ -326,6 +384,7 @@ export default function RootLayout({
     <html lang="en" dir="ltr" prefix="og: http://ogp.me/ns#" className={cn(dmSans.variable, jakarta.variable)} suppressHydrationWarning>
       <head>
         <meta name="google-site-verification" content="QGYrHkSlC71065ymk6dZc6DFesm14JeSPw-myjzZVso" />
+        <link rel="alternate" type="text/markdown" href="https://zeneva.space/llms.txt" title="Zeneva LLM Context" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://fonts.googleapis.com" />

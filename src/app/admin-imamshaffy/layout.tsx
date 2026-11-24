@@ -5,7 +5,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { terminalListenerErrorHandler } from '@/firebase/retry';
 import { useRouter, usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Loader, LogOut, LayoutDashboard, Newspaper, Bell, MessageSquare, Crown, Sun, Moon, Bug, Users, Zap, Clapperboard, PieChart, MoreHorizontal, Mail, Smartphone, Database, Sparkles, FileDigit, UserCheck, ShoppingBag, Download } from 'lucide-react';
+import { Loader, LogOut, LayoutDashboard, Newspaper, Bell, MessageSquare, Crown, Sun, Moon, Bug, Users, Zap, Clapperboard, PieChart, MoreHorizontal, Mail, Smartphone, Database, Sparkles, FileDigit, UserCheck, ShoppingBag, Download, Search, Rocket, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { getAuth, signOut } from 'firebase/auth';
 import { cn } from '@/lib/utils';
@@ -39,6 +39,8 @@ const navLinks = [
   { href: '/admin-imamshaffy/investors', label: 'Cap Table', icon: PieChart },
   { href: '/admin-imamshaffy/achievements', label: 'Achievements', icon: Crown },
   { href: '/admin-imamshaffy/outreach', label: 'Email', icon: Mail },
+  { href: '/admin-imamshaffy/zengtm', label: 'ZenGTM (Auto)', icon: Rocket, primary: true },
+  { href: '/admin-imamshaffy/seo', label: 'SEO & AEO', icon: Search },
   { href: '/admin-imamshaffy/blog', label: 'Blog', icon: Newspaper },
   { href: '/admin-imamshaffy/marketing', label: 'Studio', icon: Clapperboard },
   { href: '/admin-imamshaffy/promos', label: 'Promo Popups', icon: Sparkles },
@@ -358,7 +360,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </header>
 
         {/* Page content — extra bottom padding on mobile to clear the bottom nav */}
-        <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8 overflow-y-auto pb-24 md:pb-8">
+        <main className={cn(
+          "flex flex-1 flex-col overflow-y-auto",
+          pathname?.startsWith('/admin-imamshaffy/zengtm') ? "p-0 gap-0 pb-16 md:pb-0" : "gap-4 p-4 md:gap-8 md:p-8 pb-24 md:pb-8"
+        )}>
           {children}
         </main>
 

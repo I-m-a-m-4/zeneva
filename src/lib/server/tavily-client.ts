@@ -5,10 +5,10 @@ import { fetchWithTimeout } from './fetch-timeout';
 import { generatePitchPlaybook } from './outreach-copy';
 import { computeLeadScore } from './lead-score';
 
-const DEFAULT_TAVILY_KEY = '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';
-
 export async function searchLeadsWithTavily(options: ExaSearchOptions): Promise<DiscoveredLead[]> {
-  const apiKey = process.env.TAVILY_API_KEY || DEFAULT_TAVILY_KEY;
+  // Env only. A key committed to source is a key every reader of the repository
+  // owns, and rotating it means a code change rather than a dashboard change.
+  const apiKey = process.env.TAVILY_API_KEY;
   if (!apiKey) {
     throw new Error('TAVILY_API_KEY is not configured on the server.');
   }

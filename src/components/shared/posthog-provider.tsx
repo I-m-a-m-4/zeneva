@@ -7,6 +7,21 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { usePOS } from '@/context/pos-context';
 
 let posthogInitialized = false;
+let lastPageviewUrl: string | null = null;
+
+function currentPageUrl(): string {
+  return window.location.origin + window.location.pathname + window.location.search;
+}
+
+function capturePageView(url: string) {
+  // React runs child effects before parent effects, so the pageview component's
+  // first effect fires before `initPostHog()` has run. Guarding on init here and
+  // capturing the landing page explicitly means a visitor who bounces without
+  // navigating still shows up.
+  if (!posthogInitialized || lastPageviewUrl === url) return;
+  lastPageviewUrl = url;
+  posthog.capture('$pageview', { $current_url: url });
+}
 
 // Exceptions that are already classified as non-actionable noise in-app
 // (see NOISE_PATTERNS / isSurfaceableError in src/lib/error-logger.ts).
@@ -39,7 +54,10 @@ function initPostHog() {
   try {
     posthog.init(token, {
       api_host: host,
-      person_profiles: 'identified_only',
+      // Every visitor gets a person profile, not just signed-in merchants.
+      // `identified_only` was hiding anonymous website traffic from the People
+      // list, which is exactly the traffic acquisition is judged on.
+      person_profiles: 'always',
       capture_pageview: false, // captured manually via PostHogPageView to support SPA Next.js routing
       capture_pageleave: true,
       autocapture: true,
@@ -75,6 +93,7 @@ function initPostHog() {
       },
     });
     posthogInitialized = true;
+    capturePageView(currentPageUrl());
   } catch (err) {
     console.warn('[PostHog] Failed to initialize:', err);
   }
@@ -88,14 +107,12 @@ function PostHogPageViewContent() {
   const searchParams = useSearchParams();
 
   React.useEffect(() => {
-    if (pathname && posthogInitialized) {
+    if (pathname) {
       let url = window.origin + pathname;
       if (searchParams?.toString()) {
         url += `?${searchParams.toString()}`;
       }
-      posthog.capture('$pageview', {
-        $current_url: url,
-      });
+      capturePageView(url);
     }
   }, [pathname, searchParams]);
 

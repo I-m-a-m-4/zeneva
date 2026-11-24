@@ -3,6 +3,17 @@ import { adminFirestore } from '@/firebase/admin';
 import { v4 as uuidv4 } from 'uuid';
 import { UNSUBSCRIBE_TOKEN, wrapTransactionalEmail } from '@/lib/email-templates';
 import { isEmailSuppressed } from './suppression';
+import { isGmailConfigured, sendGmailMessage } from './gmail';
+
+/**
+ * Delivery channel for a send.
+ *
+ * `resend` is the default and carries transactional mail. `gmail` lets cold
+ * outreach leave from the mailbox that owns the Gmail OAuth refresh token, which
+ * avoids spending the reputation of the transactional sending domain on
+ * prospects who never asked to hear from us.
+ */
+export type EmailTransport = 'resend' | 'gmail';
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'https://zeneva.space';
 
@@ -23,7 +34,11 @@ export interface EmailParams {
   businessId?: string;
   type?: string;
   from?: string;
+  /** Display name for Gmail sends. Resend callers put the name in `from`. */
+  fromName?: string;
   replyTo?: string;
+  /** Defaults to Resend. See `EmailTransport`. */
+  transport?: EmailTransport;
   /**
    * Whether to wrap `body` in the transactional shell below.
    *
@@ -120,14 +135,24 @@ function injectTracking(html: string, trackId: string): string {
 }
 
 /**
- * Sends an email via Resend with a 1x1 open-tracking pixel and Zeneva branding.
+ * Sends an email through the selected transport with a 1x1 open-tracking pixel
+ * and Zeneva branding.
  *
  * Returns the tracking id, which is also the `follow_up_logs` document id and the
  * capability in the unsubscribe link.
  */
 export async function sendEmail(params: EmailParams & { behaviorContext?: any }): Promise<string> {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
+  const transport: EmailTransport = params.transport === 'gmail' ? 'gmail' : 'resend';
+
+  // Fail before anything is logged or sent, so a missing credential cannot leave
+  // a half-written campaign row behind.
+  if (transport === 'gmail') {
+    if (!isGmailConfigured()) {
+      throw new Error(
+        'Gmail sending is not configured: set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN and GMAIL_SENDER_EMAIL.',
+      );
+    }
+  } else if (!process.env.RESEND_API_KEY) {
     throw new Error('RESEND_API_KEY is not configured in environment variables.');
   }
 
@@ -172,19 +197,12 @@ export async function sendEmail(params: EmailParams & { behaviorContext?: any })
     // written as `behavior`, so the "Intel" chip never rendered for any send.
     behaviorContext: params.behaviorContext ?? null,
     segment: params.segment ?? null,
+    transport,
     html: htmlWithBranding,
     openCount: 0
   });
 
   try {
-    // 3. Send Email via Resend
-    const resend = getResendClient();
-    if (!resend) {
-      throw new Error('Resend client not initialized. Check RESEND_API_KEY environment variable.');
-    }
-
-    const fromAddress = params.from || 'Zeneva <hello@zeneva.space>';
-
     // RFC 8058 one-click unsubscribe. Gmail and Outlook render their own
     // unsubscribe control from these two headers and rank senders who supply them
     // more kindly — which matters a great deal for a domain that has not sent
@@ -198,21 +216,42 @@ export async function sendEmail(params: EmailParams & { behaviorContext?: any })
           }
         : undefined;
 
-    const { data, error } = await resend.emails.send({
-      from: fromAddress,
-      to: [params.to],
-      replyTo: params.replyTo || 'hello@zeneva.space',
-      subject: params.subject,
-      html: htmlWithBranding,
-      ...(textBody ? { text: textBody } : {}),
-      ...(listHeaders ? { headers: listHeaders } : {}),
-    });
+    if (transport === 'gmail') {
+      // The From must be the authenticated mailbox; `params.from` is a Resend
+      // alias and Gmail would reject it. Replies default to that same mailbox.
+      await sendGmailMessage({
+        to: params.to,
+        subject: params.subject,
+        html: htmlWithBranding,
+        text: textBody,
+        fromName: params.fromName,
+        replyTo: params.replyTo,
+        headers: listHeaders,
+      });
+    } else {
+      const resend = getResendClient();
+      if (!resend) {
+        throw new Error('Resend client not initialized. Check RESEND_API_KEY environment variable.');
+      }
 
-    if (error) {
-      throw error;
+      const fromAddress = params.from || 'Zeneva <hello@zeneva.space>';
+
+      const { data, error } = await resend.emails.send({
+        from: fromAddress,
+        to: [params.to],
+        replyTo: params.replyTo || 'hello@zeneva.space',
+        subject: params.subject,
+        html: htmlWithBranding,
+        ...(textBody ? { text: textBody } : {}),
+        ...(listHeaders ? { headers: listHeaders } : {}),
+      });
+
+      if (error) {
+        throw error;
+      }
+
+      console.log('Email sent successfully via Resend:', data?.id);
     }
-
-    console.log('Email sent successfully via Resend:', data?.id);
 
     // Update log on success
     await adminFirestore.collection('follow_up_logs').doc(trackId).update({
@@ -222,7 +261,7 @@ export async function sendEmail(params: EmailParams & { behaviorContext?: any })
     return trackId;
 
   } catch (error: any) {
-    console.error(`Failed sending Resend email to ${params.to}:`, error.message);
+    console.error(`Failed sending ${transport} email to ${params.to}:`, error.message);
 
     // Update log to failed
     await adminFirestore.collection('follow_up_logs').doc(trackId).update({

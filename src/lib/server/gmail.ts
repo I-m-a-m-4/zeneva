@@ -1,4 +1,3 @@
-import { google } from 'googleapis';
 import nodemailer from 'nodemailer';
 import { adminFirestore } from '@/firebase/admin';
 import { v4 as uuidv4 } from 'uuid';
@@ -16,6 +15,71 @@ export interface FollowUpParams {
   body: string; // HTML body
   businessId?: string;
   type?: string;
+}
+
+/** True when every value needed to mint a Gmail access token is present. */
+export function isGmailConfigured(): boolean {
+  return Boolean(GMAIL_CLIENT_ID && GMAIL_CLIENT_SECRET && GMAIL_REFRESH_TOKEN && GMAIL_USER);
+}
+
+/**
+ * Build a Gmail transport from the OAuth2 refresh token.
+ *
+ * Nodemailer refreshes the access token itself, so the client secret never has
+ * to be exchanged by hand. The authenticated mailbox is also the envelope
+ * sender: Gmail rejects (or rewrites) a `From` that is not a verified "send as"
+ * alias on the account, so callers cannot choose an arbitrary address here.
+ */
+function createGmailTransport() {
+  return nodemailer.createTransport({
+    service: 'gmail',
+    auth: {
+      type: 'OAuth2',
+      user: GMAIL_USER,
+      clientId: GMAIL_CLIENT_ID,
+      clientSecret: GMAIL_CLIENT_SECRET,
+      refreshToken: GMAIL_REFRESH_TOKEN,
+    },
+  });
+}
+
+export interface GmailMessageParams {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  fromName?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
+}
+
+/**
+ * Low-level Gmail send used by any caller that already owns its own logging.
+ *
+ * Returns the provider message id. Throws on any failure so the caller decides
+ * whether to retry, release a quota slot, or mark a lead invalid.
+ */
+export async function sendGmailMessage(params: GmailMessageParams): Promise<string> {
+  if (!isGmailConfigured()) {
+    throw new Error('Gmail API credentials are not fully configured in environment variables.');
+  }
+
+  const info = await createGmailTransport().sendMail({
+    from: {
+      name: params.fromName || process.env.OUTREACH_FROM_NAME || 'Zeneva',
+      address: String(GMAIL_USER),
+    },
+    to: params.to,
+    // Replies should land in the same mailbox the message came from unless the
+    // caller explicitly routes them elsewhere.
+    replyTo: params.replyTo || String(GMAIL_USER),
+    subject: params.subject,
+    html: params.html,
+    ...(params.text ? { text: params.text } : {}),
+    ...(params.headers ? { headers: params.headers } : {}),
+  });
+
+  return info.messageId || '';
 }
 
 /**
@@ -44,40 +108,16 @@ export async function sendGmailFollowUp(params: FollowUpParams, retryCount = 0):
   const trackingPixel = `<img src="${BASE_URL}/api/track?tid=${trackId}" width="1" height="1" style="display:none;" />`;
   const htmlWithPixel = `${params.body}${trackingPixel}`;
 
-  // 3. Setup OAuth2
-  const OAuth2 = google.auth.OAuth2;
-  const oauth2Client = new OAuth2(
-    GMAIL_CLIENT_ID,
-    GMAIL_CLIENT_SECRET,
-    "https://developers.google.com/oauthplayground"
-  );
-
-  oauth2Client.setCredentials({
-    refresh_token: GMAIL_REFRESH_TOKEN
-  });
-
   try {
-    // We create the transporter but let Nodemailer handle the token refresh
-    const transporter = nodemailer.createTransport({
-      service: 'gmail',
-      auth: {
-        type: 'OAuth2',
-        user: GMAIL_USER,
-        clientId: GMAIL_CLIENT_ID,
-        clientSecret: GMAIL_CLIENT_SECRET,
-        refreshToken: GMAIL_REFRESH_TOKEN,
-      }
-    });
-
-    // 4. Send Email
-    const info = await transporter.sendMail({
-      from: `Zeneva Success Team <${GMAIL_USER}>`,
+    // 3. Send Email
+    const messageId = await sendGmailMessage({
       to: params.to,
       subject: params.subject,
       html: htmlWithPixel,
+      fromName: 'Zeneva Success Team',
     });
 
-    console.log('Email sent: %s', info.messageId);
+    console.log('Email sent: %s', messageId);
     
     // Update log to sent on SUCCESS
     await adminFirestore.collection('follow_up_logs').doc(trackId).update({

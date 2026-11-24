@@ -1,4 +1,5 @@
 mod win_grid;
+mod stress_test_lab;
 
 use std::sync::Mutex;
 
@@ -86,7 +87,10 @@ fn run_powershell(script: &str) -> Result<String, String> {
 /// `Get-AppxPackage` takes seconds on a busy machine, freezing the window on
 /// every launch.
 #[tauri::command]
-async fn store_app_status() -> Option<StoreAppInfo> {
+async fn store_app_status(app: tauri::AppHandle) -> Option<StoreAppInfo> {
+    if !stress_test_lab::production_install_actions_allowed(&app.config().identifier) {
+        return None;
+    }
     tauri::async_runtime::spawn_blocking(store_app_status_blocking)
         .await
         .ok()
@@ -130,7 +134,10 @@ fn store_app_status_blocking() -> Option<StoreAppInfo> {
 /// never reached Firestore can still be recovered. The copy is best-effort: it
 /// must never block the removal the user asked for.
 #[tauri::command]
-async fn remove_store_app(package_full_name: String) -> Result<(), String> {
+async fn remove_store_app(app: tauri::AppHandle, package_full_name: String) -> Result<(), String> {
+    if !stress_test_lab::production_install_actions_allowed(&app.config().identifier) {
+        return Err("Production install actions are disabled for this native identity.".into());
+    }
     tauri::async_runtime::spawn_blocking(move || remove_store_app_blocking(package_full_name))
         .await
         .unwrap_or_else(|e| Err(format!("Removal task failed: {e}")))
@@ -198,7 +205,10 @@ struct StandaloneInstall {
 /// Async for the same reason as `store_app_status`: this shells out to
 /// PowerShell and must never run on the main thread.
 #[tauri::command]
-async fn standalone_install_status() -> Option<StandaloneInstall> {
+async fn standalone_install_status(app: tauri::AppHandle) -> Option<StandaloneInstall> {
+    if !stress_test_lab::production_install_actions_allowed(&app.config().identifier) {
+        return None;
+    }
     tauri::async_runtime::spawn_blocking(standalone_install_status_blocking)
         .await
         .ok()
@@ -235,7 +245,10 @@ fn standalone_install_status_blocking() -> Option<StandaloneInstall> {
 /// Starts the standalone install. The Store webview exits itself once the child
 /// process is up, so the two copies never run side by side.
 #[tauri::command]
-fn launch_standalone_app(path: String) -> Result<(), String> {
+fn launch_standalone_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    if !stress_test_lab::production_install_actions_allowed(&app.config().identifier) {
+        return Err("Production install actions are disabled for this native identity.".into());
+    }
     #[cfg(target_os = "windows")]
     {
         let local_app_data =
@@ -275,6 +288,12 @@ fn launch_standalone_app(path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  let context = tauri::generate_context!();
+  if context.config().identifier == stress_test_lab::IDENTIFIER {
+    stress_test_lab::run(context);
+    return;
+  }
+
   #[cfg(target_os = "android")]
   let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -556,6 +575,6 @@ pub fn run() {
         println!("Zeneva: Setup completed successfully.");
         Ok(())
     })
-    .run(tauri::generate_context!())
+    .run(context)
     .expect("error while running tauri application");
 }

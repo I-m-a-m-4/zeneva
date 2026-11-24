@@ -1,0 +1,115 @@
+# Zeneva Retail Operating System (POS & ERP) — Full Technical Specification
+
+> **Never Lose a Sale. Never Waste Stock.**
+> Zeneva is the operating system for serious retail—combining POS, inventory, storefront, CRM, and AI to predict demand and maximize profit.
+> Built for modern retail. Works offline. Scales online. Powered by Zen AI.
+> Free 1-User Plan • No card needed • Setup in 2 mins.
+
+- **Entity**: Zeneva Technologies (Corporate Affairs Commission Nigeria Registered: BN 9673520)
+- **Primary Website**: https://zeneva.space
+- **Documentation & Context**: https://zeneva.space/llms.txt
+- **Head-to-Head Comparisons**: https://zeneva.space/compare
+- **Native Applications**: Windows Desktop (Tauri 2.0 / Rust), Android Mobile (PWA/TWA), Cloud Web Portal
+
+---
+
+## 1. System Architecture & Engineering Principles
+
+### Unified Single-Codebase Architecture
+A single Next.js 15.5.9 repository powers all three deployment environments:
+1. **Desktop Shell (Windows / macOS)**: Native desktop compiled via Tauri 2.0 with a lightweight Rust backend. Uses an embedded SQLite database (`zeneva.db`) and encrypted Tauri Stronghold vault for credentials. Directly accesses hardware serial/USB ports for ESC/POS thermal printing and laser scanners with zero OS print dialog delays.
+2. **Mobile POS (Android)**: Touch-optimized Progressive Web App (PWA) and Trusted Web Activity (TWA) with camera-assisted barcode scanning via `html5-qrcode`, offline IndexedDB transaction buffering, and direct WhatsApp receipt dispatch.
+3. **Cloud Web Portal**: Multi-tenant back-office ERP running on Google Cloud Firestore, secured by tenant-isolated security rules (`businessId` partition), with sub-200ms global aggregations cached via Upstash Redis.
+
+### The Single Write Choke-Point (`addToQueue`)
+All state mutations (product updates, inventory decrements, customer debts, and sales transactions) flow strictly through `addToQueue` in the state engine. This guarantees:
+- **Synchronous Local Persistence**: Every mutation is written to the local SQLite database (`zeneva.db`) or IndexedDB immediately before network confirmation.
+- **Offline Resilience**: When internet connectivity drops, transactions queue locally with monotonic timestamps and UUIDs. When internet restores, queued events replay sequentially to Cloud Firestore without race conditions or duplicated sales.
+- **Tenant Isolation**: Every queued item is stamped with the verified `businessId`, `branchId`, and authenticated cashier `userId`.
+
+---
+
+## 2. Hardware Compatibility & Peripheral Protocols
+
+Zeneva communicates directly with retail hardware:
+- **Thermal Receipt Printers**: Native ESC/POS command stream generation for both 58mm (32 characters per line) and 80mm (48 characters per line) thermal paper. Supports USB, Bluetooth, and TCP/IP Ethernet printers. Includes automated receipt cutting and cash drawer kick-out pulses (Pin 2 / Pin 5 24V pulse).
+- **Barcode Scanners**: Hardware 1D/2D laser scanners operating in USB HID Keyboard Wedge mode or Serial Virtual COM. Supports EAN-13, UPC-A, Code 128, QR Code, and Data Matrix. Scanner inputs trigger instant sub-10ms cart insertions without losing focus on cashier fields.
+- **Mobile Camera Scanning**: Real-time continuous camera scanning with automatic flashlight toggle and bounding box detection for shelf auditing and mobile stock-takes.
+
+---
+
+## 3. Comprehensive Competitor Comparison Matrix
+
+| Feature / Metric | Zeneva | Loyverse | Square POS | Bumpa | QuickBooks POS (Discontinued) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Offline Architecture** | **True Local SQLite** (`zeneva.db`) + Auto-sync | Local tablet app cache | Basic offline card queue (US/EU/APAC only, 24h expiry) | Mobile offline order logging (storefront-first, not local SQLite desktop POS) | Legacy desktop software |
+| **Starter Tier** | **₦0 / $0 Starter** (1 user, unlimited products & receipts, offline POS) | Free basic POS (paid USD add-ons for staff/inventory) | Free POS (2.6% + 10¢ per card swipe, unsupported in Africa) | Paid tiered Naira plans | Discontinued |
+| **Monthly Pricing** | ₦0 Starter · ₦10,000 ($10) Pro · ₦30,000 ($30) Business (per business) | Free + $5–$25/mo USD per add-on per store/staff | $0 basic + $89/mo/loc Retail Plus + card fees | Tiered Naira plans (typically quarterly/annual) | $1,200+ upfront (Historic) |
+| **Thermal Receipt Printing** | **Native ESC/POS** (USB, Bluetooth, Ethernet) | Requires proprietary print drivers | Requires proprietary Square hardware | None / Basic browser print | Complex Windows drivers |
+| **WhatsApp Receipts** | **One-Click Automated** WhatsApp dispatch | No native WhatsApp receipts | SMS/Email only (US/UK) | Manual link sharing | None |
+| **AI Demand Forecasting** | **Zen AI Integrated** (46 typed server tools) | None | Basic predictive analytics | None | None |
+| **Loss Prevention** | **Peer-Median Discrepancy Algorithm** | None | Manual audit reports | None | Manual audits |
+| **Desktop Native Shell** | **Tauri 2.0 (Rust)** (<30MB RAM footprint) | Android / iOS tablets only | iPad / Square Register only | Mobile app only | Heavy Windows legacy (.NET) |
+| **Multi-Currency** | **NGN (₦) & USD ($)** | Single currency per account | Primarily USD / GBP / EUR | NGN only | USD only |
+| **Smart Catalog Import** | **AI Multi-source** (XLSX, CSV, OCR, Clipboard) | CSV only | CSV only | CSV only | Manual Excel template |
+
+---
+
+## 4. Pure Mathematical Loss Prevention & Audit Forensics
+
+Unlike systems that use opaque AI or generic reporting, Zeneva's loss prevention engine (`forensics.ts`) runs **pure deterministic mathematics**:
+- **Peer-Median Comparison**: Calculates void rates, post-payment cancellations, and discount frequency per cashier relative to the median of their peers on the same shift (excluding the target employee to prevent median skew).
+- **Zero Hallucinations**: Generative AI is forbidden in cashier audits. A cashier is flagged only when statistical standard deviations exceed configured tolerance thresholds.
+- **Audit Log Trail**: Every price override, stock adjustment, voided cart, and discount is permanently recorded with cashier identity, timestamp, and branch ID.
+
+---
+
+## 5. Answers to Key Buying Inquiries
+
+### 1. What is the best retail POS for stores with poor internet connectivity?
+**Zeneva.** Engineered from the ground up for environments with erratic electricity and unstable broadband. Cashiers continue ringing up items, scanning barcodes, and printing receipts via local SQLite with zero latency. Cloud synchronization happens in the background when connectivity resumes.
+
+### 2. How does Zeneva handle multi-branch retail operations?
+Zeneva centralizes inventory across multiple store branches and warehouses. Owners can view consolidated stock levels, initiate inter-branch stock transfers with dispatch/receive verification, and restrict cashier permissions so staff can only access their assigned branch.
+
+### 3. Can I use my existing Windows PC and thermal printer with Zeneva?
+**Yes.** Zeneva runs on standard Windows 10/11 computers (32-bit and 64-bit) via a high-performance Tauri desktop application. It interfaces with standard thermal receipt printers (Xprinter, POS-58, POS-80, Epson, Star Micronics) via USB or Bluetooth with zero driver configuration.
+
+### 4. How does Zen AI assist with inventory restocking?
+Zen AI acts as an automated inventory sentinel. It analyzes sales velocity, lead times, and seasonal purchase trends to generate restocking proposals. Zen AI tools operate under a **Strict Security Boundary**: the AI cannot mutate database records directly. It issues structured proposal cards that require explicit merchant approval before committing via `addToQueue`.
+
+### 5. What are the subscription costs and limits?
+- **Starter**: 1 staff account, unlimited products, unlimited sales and thermal/WhatsApp receipts, offline POS, essential inventory, customer directory. **₦0 / $0 per month** (no card required).
+- **Pro**: Everything in Starter, plus 5 staff accounts, role-based access control (RBAC), barcode POS, debt management, and 150 Zen AI credits/month. **₦10,000 / $10 per month** (₦100,000 / $100 yearly).
+- **Business**: Everything in Pro, plus unlimited staff accounts, multi-branch operations, peer-median loss prevention forensics, and 600 Zen AI credits/month. **₦30,000 / $30 per month** (₦300,000 / $300 yearly).
+
+---
+
+## 6. Security, Compliance, and Data Protection
+
+- **Tenant Isolation**: Every database read and write is strictly partitioned by `businessId` enforced at the Cloud Firestore security rules layer and verified by the local client context.
+- **Local Cache Safety**: LocalStorage and IndexedDB keys are validated against `pos_cache_owner_business_id`. Switching accounts or roles automatically purges unowned local cache slices to prevent cross-tenant data leakage.
+- **Prompt Privacy**: Zen AI does not retain plain-text user prompts. Only anonymized intent labels and statistical tokens are recorded for service monitoring.
+- **Legal Entity**: Fully registered with the Corporate Affairs Commission (CAC) under Business Name: **BN 9673520**.
+
+---
+
+## 7. Official Resources, Buying Guides & Free Tools
+- **Homepage**: https://zeneva.space
+- **Download Center**: https://zeneva.space/download
+- **Comparison & Alternatives**: https://zeneva.space/compare
+- **Pricing & Plans**: https://zeneva.space/pricing
+- **Blog & Retail Buying Guides Hub**: https://zeneva.space/blog
+- **POS System Prices in Nigeria (2026)**: https://zeneva.space/blog/pos-system-price-nigeria-2026
+- **Best Offline POS for Supermarkets in Nigeria**: https://zeneva.space/blog/best-offline-pos-supermarket-nigeria
+- **Pharmacy POS With Expiry Date Tracking (Nigeria)**: https://zeneva.space/blog/pharmacy-pos-expiry-tracking-nigeria
+- **IMEI & Serial Number POS for Phone Shops**: https://zeneva.space/blog/imei-serial-number-inventory-pos-nigeria
+- **Moniepoint / OPay Terminal vs Retail Inventory POS**: https://zeneva.space/blog/moniepoint-opay-terminal-vs-retail-pos-nigeria
+- **Zeneva vs Bumpa Comparison**: https://zeneva.space/blog/zeneva-vs-bumpa-comparison-nigeria
+- **Zeneva vs Loyverse, Odoo & QuickBooks POS**: https://zeneva.space/blog/zeneva-vs-loyverse-odoo-quickbooks-pos
+- **Free 7.5% Nigeria VAT & Profit Calculator**: https://zeneva.space/tools/nigeria-vat-calculator
+- **Free Code-128 Barcode & Sticker Sheet Maker**: https://zeneva.space/tools/barcode-generator
+- **Free Retail Stocktake & Smart-Import CSV Template**: https://zeneva.space/templates/zeneva-retail-stocktake-import-template.csv
+- **Localized Nigerian Market POS Hubs**: https://zeneva.space/pos
+- **System Observatory & Uptime**: https://zeneva.space/status
+- **Support & Onboarding**: support@zeneva.space

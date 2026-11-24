@@ -1,6 +1,7 @@
 import { MetadataRoute } from 'next';
 import { adminFirestore } from '@/firebase/admin';
-import { allBlogPosts, BLOG_ARCHIVE_DATE, getPostDate } from '@/lib/blog-data';
+import { allBlogPosts, BLOG_ARCHIVE_DATE, getPostModifiedDate } from '@/lib/blog-data';
+import { SEO_HUBS } from '@/lib/seo-hubs';
 
 const baseUrl = 'https://zeneva.space';
 
@@ -8,7 +9,7 @@ const baseUrl = 'https://zeneva.space';
 // file reported "changed" daily. Crawlers learn to discard a lastmod that never
 // holds still. Bump this when the marketing routes actually change; posts carry
 // their own date.
-const SITE_LAST_MODIFIED = new Date('2026-11-06');
+const SITE_LAST_MODIFIED = new Date('2026-11-24');
 
 // Only routes that render real content to an anonymous visitor belong here.
 // Auth-gated app routes and the /store/* rewrite target are excluded — see
@@ -17,6 +18,13 @@ const CORE_ROUTES: { path: string; priority: number; changeFrequency: MetadataRo
   { path: '', priority: 1.0, changeFrequency: 'daily' },
   { path: '/pricing', priority: 0.9, changeFrequency: 'weekly' },
   { path: '/download', priority: 0.9, changeFrequency: 'weekly' },
+  { path: '/compare', priority: 0.9, changeFrequency: 'weekly' },
+  // Free Utility Magnets
+  { path: '/tools', priority: 0.88, changeFrequency: 'weekly' },
+  { path: '/tools/nigeria-vat-calculator', priority: 0.85, changeFrequency: 'weekly' },
+  { path: '/tools/barcode-generator', priority: 0.85, changeFrequency: 'weekly' },
+  // Programmatic Retail Hubs Directory
+  { path: '/pos', priority: 0.88, changeFrequency: 'weekly' },
   // Public product page for Terminal. robots.ts used to disallow '/terminal',
   // which prefix-matched this page as well as the signed-in /terminal-alerts.
   { path: '/terminal', priority: 0.85, changeFrequency: 'monthly' },
@@ -60,7 +68,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     seenSlugs.add(post.slug);
     return {
       url: `${baseUrl}/blog/${post.slug}`,
-      lastModified: getPostDate(post),
+      lastModified: getPostModifiedDate(post),
       changeFrequency: 'monthly' as const,
       priority: 0.7,
     };
@@ -104,5 +112,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.warn('[sitemap] dynamic fetch failed, serving static routes only:', error);
   }
 
-  return [...routes, ...standaloneRoutes, ...staticBlogRoutes, ...dynamicBlogRoutes];
+  const hubRoutes: MetadataRoute.Sitemap = Object.values(SEO_HUBS).map(hub => ({
+    url: `${baseUrl}/pos/${hub.slug}`,
+    lastModified: SITE_LAST_MODIFIED,
+    changeFrequency: 'weekly' as const,
+    priority: 0.8,
+  }));
+
+  return [...routes, ...hubRoutes, ...standaloneRoutes, ...staticBlogRoutes, ...dynamicBlogRoutes];
 }

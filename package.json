@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "predev": "node scripts/clean-sw.mjs",
-    "dev": "next dev -p 9007",
+    "dev": "node --max-old-space-size=8192 ./node_modules/next/dist/bin/next dev -p 9007",
     "genkit:dev": "genkit start -- tsx src/ai/dev.ts",
     "genkit:watch": "genkit start -- tsx --watch src/ai/dev.ts",
     "build": "next build",
@@ -33,7 +33,15 @@
     "test:plan": "tsx scripts/test-plan-expiry.ts",
     "test:i18n": "tsx scripts/check-i18n.ts",
     "validate:android": "node scripts/validate-android-bundle.mjs",
-    "audit:stock": "tsx scripts/reconcile-stock-ledger.ts"
+    "audit:stock": "tsx scripts/reconcile-stock-ledger.ts",
+    "stress:seed": "node --experimental-sqlite --import tsx scripts/stress-test-lab/seed-catalog.ts",
+    "stress:corrupt": "node --experimental-sqlite --import tsx scripts/stress-test-lab/corrupt-db.ts",
+    "test:chaos": "node scripts/stress-test-lab/launch.mjs",
+    "test:smoke:ui": "tsx scripts/smoke-ui-test.ts",
+    "test:chaos:local": "node --experimental-sqlite --import tsx scripts/stress-test-lab/run.ts --suite storage",
+    "test:chaos:types": "tsc --project scripts/stress-test-lab/tsconfig.json",
+    "stress:native": "node scripts/stress-test-lab/native.mjs",
+    "test:chaos:native": "node scripts/stress-test-lab/native-ci.mjs"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.36",
@@ -138,8 +146,10 @@
     "firebase-tools": "^15.6.0",
     "genkit-cli": "^1.20.0",
     "javascript-obfuscator": "^5.4.1",
+    "playwright-core": "1.65.0",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
+    "tsx": "4.21.0",
     "typescript": "^5",
     "webpack-obfuscator": "^3.6.1"
   },

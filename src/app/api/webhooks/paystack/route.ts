@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminFirestore } from '@/firebase/admin';
 import crypto from 'crypto';
 import { verifyAndApplySubscription } from '@/lib/server/subscription-service';
+import { recordFailedPaymentAndRecover, markPaymentRecovered } from '@/lib/server/gtm-intelligence';
 
 // Webhooks must never be statically rendered — this handler verifies an HMAC over
 // the raw request body and writes to Firestore.
@@ -98,6 +99,13 @@ export async function POST(request: Request) {
             return new NextResponse('Subscription processing failed; will retry', { status: 500 });
           }
         }
+        if (result.ok) {
+          markPaymentRecovered({
+            reference,
+            businessId: businessIdFromMeta,
+            customerEmail,
+          }).catch(() => {});
+        }
         return new NextResponse('Subscription webhook processed', { status: 200 });
       }
 
@@ -138,7 +146,7 @@ export async function POST(request: Request) {
           .collection('businessInstances')
           .get();
 
-        const matchingDoc = businessQuery.docs.find(doc => doc.id.substring(0, 8) === extractedPrefix);
+        const matchingDoc = businessQuery.docs.find((doc: any) => doc.id.substring(0, 8) === extractedPrefix);
         if (matchingDoc) {
           businessDoc = matchingDoc;
           businessId = matchingDoc.id;
@@ -203,6 +211,36 @@ export async function POST(request: Request) {
           paymentReference: reference
         });
         console.log(`Successfully reconciled receipt #${receiptDoc.data().receiptNumber} to Paid`);
+      }
+    } else if (event === 'charge.failed' || event === 'invoice.payment_failed') {
+      const subaccountCode = data?.subaccount?.subaccount_code;
+      const amountInNaira = Number(data?.amount || 0) / 100;
+      const reference = String(data?.reference || data?.invoice_code || '');
+      const customerEmail = String(data?.customer?.email || '');
+      const metadata = data?.metadata || {};
+      const customFields = Array.isArray(metadata.custom_fields) ? metadata.custom_fields : [];
+      const businessIdFromMeta =
+        metadata.business_id || customFields.find((f: any) => f.variable_name === 'business_id')?.value || null;
+      const planFromMeta =
+        metadata.plan || customFields.find((f: any) => f.variable_name === 'plan')?.value || 'pro';
+
+      // Only trigger platform subscription recovery (ignore tenant POS split charges)
+      const isPlatformAttempt =
+        !subaccountCode &&
+        !customerEmail.startsWith('terminal-') &&
+        (reference.startsWith('z-') || Boolean(businessIdFromMeta) || Boolean(planFromMeta) || amountInNaira >= 5000);
+
+      if (isPlatformAttempt && (customerEmail || businessIdFromMeta)) {
+        await recordFailedPaymentAndRecover({
+          gateway: 'paystack',
+          reference: reference || `ps_fail_${Date.now()}`,
+          businessId: businessIdFromMeta,
+          customerEmail,
+          planId: planFromMeta,
+          amount: amountInNaira,
+          currency: data?.currency || 'NGN',
+          failureReason: data?.gateway_response || data?.message || 'Paystack card/bank authorization failed',
+        }).catch((err) => console.warn('[paystack-webhook] Recovery error:', err));
       }
     }
 

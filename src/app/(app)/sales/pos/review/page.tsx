@@ -30,7 +30,7 @@ import { getSynchronizedNow } from '@/lib/server-time';
 function ReviewPageContent() {
     const router = useRouter();
     const { toast } = useToast();
-    const { cart, selectedCustomer, subtotal, tax, discount, total, paymentMethod, amountReceived, currencySymbol, resetPOS, products, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
+    const { cart, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, currencySymbol, resetPOS, products, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
     const firestore = useFirestore();
     const business = useBusiness();
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
@@ -287,6 +287,7 @@ function ReviewPageContent() {
             totalCost: secureTotalCost,
             profit,
             paymentMethod,
+            splitPayments: paymentMethod === 'Split' ? splitPayments : undefined,
             status,
             createdAt: backdatedAt || getSynchronizedNow(),
             isBackdated: !!backdatedAt,
@@ -529,7 +530,7 @@ function ReviewPageContent() {
             toast({ variant: 'destructive', title: t('errors.genericTitle'), description: t('pos.completeSaleFailed') });
         }
 
-    }, [business, user, cart, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, currencySymbol, amountReceived, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
+    }, [business, user, cart, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
 
     // **Auto-Submit Logic**
     // We only want to trigger this ONCE when auto-prompted

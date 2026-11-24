@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" fill="none" role="img" aria-label="Zeneva local-first offline SQLite POS architecture diagram">
+  <rect width="960" height="360" rx="24" fill="#F9F8F6"/>
+  <rect x="16" y="16" width="928" height="328" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="48" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#F47125" letter-spacing="1.6">LOCAL-FIRST ARCHITECTURE · ZERO COUNTER DOWNTIME</text>
+  <text x="48" y="88" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#0F172A">How Zeneva Keeps Selling &amp; Printing When Internet Drops</text>
+
+  <!-- Step 1 -->
+  <rect x="48" y="122" width="192" height="148" rx="16" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
+  <rect x="64" y="138" width="64" height="22" rx="11" fill="#F47125"/>
+  <text x="96" y="153" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">STEP 1</text>
+  <text x="64" y="186" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#0F172A">Counter Checkout</text>
+  <text x="64" y="208" font-family="system-ui, sans-serif" font-size="12" fill="#475569">USB/2D barcode scan</text>
+  <text x="64" y="226" font-family="system-ui, sans-serif" font-size="12" fill="#475569">takes &lt;10ms locally.</text>
+  <text x="64" y="250" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#EA580C">Works in airplane mode</text>
+
+  <!-- Arrow 1 -->
+  <path d="M248 196 H276" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M270 189 L278 196 L270 203" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 2 -->
+  <rect x="284" y="122" width="196" height="148" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="300" y="138" width="64" height="22" rx="11" fill="#1E293B"/>
+  <text x="332" y="153" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">STEP 2</text>
+  <text x="300" y="186" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#0F172A">Local SQLite Commit</text>
+  <text x="300" y="208" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Writes to zeneva.db</text>
+  <text x="300" y="226" font-family="system-ui, sans-serif" font-size="12" fill="#475569">and prints 80mm ESC/POS</text>
+  <text x="300" y="244" font-family="system-ui, sans-serif" font-size="12" fill="#475569">receipt immediately.</text>
+
+  <!-- Arrow 2 -->
+  <path d="M488 196 H516" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M510 189 L518 196 L510 203" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 3 -->
+  <rect x="524" y="122" width="188" height="148" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="540" y="138" width="64" height="22" rx="11" fill="#1E293B"/>
+  <text x="572" y="153" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">STEP 3</text>
+  <text x="540" y="186" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#0F172A">Offline Queue Buffer</text>
+  <text x="540" y="208" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Stamped with UUID,</text>
+  <text x="540" y="226" font-family="system-ui, sans-serif" font-size="12" fill="#475569">branchId &amp; cashierId.</text>
+  <text x="540" y="250" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#0F172A">Zero 24h expiry clock</text>
+
+  <!-- Arrow 3 -->
+  <path d="M720 196 H748" stroke="#059669" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M742 189 L750 196 L742 203" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 4 -->
+  <rect x="756" y="122" width="156" height="148" rx="16" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2"/>
+  <rect x="772" y="138" width="64" height="22" rx="11" fill="#059669"/>
+  <text x="804" y="153" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">SYNCED</text>
+  <text x="772" y="186" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#064E3B">Cloud Ledger</text>
+  <text x="772" y="208" font-family="system-ui, sans-serif" font-size="12" fill="#065F46">Replays cleanly on</text>
+  <text x="772" y="226" font-family="system-ui, sans-serif" font-size="12" fill="#065F46">reconnect with zero</text>
+  <text x="772" y="244" font-family="system-ui, sans-serif" font-size="12" fill="#065F46">duplicate receipts.</text>
+
+  <text x="48" y="314" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#64748B">zeneva.space · Embedded SQLite (Desktop Tauri 2.0) + IndexedDB (Android) · All mutations routed via addToQueue()</text>
+</svg>

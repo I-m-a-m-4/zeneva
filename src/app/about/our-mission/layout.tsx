@@ -26,7 +26,33 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'The Zeneva Mission - Beyond Just Software',
     description: 'We are on a journey to transform inventory management into an active profit engine for every business.',
+    url: 'https://zeneva.space/about/our-mission',
+    type: 'website',
   }
+};
+
+const missionJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'AboutPage',
+      '@id': 'https://zeneva.space/about/our-mission#webpage',
+      url: 'https://zeneva.space/about/our-mission',
+      name: 'Our Mission | Empowering Retailers Worldwide',
+      description:
+        'Why Zeneva Technologies built an offline-first retail operating system for physical merchants in Nigeria and worldwide.',
+      isPartOf: { '@id': 'https://zeneva.space/#website' },
+      mainEntity: { '@id': 'https://zeneva.space/#organization' },
+      about: { '@id': 'https://zeneva.space/#software' },
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://zeneva.space' },
+        { '@type': 'ListItem', position: 2, name: 'Our Mission', item: 'https://zeneva.space/about/our-mission' },
+      ],
+    },
+  ],
 };
 
 export default function MissionLayout({
@@ -36,5 +62,13 @@ export default function MissionLayout({
 }) {
   // A real element, not a fragment — the font variable has to land on a node
   // for the page below to inherit it.
-  return <div className={lora.variable}>{children}</div>;
+  return (
+    <div className={lora.variable}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(missionJsonLd) }}
+      />
+      {children}
+    </div>
+  );
 }

@@ -38,14 +38,34 @@ import {
     UserCheck,
     LifeBuoy,
     Gift,
+    Phone,
+    Sparkles,
+    Copy,
+    Check,
+    Edit3,
+    Loader2,
 } from 'lucide-react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import {
+    WhatsAppIcon,
+    buildWhatsAppLink,
+    getCleanWhatsAppDigits,
+} from '@/components/admin/user-detail/whatsapp-intelligence';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -171,6 +191,88 @@ function UserDetailContent() {
         }
     };
 
+    const [isEditingPhone, setIsEditingPhone] = React.useState(false);
+    const [phoneInput, setPhoneInput] = React.useState('');
+    const [isSavingPhone, setIsSavingPhone] = React.useState(false);
+    const [isLookingUpPhone, setIsLookingUpPhone] = React.useState(false);
+    const [copiedPhone, setCopiedPhone] = React.useState(false);
+
+    const handleCopyPhone = (phone: string) => {
+        navigator.clipboard.writeText(phone);
+        setCopiedPhone(true);
+        toast({ title: 'Phone Copied', description: `${phone} copied to clipboard.` });
+        setTimeout(() => setCopiedPhone(false), 2000);
+    };
+
+    const handleNeuralLookup = async () => {
+        if (!user) return;
+        const bizName = business?.name || user.businessName || user.name;
+        const city = (business as any)?.settings?.city || (business as any)?.settings?.state || '';
+        const country = (business as any)?.settings?.country || user.country || '';
+
+        setIsLookingUpPhone(true);
+        try {
+            const res = await fetch('/api/admin/seo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'lookup_merchant_phone',
+                    businessName: bizName,
+                    city,
+                    country,
+                    userId: user.id,
+                    businessId: user.businessId || undefined,
+                    autoSave: true,
+                }),
+            });
+            const data = await res.json();
+            if (data.success && data.found && data.phone) {
+                toast({
+                    title: '🎯 WhatsApp Found & Saved!',
+                    description: `Discovered verified number ${data.phone} for ${bizName}.`,
+                    variant: 'success',
+                });
+            } else {
+                toast({
+                    title: 'Not Found in Public Directories',
+                    description: `Could not find a public phone number for "${bizName}". You can manually add one with the Edit button.`,
+                });
+            }
+        } catch (e: any) {
+            toast({ title: 'Lookup Error', description: e.message || 'Failed to scan.', variant: 'destructive' });
+        } finally {
+            setIsLookingUpPhone(false);
+        }
+    };
+
+    const handleSavePhone = async () => {
+        if (!user || !phoneInput.trim()) return;
+        setIsSavingPhone(true);
+        try {
+            const res = await fetch('/api/admin/seo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'update_user_phone',
+                    userId: user.id,
+                    businessId: user.businessId || undefined,
+                    phone: phoneInput.trim(),
+                }),
+            });
+            const data = await res.json();
+            if (data.success) {
+                toast({ title: 'Phone Saved', description: 'Updated merchant phone.', variant: 'success' });
+                setIsEditingPhone(false);
+            } else {
+                toast({ title: 'Failed to Save', description: data.error, variant: 'destructive' });
+            }
+        } catch (e: any) {
+            toast({ title: 'Error', description: e.message, variant: 'destructive' });
+        } finally {
+            setIsSavingPhone(false);
+        }
+    };
+
     const handleGiftPlan = async () => {
         if (!firestore || !user?.businessId) return;
         setBusy(true);
@@ -277,6 +379,18 @@ function UserDetailContent() {
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            {user.phone && (
+                                <a
+                                    href={buildWhatsAppLink(user.phone, user.name, business?.name || user.businessName)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#25D366] hover:bg-[#1EBE5D] text-white text-xs font-bold shadow-xs transition-all active:scale-95"
+                                    title="Open WhatsApp conversation"
+                                >
+                                    <WhatsAppIcon className="h-4 w-4" />
+                                    <span>Chat on WhatsApp</span>
+                                </a>
+                            )}
                             {blocked ? (
                                 <Button size="sm" variant="outline" className="gap-1.5" disabled={busy || isSelf} onClick={() => setConfirm('activate')}>
                                     <UserCheck className="h-3.5 w-3.5" /> Activate
@@ -340,7 +454,70 @@ function UserDetailContent() {
                                 <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
                                     <Field label="Full name">{user.name}</Field>
                                     <Field label="Email">{user.email}</Field>
-                                    <Field label="Phone">{user.phone}</Field>
+                                    <Field label="Phone">
+                                        {user.phone ? (
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="font-mono text-xs">{user.phone}</span>
+                                                <a
+                                                    href={buildWhatsAppLink(user.phone, user.name, business?.name || user.businessName)}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#25D366] hover:bg-[#1EBE5D] text-white text-[11px] font-bold shadow-2xs transition-all active:scale-95"
+                                                    title="Chat on WhatsApp"
+                                                >
+                                                    <WhatsAppIcon className="h-3 w-3" />
+                                                    <span>Chat</span>
+                                                </a>
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+                                                    onClick={() => handleCopyPhone(user.phone!)}
+                                                    title="Copy phone"
+                                                >
+                                                    {copiedPhone ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+                                                    onClick={() => {
+                                                        setPhoneInput(user.phone || '');
+                                                        setIsEditingPhone(true);
+                                                    }}
+                                                    title="Edit phone"
+                                                >
+                                                    <Edit3 className="h-3 w-3" />
+                                                </Button>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-xs text-muted-foreground italic">Missing</span>
+                                                <Button
+                                                    size="sm"
+                                                    variant="secondary"
+                                                    disabled={isLookingUpPhone}
+                                                    onClick={handleNeuralLookup}
+                                                    className="h-6 px-2 text-[10px] gap-1 font-semibold bg-orange-100 hover:bg-orange-200 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 border border-orange-200"
+                                                >
+                                                    {isLookingUpPhone ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Sparkles className="h-2.5 w-2.5 text-orange-500" />}
+                                                    <span>Lookup 🔍</span>
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => {
+                                                        setPhoneInput('');
+                                                        setIsEditingPhone(true);
+                                                    }}
+                                                    className="h-6 px-2 text-[10px] gap-1"
+                                                >
+                                                    <Phone className="h-2.5 w-2.5" />
+                                                    <span>Add</span>
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </Field>
                                     <Field label="Role">
                                         <span className="capitalize">{(user.role || 'operator').replace('_', ' ')}</span>
                                     </Field>
@@ -500,6 +677,65 @@ function UserDetailContent() {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            <Dialog open={isEditingPhone} onOpenChange={(open) => !open && setIsEditingPhone(false)}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-lg">
+                            <Phone className="h-5 w-5 text-emerald-600" />
+                            Verified WhatsApp Phone
+                        </DialogTitle>
+                        <DialogDescription>
+                            Set the direct contact phone for <strong>{user.name}</strong> ({business?.name || user.businessName || 'Merchant'}).
+                            Include country code (e.g. +971 55 907 5433 or +92 300 1234567 or +234 801 234 5678).
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="py-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                            Phone Number / WhatsApp
+                        </Label>
+                        <div className="mt-1.5 relative">
+                            <Input
+                                placeholder="+971 55 907 5433"
+                                value={phoneInput}
+                                onChange={(e) => setPhoneInput(e.target.value)}
+                                className="font-mono text-sm pl-3 pr-9"
+                                autoFocus
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleSavePhone();
+                                    }
+                                }}
+                            />
+                            <WhatsAppIcon className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#25D366]" />
+                        </div>
+                        {phoneInput && (
+                            <p className="mt-2 text-xs text-muted-foreground">
+                                Target link:{' '}
+                                <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                                    https://wa.me/{getCleanWhatsAppDigits(phoneInput)}
+                                </span>
+                            </p>
+                        )}
+                    </div>
+
+                    <DialogFooter className="gap-2 sm:gap-0">
+                        <Button variant="outline" onClick={() => setIsEditingPhone(false)} disabled={isSavingPhone}>
+                            Cancel
+                        </Button>
+                        <Button
+                            onClick={handleSavePhone}
+                            disabled={isSavingPhone || !phoneInput.trim()}
+                            className="bg-[#25D366] hover:bg-[#1EBE5D] text-white font-semibold gap-1.5"
+                        >
+                            {isSavingPhone ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                            Save Verified Phone
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

@@ -34,8 +34,14 @@ env:
   NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY: ${{ secrets.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY }}
 
 jobs:
+  stress-test-lab:
+    uses: ./.github/workflows/stress-test-lab.yml
+    permissions:
+      contents: read
+
   release:
     name: Build & Release (${{ matrix.platform }})
+    needs: stress-test-lab
     permissions:
       contents: write
     strategy:
@@ -149,6 +155,7 @@ jobs:
 
   release-android:
     name: Build & Release (Android)
+    needs: stress-test-lab
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -377,6 +384,7 @@ jobs:
 
   release-ios:
     name: Build & Release (iOS)
+    needs: stress-test-lab
     runs-on: macos-latest
     permissions:
       contents: write

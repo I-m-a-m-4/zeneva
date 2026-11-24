@@ -67,6 +67,46 @@ export function middleware(req: NextRequest) {
         return NextResponse.rewrite(url);
     }
 
+    // Invisible AI/Agent Content Negotiation (RFC 7231 / "Markdown for Agents"):
+    // Browsers always ask for `text/html` and see the normal human site.
+    // AI agents/tools explicitly requesting `Accept: text/markdown` receive clean,
+    // token-efficient Markdown of the exact same public facts (zero cloaking).
+    const isPublicMarkdownPath =
+        pathname === "/" ||
+        pathname === "/pricing" ||
+        pathname === "/compare" ||
+        pathname === "/terminal" ||
+        pathname === "/zen-ai" ||
+        pathname === "/download" ||
+        pathname === "/use-cases" ||
+        pathname === "/help-center" ||
+        pathname === "/about/our-mission" ||
+        pathname === "/tools" ||
+        pathname.startsWith("/tools/") ||
+        pathname === "/pos" ||
+        pathname.startsWith("/pos/") ||
+        pathname === "/blog" ||
+        pathname.startsWith("/blog/");
+
+    if (req.method === "GET" && isPublicMarkdownPath) {
+        const accept = (req.headers.get("accept") || "").toLowerCase();
+        const mdIdx = accept.indexOf("text/markdown");
+        const htmlIdx = accept.indexOf("text/html");
+        const prefersMarkdown = mdIdx !== -1 && (htmlIdx === -1 || mdIdx < htmlIdx);
+
+        if (prefersMarkdown) {
+            const mdUrl = req.nextUrl.clone();
+            mdUrl.pathname = "/api/markdown";
+            mdUrl.searchParams.set("path", pathname);
+            return NextResponse.rewrite(mdUrl);
+        }
+
+        const res = NextResponse.next();
+        res.headers.set("Link", '</llms.txt>; rel="alternate"; type="text/markdown"');
+        res.headers.set("Vary", "Accept");
+        return res;
+    }
+
     return NextResponse.next();
 }
 

@@ -35,4 +35,12 @@ if (!admin.apps.length) {
 // If not initialized, accessing these will throw, so we check app length again.
 export const adminAuth = admin.apps.length ? admin.auth() : null as any;
 export const adminFirestore = admin.apps.length ? admin.firestore() : null as any;
+if (adminFirestore) {
+    try {
+        // Use stateless HTTPS REST instead of sticky gRPC sockets (prevents 120s+ EHOSTUNREACH stalls on mobile hotspots)
+        adminFirestore.settings({ preferRest: true, ignoreUndefinedProperties: true });
+    } catch (_) {
+        // Already configured on HMR reload
+    }
+}
 export const adminMessaging = admin.apps.length ? admin.messaging() : null as any;

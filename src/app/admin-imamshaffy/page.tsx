@@ -4411,7 +4411,7 @@ function AdminDashboardContent({
                     </TabsTrigger>
                     <TabsTrigger value="ai-leads" className="gap-2 snap-start shrink-0 font-bold text-orange-600 data-[state=active]:bg-orange-600 data-[state=active]:text-white">
                         <Sparkles className="h-4 w-4" />
-                        Client Discovery (Exa AI)
+                        ZenGTM Client Discovery
                     </TabsTrigger>
                     <TabsTrigger value="usage" className="gap-2 snap-start shrink-0">
                         <Timer className="h-4 w-4" />

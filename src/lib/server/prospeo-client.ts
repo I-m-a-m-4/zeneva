@@ -1,5 +1,3 @@
-const DEFAULT_PROSPEO_KEY = 'pk_e67d67d65e775394c205acb644a2eacdd039a62b0ebb72b5310590a4ea678da2';
-
 export interface ProspeoEnrichResult {
   email?: string;
   emailStatus?: 'VERIFIED' | 'ACCEPT_ALL' | 'EXTRACTED' | 'NOT_FOUND';
@@ -20,9 +18,12 @@ export async function enrichLeadWithProspeo(params: {
   companyName?: string;
   contactName?: string;
 }): Promise<ProspeoEnrichResult> {
-  const apiKey = process.env.PROSPEO_API_KEY || DEFAULT_PROSPEO_KEY;
+  const apiKey = process.env.PROSPEO_API_KEY;
   if (!apiKey) {
-    return { error: 'PROSPEO_API_KEY is not configured.' };
+    return {
+      emailStatus: 'NOT_FOUND',
+      error: 'PROSPEO_API_KEY is not configured.',
+    };
   }
 
   const { domain, companyName, contactName } = params;

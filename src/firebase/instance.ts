@@ -1,10 +1,11 @@
 'use client';
 
-import { firebaseConfig } from './config';
+import { firebaseConfig, isStressTestLab } from './config';
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence, type Auth } from 'firebase/auth';
 import { purgeBloatedLocalStorage } from '@/lib/storage-hygiene';
 import {
+  connectFirestoreEmulator,
   initializeFirestore,
   getFirestore,
   memoryLocalCache,
@@ -40,12 +41,20 @@ if (!getApps().length) {
   firebaseApp = getApp();
 }
 
+if (isStressTestLab && firebaseApp.options.projectId !== 'demo-zeneva-lab') {
+  throw new Error('Stress Test Lab refused a non-demo Firebase instance.');
+}
+
 // Safely initialize Auth
 try {
   auth = getAuth(firebaseApp);
 } catch (e) {
   // Fallback for build time
   auth = {} as Auth;
+}
+
+if (isStressTestLab && !auth.emulatorConfig) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:19099', { disableWarnings: true });
 }
 
 /**
@@ -111,6 +120,10 @@ try {
   } catch {
     firestore = {} as Firestore;
   }
+}
+
+if (isStressTestLab) {
+  connectFirestoreEmulator(firestore, '127.0.0.1', 18080);
 }
 
 // Clean up bloated caches on client boot to keep localStorage below mobile quotas

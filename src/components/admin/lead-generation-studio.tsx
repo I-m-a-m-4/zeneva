@@ -42,6 +42,8 @@ import {
   Calendar,
   Globe,
   Flame,
+  Power,
+  Activity,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { idToken } from '@/lib/id-token';
@@ -111,6 +113,12 @@ const PERSONA_PRESETS: PersonaPreset[] = [
   },
 ];
 
+/** Only http(s) links from scraped pages are rendered as anchors. */
+function httpUrl(value: unknown): string | undefined {
+  const text = String(value || '').trim();
+  return /^https?:\/\//i.test(text) ? text : undefined;
+}
+
 export function LeadGenerationStudio() {
   const { toast } = useToast();
 
@@ -134,24 +142,134 @@ export function LeadGenerationStudio() {
   // Enrichment state (Prospeo Waterfall)
   const [enrichingId, setEnrichingId] = useState<string | null>(null);
 
-  // Outreach Email modal state (Resend)
+  // Outreach email modal state
   const [outreachModalLead, setOutreachModalLead] = useState<any | null>(null);
   const [outreachSubject, setOutreachSubject] = useState('');
   const [outreachBody, setOutreachBody] = useState('');
+  const [outreachWriter, setOutreachWriter] = useState<'groq' | 'gemini' | 'template' | 'custom' | null>(null);
   const [isSendingOutreach, setIsSendingOutreach] = useState(false);
+  const [isDrafting, setIsDrafting] = useState(false);
 
   // Daily Batch Dispatch state
   const [isDispatchingBatch, setIsDispatchingBatch] = useState(false);
   const [batchLimit, setBatchLimit] = useState(5);
+  const [isQueueingSaved, setIsQueueingSaved] = useState(false);
 
   // Saved leads CRM state
   const [savedLeads, setSavedLeads] = useState<any[]>([]);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [loadingSaved, setLoadingSaved] = useState(false);
 
+  // Persisted GTM engine state (config, personas, runs, reply sync)
+  const [gtm, setGtm] = useState<any | null>(null);
+  const [gtmBusy, setGtmBusy] = useState(false);
+  const [gtmDraft, setGtmDraft] = useState({
+    minFitScore: 55,
+    perPersonaLimit: 10,
+    maxPersonasPerRun: 1,
+    sequenceEnabled: true,
+    delays: '3,7',
+  });
+
+  useEffect(() => {
+    if (!gtm?.config) return;
+    const delays = Array.isArray(gtm.config.sequence?.delaysDays)
+      ? gtm.config.sequence.delaysDays.join(',')
+      : '3,7';
+    setGtmDraft({
+      minFitScore: Number(gtm.config.minFitScore ?? 55),
+      perPersonaLimit: Number(gtm.config.perPersonaLimit ?? 10),
+      maxPersonasPerRun: Number(gtm.config.maxPersonasPerRun ?? 1),
+      sequenceEnabled: gtm.config.sequence?.enabled !== false,
+      delays,
+    });
+  }, [
+    gtm?.config?.minFitScore,
+    gtm?.config?.perPersonaLimit,
+    gtm?.config?.maxPersonasPerRun,
+    gtm?.config?.sequence?.enabled,
+    gtm?.config?.sequence?.delaysDays,
+  ]);
+
   useEffect(() => {
     fetchSavedLeads();
+    fetchGtmStatus();
   }, []);
+
+  const fetchGtmStatus = async () => {
+    try {
+      const token = await idToken();
+      const res = await fetch('/api/admin/gtm', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) setGtm(data);
+    } catch (err) {
+      console.warn('Failed to load GTM engine status:', err);
+    }
+  };
+
+  const handleToggleAutopilot = async () => {
+    if (!gtm) return;
+    const next = !gtm.config?.autopilot;
+    setGtmBusy(true);
+    try {
+      const token = await idToken();
+      const res = await fetch('/api/admin/gtm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ action: 'set_autopilot', autopilot: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not change autopilot.');
+      setGtm((prev: any) => (prev ? { ...prev, config: data.config } : prev));
+      toast({
+        title: next ? 'Autopilot Enabled' : 'Autopilot Paused',
+        description: next
+          ? 'The daily cycle will discover and queue new ICP fits automatically.'
+          : 'Discovery stops. Reply sync and queued sends continue.',
+      });
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Update Failed', description: err.message });
+    } finally {
+      setGtmBusy(false);
+    }
+  };
+
+  const handleRunGtmCycle = async () => {
+    setGtmBusy(true);
+    try {
+      const token = await idToken();
+      const res = await fetch('/api/admin/gtm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ action: 'run_now' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || data.reason || 'GTM cycle failed.');
+
+      if (!data.ran) {
+        toast({ title: 'Cycle Skipped', description: data.reason || 'Nothing to do.' });
+      } else {
+        toast({
+          variant: 'success',
+          title: `GTM Cycle Complete (${data.queued} queued)`,
+          description: `${data.discovered} discovered · ${data.qualified} above fit floor · ${data.durationMs}ms`,
+        });
+      }
+      await Promise.all([fetchGtmStatus(), fetchSavedLeads()]);
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'GTM Cycle Failed', description: err.message });
+    } finally {
+      setGtmBusy(false);
+    }
+  };
 
   const handleSelectPersona = (preset: PersonaPreset) => {
     setSelectedPersona(preset);
@@ -369,14 +487,70 @@ export function LeadGenerationStudio() {
     }
   };
 
-  // Open the Resend Email Modal
+  // Open the outreach email modal
   const openOutreachModal = (lead: any) => {
     setOutreachModalLead(lead);
     setOutreachSubject(lead.emailDraft?.subject || `Quick question regarding checkout & inventory speed at ${lead.title}`);
     setOutreachBody(lead.emailDraft?.body || '');
+    setOutreachWriter(null);
   };
 
-  // Send single outreach email via Resend
+  // Ask the configured model (Groq by default) for the same draft the batch
+  // would send. Falls back to the template server-side when it is unavailable.
+  const handleDraftWithAi = async () => {
+    const lead = outreachModalLead;
+    if (!lead?.email) return;
+
+    setIsDrafting(true);
+    try {
+      const token = await idToken();
+      const res = await fetch('/api/admin/leads/outreach', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          mode: 'preview',
+          leadId: lead.domain || lead.id,
+          email: lead.email,
+          businessName: lead.title,
+          category: lead.category,
+          recipientName: lead.decisionMaker,
+          location: lead.location,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not draft the message.');
+
+      setOutreachSubject(data.subject || '');
+      setOutreachBody(data.body || data.text || '');
+      setOutreachWriter(data.writer || null);
+
+      toast({
+        title:
+          data.writer === 'template'
+            ? 'Template Draft Loaded'
+            : data.writer === 'gemini'
+              ? 'Drafted with Gemini'
+              : 'Drafted with Groq',
+        description:
+          data.writer === 'template'
+            ? 'The AI writer is off or unavailable, so the deterministic template was used.'
+            : 'Review and edit it before sending.',
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Draft Failed',
+        description: err.message || 'Could not generate a draft.',
+      });
+    } finally {
+      setIsDrafting(false);
+    }
+  };
+
+  // Send single outreach email
   const handleSendSingleOutreach = async () => {
     if (!outreachModalLead?.email) {
       toast({ variant: 'destructive', title: 'Missing Email', description: 'Lead must have a valid email.' });
@@ -411,7 +585,11 @@ export function LeadGenerationStudio() {
       toast({
         variant: 'success',
         title: 'Outreach Email Dispatched!',
-        description: `Delivered via Resend to ${outreachModalLead.email} with open-tracking.`,
+        description: `Delivered via ${data.transport === 'resend' ? 'Resend' : 'Gmail'} to ${outreachModalLead.email} with open-tracking.${
+          data.nextTouchAt
+            ? ` Follow-up scheduled for ${new Date(data.nextTouchAt).toLocaleDateString()}.`
+            : ''
+        }`,
       });
 
       // Update local status
@@ -420,11 +598,12 @@ export function LeadGenerationStudio() {
       );
 
       setOutreachModalLead(null);
+      fetchGtmStatus();
     } catch (err: any) {
       toast({
         variant: 'destructive',
         title: 'Dispatch Failed',
-        description: err.message || 'Error sending email via Resend.',
+        description: err.message || 'Error sending outreach email.',
       });
     } finally {
       setIsSendingOutreach(false);
@@ -455,14 +634,16 @@ export function LeadGenerationStudio() {
         toast({
           variant: 'success',
           title: `Daily Batch Complete! (${data.sentCount} Sent)`,
-          description: `Dispatched customized retail outreach emails to ${data.sentCount} queued leads via Resend.`,
+          description: `Sent ${data.sentCount} message(s) via ${data.transport === 'resend' ? 'Resend' : 'Gmail'} (${data.freshSentCount ?? data.sentCount} first touch, ${data.followUpSentCount ?? 0} follow-up).`,
         });
         fetchSavedLeads();
+        fetchGtmStatus();
       } else {
         toast({
           title: 'No Pending Leads Ready',
           description: data.message || 'No saved leads with emails are waiting for outreach.',
         });
+        fetchGtmStatus();
       }
     } catch (err: any) {
       toast({
@@ -475,6 +656,126 @@ export function LeadGenerationStudio() {
     }
   };
 
+  // Promote every saved prospect into the dispatch queue in one action
+  const handleQueueAllSaved = async () => {
+    setIsQueueingSaved(true);
+    try {
+      const token = await idToken();
+      const res = await fetch('/api/admin/gtm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ action: 'queue_saved' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not queue saved leads.');
+
+      const skipped: any[] = Array.isArray(data.skipped) ? data.skipped : [];
+      const reasons = Array.from(new Set(skipped.map((entry: any) => entry.reason))).join(', ');
+      if (Number(data.queued) > 0) {
+        toast({
+          variant: 'success',
+          title: `Queued ${data.queued} lead${Number(data.queued) === 1 ? '' : 's'} for dispatch`,
+          description: skipped.length
+            ? `${data.scanned} saved scanned · held back: ${reasons}. Run today's batch next.`
+            : `${data.scanned} saved scanned · all eligible. Run today's batch next.`,
+        });
+      } else {
+        toast({
+          title: 'Nothing queued',
+          description: skipped.length
+            ? `All ${data.scanned} saved leads were held back: ${reasons}.`
+            : 'No saved leads with an email address are waiting.',
+        });
+        if (skipped.length) console.warn('[gtm] queue_saved skipped', skipped);
+      }
+      await Promise.all([fetchSavedLeads(), fetchGtmStatus()]);
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Queue Failed', description: err.message });
+    } finally {
+      setIsQueueingSaved(false);
+    }
+  };
+
+  const handleSaveGtmRules = async () => {
+    setGtmBusy(true);
+    try {
+      const delaysDays = gtmDraft.delays
+        .split(',')
+        .map((entry) => Number.parseInt(entry.trim(), 10))
+        .filter((entry) => Number.isFinite(entry) && entry > 0)
+        .slice(0, 4);
+
+      const token = await idToken();
+      const res = await fetch('/api/admin/gtm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          action: 'update_config',
+          minFitScore: gtmDraft.minFitScore,
+          perPersonaLimit: gtmDraft.perPersonaLimit,
+          maxPersonasPerRun: gtmDraft.maxPersonasPerRun,
+          sequence: {
+            enabled: gtmDraft.sequenceEnabled,
+            delaysDays: delaysDays.length ? delaysDays : [3, 7],
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save GTM rules.');
+      setGtm((prev: any) => (prev ? { ...prev, config: data.config } : prev));
+      toast({ variant: 'success', title: 'GTM Rules Saved', description: 'The server applies them on the next cycle.' });
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Save Failed', description: err.message });
+    } finally {
+      setGtmBusy(false);
+    }
+  };
+
+  const handleTogglePersona = async (persona: any) => {
+    setGtmBusy(true);
+    try {
+      const token = await idToken();
+      const res = await fetch('/api/admin/gtm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          action: 'update_persona',
+          personaId: persona.id,
+          patch: { enabled: !persona.enabled },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update persona.');
+      setGtm((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              personas: (prev.personas || []).map((item: any) =>
+                item.id === persona.id ? data.persona : item,
+              ),
+            }
+          : prev,
+      );
+      toast({
+        title: persona.enabled ? 'Persona Paused' : 'Persona Enabled',
+        description: `${persona.name} will ${persona.enabled ? 'be skipped' : 'be included'} in the rotation.`,
+      });
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Update Failed', description: err.message });
+    } finally {
+      setGtmBusy(false);
+    }
+  };
+
   const copyToClipboard = (text: string, id: string, label: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
@@ -483,6 +784,26 @@ export function LeadGenerationStudio() {
   };
 
   const queuedReadyCount = savedLeads.filter(l => l.email && l.status === 'queued').length;
+  const savedEligibleCount = savedLeads.filter(l => l.email && l.status === 'saved').length;
+
+  // The server is the source of truth for persona definitions. These presets
+  // used to be hardcoded here while the autonomous cycle read Firestore, so an
+  // operator editing a persona changed the daily run but not this panel.
+  const personaOptions: PersonaPreset[] = Array.isArray(gtm?.personas) && gtm.personas.length
+    ? gtm.personas.map((persona: any) => {
+        const preset = PERSONA_PRESETS.find((candidate) => candidate.id === persona.id);
+        return {
+          id: persona.id,
+          name: persona.name || preset?.name || persona.id,
+          badge: persona.enabled === false ? 'Paused' : preset?.badge || 'Custom ICP',
+          description: preset?.description || persona.query,
+          category: persona.category || preset?.category || 'General Retail',
+          defaultLocation: persona.location || preset?.defaultLocation || 'Nigeria',
+          defaultQuery: persona.query || preset?.defaultQuery || '',
+          icon: preset?.icon || Target,
+        };
+      })
+    : PERSONA_PRESETS;
 
   const statusBadgeClass = (status: string) => {
     switch (status) {
@@ -511,57 +832,73 @@ export function LeadGenerationStudio() {
   return (
     <div className="space-y-6">
       {/* Top Banner with Tavily & Prospeo Intelligence Status */}
-      <div className="relative overflow-hidden rounded-xl border border-orange-200/80 bg-gradient-to-r from-orange-50 via-amber-50 to-orange-100/40 p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <div className="h-9 w-9 rounded-lg bg-orange-600 text-white flex items-center justify-center shadow-sm">
+      <div className="relative overflow-hidden rounded-2xl border-2 border-orange-200/90 dark:border-orange-950/60 bg-gradient-to-br from-white via-orange-50/40 to-amber-50/50 dark:from-slate-950 dark:via-slate-900/80 dark:to-orange-950/20 p-6 sm:p-7 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 relative z-10">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="h-9 w-9 rounded-xl bg-orange-600 text-white flex items-center justify-center shadow-md">
                 <Sparkles className="h-5 w-5" />
               </div>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-                AI Client Discovery, Waterfall Enrichment & Outreach
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                ZenGTM Client Discovery &amp; Outbound Engine
               </h2>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                Live &amp; Ready
+              </span>
             </div>
-            <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
-              Find target storefronts using multi-engine search (Tavily Deep Web + Exa Neural), enrich verified work emails with Prospeo Waterfall, and dispatch customized retail cold outreach directly via Resend.
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
+              Finds new storefronts across Nigeria with Tavily + Exa, scores how well each one fits Zeneva ICPs using live page evidence, enriches verified WhatsApp &amp; decision-maker emails, and runs multi-touch outbound sequences.
             </p>
           </div>
+
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 py-1 px-2.5 text-xs">
+            <a
+              href="/admin-imamshaffy/seo?tab=zengtm"
+              className="inline-flex items-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-orange-600 via-amber-600 to-orange-600 hover:from-orange-700 hover:to-amber-700 text-white shadow-md transition-all border border-orange-500/80"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Full ZenGTM Command Deck 🚀</span>
+            </a>
+            <Badge className="bg-emerald-600 text-white gap-1 py-1 px-2.5 text-xs font-semibold">
               <Globe className="h-3 w-3" /> Tavily AI Live
             </Badge>
-            <Badge className="bg-blue-600 hover:bg-blue-700 text-white gap-1 py-1 px-2.5 text-xs">
+            <Badge className="bg-blue-600 text-white gap-1 py-1 px-2.5 text-xs font-semibold">
               <Droplets className="h-3 w-3" /> Prospeo Waterfall
-            </Badge>
-            <Badge className="bg-orange-600 hover:bg-orange-700 text-white gap-1 py-1 px-2.5 text-xs">
-              <Send className="h-3 w-3" /> Resend Outreach
             </Badge>
           </div>
         </div>
       </div>
 
-      {/* Tabs: Discovery vs Saved CRM */}
-      <Tabs value={activeSubTab} onValueChange={(v: any) => setActiveSubTab(v)} className="space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <TabsList className="grid w-full max-w-xs grid-cols-2">
-            <TabsTrigger value="discover" className="gap-2">
-              <Search className="h-4 w-4" /> Discover Leads
+      {/* Modern Segmented Navigation Bar */}
+      <Tabs value={activeSubTab} onValueChange={(v: any) => setActiveSubTab(v)} className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <TabsList className="bg-transparent p-0 h-auto gap-1">
+            <TabsTrigger
+              value="discover"
+              className="px-4 py-2 rounded-xl text-xs font-bold gap-2 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:text-slate-900 dark:data-[state=active]:text-white data-[state=active]:shadow-sm"
+            >
+              <Search className="h-4 w-4 text-orange-600" />
+              <span>Discover Prospects</span>
             </TabsTrigger>
-            <TabsTrigger value="saved" className="gap-2">
-              <BookmarkCheck className="h-4 w-4 text-orange-600" /> Saved CRM ({savedLeads.length})
+            <TabsTrigger
+              value="saved"
+              className="px-4 py-2 rounded-xl text-xs font-bold gap-2 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:text-slate-900 dark:data-[state=active]:text-white data-[state=active]:shadow-sm"
+            >
+              <BookmarkCheck className="h-4 w-4 text-emerald-600" />
+              <span>Saved Leads CRM ({savedLeads.length})</span>
             </TabsTrigger>
           </TabsList>
 
           {activeSubTab === 'saved' && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 pr-1">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={fetchSavedLeads}
                 disabled={loadingSaved}
-                className="gap-1.5 text-xs"
+                className="gap-1.5 text-xs font-bold h-8"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingSaved ? 'animate-spin' : ''}`} /> Refresh
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingSaved ? 'animate-spin' : ''}`} /> Refresh CRM
               </Button>
             </div>
           )}
@@ -579,7 +916,7 @@ export function LeadGenerationStudio() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-3">
-              {PERSONA_PRESETS.map((preset) => {
+              {personaOptions.map((preset) => {
                 const isSelected = selectedPersona.id === preset.id;
                 const Icon = preset.icon;
 
@@ -742,7 +1079,7 @@ export function LeadGenerationStudio() {
                     ) : (
                       <>
                         <Sparkles className="h-4 w-4" />
-                        Run Client Discovery ({searchProvider})
+                        Run GTM Discovery ({searchProvider})
                       </>
                     )}
                   </Button>
@@ -858,6 +1195,26 @@ export function LeadGenerationStudio() {
                                   Score {lead.score}
                                 </Badge>
                               )}
+                              {typeof lead.fitScore === 'number' && (
+                                <Badge
+                                  title={
+                                    Array.isArray(lead.fitReasons) && lead.fitReasons.length
+                                      ? lead.fitReasons.join(' · ')
+                                      : 'Account fit based on the source page'
+                                  }
+                                  className={`text-[10px] ${
+                                    lead.fitBand === 'A'
+                                      ? 'bg-emerald-600 text-white'
+                                      : lead.fitBand === 'B'
+                                        ? 'bg-blue-600 text-white'
+                                        : lead.fitBand === 'C'
+                                          ? 'bg-amber-500 text-white'
+                                          : 'bg-slate-500 text-white'
+                                  }`}
+                                >
+                                  Fit {lead.fitScore} · {lead.fitBand || '?'}
+                                </Badge>
+                              )}
                               {lead.crmStatus && lead.crmStatus !== 'discovered' && (
                                 <Badge className={`text-[10px] ${statusBadgeClass(lead.crmStatus)}`}>
                                   IN CRM · {String(lead.crmStatus).toUpperCase()}
@@ -882,14 +1239,14 @@ export function LeadGenerationStudio() {
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                            {lead.url && (
+                            {httpUrl(lead.url) && (
                               <Button
                                 variant="outline"
                                 size="sm"
                                 asChild
                                 className="h-8 text-xs gap-1 text-slate-600 hover:text-slate-900"
                               >
-                                <a href={lead.url} target="_blank" rel="noopener noreferrer">
+                                <a href={httpUrl(lead.url)} target="_blank" rel="noopener noreferrer">
                                   Visit Store <ExternalLink className="h-3 w-3" />
                                 </a>
                               </Button>
@@ -942,9 +1299,29 @@ export function LeadGenerationStudio() {
                         </div>
 
                         {/* Summary */}
-                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-100 text-xs text-slate-700 leading-relaxed">
-                          <p className="font-semibold text-slate-900 mb-1">Store Intelligence & Products:</p>
+                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-100 text-xs text-slate-700 leading-relaxed space-y-2">
+                          <p className="font-semibold text-slate-900">Store Intelligence & Products:</p>
                           <p>{lead.summary}</p>
+                          {(lead.sourceUrl || lead.evidence) && (
+                            <div className="pt-2 border-t border-slate-200/70 space-y-1">
+                              {httpUrl(lead.sourceUrl) && (
+                                <a
+                                  href={httpUrl(lead.sourceUrl)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-orange-700 hover:underline"
+                                >
+                                  <Globe className="h-3 w-3" /> Exact source: {lead.domain || lead.sourceUrl}
+                                  <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                              )}
+                              {lead.evidence && (
+                                <p className="text-[11px] italic text-slate-600">
+                                  &ldquo;{lead.evidence}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {/* Direct Contact & Outreach Bar */}
@@ -988,7 +1365,7 @@ export function LeadGenerationStudio() {
                                 onClick={() => openOutreachModal(lead)}
                                 className="h-8 text-xs bg-orange-600 hover:bg-orange-700 text-white gap-1.5 shadow-sm"
                               >
-                                <Send className="h-3.5 w-3.5" /> Send Email (Resend)
+                                <Send className="h-3.5 w-3.5" /> Send Email
                               </Button>
                             )}
 
@@ -1099,7 +1476,7 @@ export function LeadGenerationStudio() {
               <Store className="h-10 w-10 text-slate-400 mx-auto" />
               <h4 className="text-sm font-bold text-slate-700">No leads retrieved yet</h4>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Select one of the merchant personas above or write a custom semantic search prompt, then click &quot;Run Client Discovery&quot;.
+                Select one of the merchant personas above or write a custom semantic search prompt, then click &quot;Run GTM Discovery&quot;.
               </p>
             </div>
           )}
@@ -1107,6 +1484,209 @@ export function LeadGenerationStudio() {
 
         {/* TAB 2: SAVED LEADS CRM & DAILY DISPATCH QUEUE */}
         <TabsContent value="saved" className="space-y-4 mt-0">
+          {/* GTM Autopilot Control Card */}
+          <Card className="border-slate-200 bg-white shadow-sm">
+            <CardContent className="p-4 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Activity className="h-4 w-4 text-orange-600" />
+                    <h4 className="text-sm font-bold text-slate-900">GTM Autopilot</h4>
+                    <Badge
+                      className={
+                        gtm?.config?.autopilot
+                          ? 'bg-emerald-600 text-white text-[10px]'
+                          : 'bg-slate-200 text-slate-700 text-[10px]'
+                      }
+                    >
+                      {gtm?.config?.autopilot ? 'AUTOPILOT ON' : 'PAUSED'}
+                    </Badge>
+                    {gtm?.transport && (
+                      <Badge variant="outline" className="text-[10px] border-slate-200 text-slate-600">
+                        Sending via {gtm.transport === 'gmail' ? 'Gmail' : 'Resend'}
+                      </Badge>
+                    )}
+                    {gtm?.replySyncEnabled && (
+                      <Badge variant="outline" className="text-[10px] border-emerald-200 text-emerald-700 bg-emerald-50">
+                        Reply sync on
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 max-w-2xl">
+                    Runs daily on the server, independent of this page. It discovers the next ICP in rotation, gates
+                    every lead on fit score, queues the ones with a reachable address, and stops a sequence the moment
+                    a reply arrives.
+                    {gtm?.config && (
+                      <>
+                        {' '}Fit floor <strong className="text-slate-900">{gtm.config.minFitScore}</strong> ·
+                        {' '}sequence {gtm.config.sequence?.enabled ? 'on' : 'off'}
+                        {Array.isArray(gtm.config.sequence?.delaysDays) && gtm.config.sequence.delaysDays.length
+                          ? ` (${gtm.config.sequence.delaysDays.join('d, ')}d)`
+                          : ''}
+                        {' '}· {gtm.config.maxPersonasPerRun} persona(s) per run.
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleToggleAutopilot}
+                    disabled={gtmBusy || !gtm}
+                    className={`h-8 text-xs gap-1.5 ${
+                      gtm?.config?.autopilot
+                        ? 'border-rose-300 text-rose-700 hover:bg-rose-50'
+                        : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {gtm?.config?.autopilot ? 'Pause Autopilot' : 'Enable Autopilot'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={handleRunGtmCycle}
+                    disabled={gtmBusy}
+                    className="h-8 text-xs gap-1.5 bg-slate-900 hover:bg-slate-800 text-white"
+                  >
+                    {gtmBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Running...
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5" /> Run Cycle Now
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                {[
+                  { label: 'Queued', value: gtm?.stats?.queueSize ?? queuedReadyCount },
+                  { label: 'Follow-ups due', value: gtm?.stats?.dueFollowUps ?? 0 },
+                  { label: 'Reply rate', value: `${gtm?.stats?.replyRate ?? 0}%` },
+                  { label: 'Touched', value: gtm?.stats?.touched ?? 0 },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      {stat.label}
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">{stat.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-end gap-2 pt-3 border-t border-slate-100">
+                <label className="text-[10px] font-semibold text-slate-600 space-y-1">
+                  <span className="block uppercase tracking-wide">Fit floor</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={gtmDraft.minFitScore}
+                    onChange={(e) => setGtmDraft((prev) => ({ ...prev, minFitScore: Number(e.target.value) }))}
+                    className="h-8 w-20 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                  />
+                </label>
+                <label className="text-[10px] font-semibold text-slate-600 space-y-1">
+                  <span className="block uppercase tracking-wide">Per persona</span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={25}
+                    value={gtmDraft.perPersonaLimit}
+                    onChange={(e) =>
+                      setGtmDraft((prev) => ({ ...prev, perPersonaLimit: Number(e.target.value) }))
+                    }
+                    className="h-8 w-20 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                  />
+                </label>
+                <label className="text-[10px] font-semibold text-slate-600 space-y-1">
+                  <span className="block uppercase tracking-wide">Personas / run</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5}
+                    value={gtmDraft.maxPersonasPerRun}
+                    onChange={(e) =>
+                      setGtmDraft((prev) => ({ ...prev, maxPersonasPerRun: Number(e.target.value) }))
+                    }
+                    className="h-8 w-20 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                  />
+                </label>
+                <label className="text-[10px] font-semibold text-slate-600 space-y-1">
+                  <span className="block uppercase tracking-wide">Delays (days)</span>
+                  <input
+                    value={gtmDraft.delays}
+                    onChange={(e) => setGtmDraft((prev) => ({ ...prev, delays: e.target.value }))}
+                    placeholder="3,7"
+                    className="h-8 w-20 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 h-8 text-[11px] font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={gtmDraft.sequenceEnabled}
+                    onChange={(e) =>
+                      setGtmDraft((prev) => ({ ...prev, sequenceEnabled: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-orange-600"
+                  />
+                  Follow-up sequence
+                </label>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSaveGtmRules}
+                  disabled={gtmBusy}
+                  className="h-8 text-xs gap-1.5 border-slate-300"
+                >
+                  <Check className="h-3.5 w-3.5" /> Save rules
+                </Button>
+              </div>
+
+              {Array.isArray(gtm?.personas) && gtm.personas.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    ICP rotation
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {gtm.personas.map((persona: any) => (
+                      <button
+                        key={persona.id}
+                        type="button"
+                        onClick={() => handleTogglePersona(persona)}
+                        disabled={gtmBusy}
+                        title={persona.query}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors ${
+                          persona.enabled
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+                        }`}
+                      >
+                        {persona.enabled ? <Check className="h-3 w-3" /> : null}
+                        {persona.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(gtm?.runs) && gtm.runs.length > 0 && (
+                <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                  <Clock className="h-3 w-3" />
+                  Last run: {gtm.runs[0].status}
+                  {typeof gtm.runs[0].discovered === 'number' ? ` · ${gtm.runs[0].discovered} discovered` : ''}
+                  {typeof gtm.runs[0].queued === 'number' ? ` · ${gtm.runs[0].queued} queued` : ''}
+                  {gtm.runs[0].reason ? ` · ${gtm.runs[0].reason}` : ''}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Daily Automated Dispatch Control Card */}
           <Card className="border-orange-200 bg-gradient-to-r from-orange-50/60 to-amber-50/40">
             <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1114,17 +1694,42 @@ export function LeadGenerationStudio() {
                 <div className="flex items-center gap-2">
                   <Flame className="h-4 w-4 text-orange-600" />
                   <h4 className="text-sm font-bold text-slate-900">
-                    Daily Automated Outreach Dispatch (Resend Engine)
+                    Daily Automated Outreach Dispatch
                   </h4>
                 </div>
                 <p className="text-xs text-slate-600">
-                  Sends personalized retail pitch emails to queued prospects with 1x1 open-tracking. Currently 
+                  Sends the first touch to queued prospects and the next scheduled touch to contacted ones, with 1x1
+                  open-tracking. Currently
                   <strong className="text-orange-950 font-bold mx-1">{queuedReadyCount} leads</strong> queued
-                  (daily cap and 30-day per-domain cooldown enforced server-side).
+                  {savedEligibleCount > 0 && (
+                    <>
+                      , and <strong className="text-amber-900 font-bold">{savedEligibleCount} saved</strong> lead
+                      {savedEligibleCount === 1 ? '' : 's'} still waiting to be queued
+                    </>
+                  )}
+                  . Daily cap, ZeroBounce verification, and suppression are enforced server-side; a reply cancels the
+                  remaining touches, and the server runs this on its daily schedule whether or not this tab is open.
                 </p>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {savedEligibleCount > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleQueueAllSaved}
+                    disabled={isQueueingSaved || isDispatchingBatch}
+                    title="Applies the fit floor and suppression checks, then moves every saved lead with an email into the queue"
+                    className="h-8 text-xs gap-1.5 border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100"
+                  >
+                    {isQueueingSaved ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <BookmarkCheck className="h-3.5 w-3.5" />
+                    )}
+                    Queue all saved ({savedEligibleCount})
+                  </Button>
+                )}
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                   <span>Batch:</span>
                   <select
@@ -1141,7 +1746,10 @@ export function LeadGenerationStudio() {
 
                 <Button
                   onClick={handleRunDailyBatch}
-                  disabled={isDispatchingBatch || queuedReadyCount === 0}
+                  disabled={
+                    isDispatchingBatch ||
+                    (queuedReadyCount === 0 && !(Number(gtm?.stats?.dueFollowUps || 0) > 0))
+                  }
                   className="bg-orange-600 hover:bg-orange-700 text-white gap-2 text-xs h-8 shadow-sm"
                 >
                   {isDispatchingBatch ? (
@@ -1205,6 +1813,35 @@ export function LeadGenerationStudio() {
                             >
                               Score {item.score}
                             </Badge>
+                          )}
+                          {typeof item.fitScore === 'number' && (
+                            <Badge
+                              title={
+                                Array.isArray(item.fitReasons) && item.fitReasons.length
+                                  ? item.fitReasons.join(' · ')
+                                  : 'Account fit based on the source page'
+                              }
+                              className={`text-[10px] ${
+                                item.fitBand === 'A'
+                                  ? 'bg-emerald-600 text-white'
+                                  : item.fitBand === 'B'
+                                    ? 'bg-blue-600 text-white'
+                                    : item.fitBand === 'C'
+                                      ? 'bg-amber-500 text-white'
+                                      : 'bg-slate-500 text-white'
+                              }`}
+                            >
+                              Fit {item.fitScore} · {item.fitBand || '?'}
+                            </Badge>
+                          )}
+                          {item.nextTouchAt && item.status === 'contacted' && (
+                            <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                              <Clock className="h-3 w-3" /> Next touch{' '}
+                              {new Date(item.nextTouchAt).toLocaleDateString()}
+                            </span>
+                          )}
+                          {item.sequenceStoppedReason === 'reply' && (
+                            <Badge className="bg-indigo-600 text-white text-[10px]">Replied · sequence stopped</Badge>
                           )}
                           {item.outreachCount > 0 && (
                             <span className="text-[10px] text-slate-500">{item.outreachCount}× emailed</span>
@@ -1313,7 +1950,7 @@ export function LeadGenerationStudio() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Send className="h-4 w-4 text-orange-600" />
-              Dispatch Cold Outreach Email via Resend
+              Dispatch Cold Outreach Email
             </DialogTitle>
             <DialogDescription className="text-xs">
               Sending to <strong className="text-slate-800">{outreachModalLead?.email}</strong> ({outreachModalLead?.title})
@@ -1331,16 +1968,49 @@ export function LeadGenerationStudio() {
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-bold text-slate-700">Outreach Message Body</label>
-                <span className="text-[10px] text-slate-500">Includes live demo link, WhatsApp CTA, and 1x1 open pixel</span>
+                <div className="flex items-center gap-2">
+                  {outreachWriter && (
+                    <Badge variant="outline" className="text-[10px] border-slate-300 text-slate-700">
+                      {outreachWriter === 'template'
+                        ? 'Template'
+                        : outreachWriter === 'gemini'
+                          ? 'Gemini draft'
+                          : outreachWriter === 'groq'
+                            ? 'Groq draft'
+                            : 'Edited'}
+                    </Badge>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleDraftWithAi}
+                    disabled={isDrafting}
+                    className="h-7 text-[11px] gap-1 border-orange-300 text-orange-700 bg-orange-50 hover:bg-orange-100"
+                  >
+                    {isDrafting ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    {isDrafting ? 'Drafting...' : 'Draft with AI'}
+                  </Button>
+                </div>
               </div>
               <Textarea
                 rows={10}
                 value={outreachBody}
-                onChange={(e) => setOutreachBody(e.target.value)}
+                onChange={(e) => {
+                  setOutreachBody(e.target.value);
+                  if (outreachWriter) setOutreachWriter('custom');
+                }}
                 className="text-xs font-mono leading-relaxed"
               />
+              <p className="text-[10px] text-slate-500">
+                Includes the live demo link, exact source citation, and 1x1 open pixel.
+              </p>
             </div>
 
             <div className="p-3 bg-orange-50/70 rounded-lg border border-orange-200/60 text-xs text-orange-950 space-y-1">
@@ -1349,9 +2019,10 @@ export function LeadGenerationStudio() {
                 <span>Deliverability Protection Enabled</span>
               </div>
               <p className="text-[11px] text-orange-900/80">
-                Email will be sent from <strong>growth@outreach.zeneva.space</strong> on its own sending
-                subdomain, so an outreach complaint never affects receipts and password resets. Includes
-                RFC 8058 one-click unsubscribe, the suppression list, and open tracking.
+                Sent through the configured outreach mailbox
+                {gtm?.transport ? ` (${gtm.transport === 'gmail' ? 'Gmail' : 'Resend'})` : ''}, with the suppression
+                list, RFC 8058 one-click unsubscribe, open tracking, and a scheduled follow-up that stops as soon as a
+                reply is detected.
               </p>
             </div>
           </div>
@@ -1374,7 +2045,7 @@ export function LeadGenerationStudio() {
             >
               {isSendingOutreach ? (
                 <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Dispatching via Resend...
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Dispatching...
                 </>
               ) : (
                 <>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" fill="none" role="img" aria-label="Zeneva Terminal live bank transfer verification workflow diagram">
+  <rect width="960" height="360" rx="24" fill="#F9F8F6"/>
+  <rect x="16" y="16" width="928" height="328" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="48" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#F47125" letter-spacing="1.6">ZENEVA TERMINAL · STOP FAKE BANK TRANSFER ALERTS</text>
+  <text x="48" y="88" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#0F172A">Confirm Payment on Your Own POS Screen — Never a Customer Screenshot</text>
+
+  <!-- Old Broken Way -->
+  <rect x="48" y="118" width="864" height="66" rx="14" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.5"/>
+  <rect x="64" y="138" width="110" height="26" rx="13" fill="#DC2626"/>
+  <text x="119" y="155" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">BROKEN WAY</text>
+  <text x="192" y="147" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#991B1B">Customer flashes edited phone screenshot → Cashier guesses under queue pressure OR calls owner</text>
+  <text x="192" y="167" font-family="system-ui, sans-serif" font-size="12" fill="#B91C1C">Result: Fake alerts slip through, checkout slows down, or staff see your main corporate bank balance.</text>
+
+  <!-- Zeneva Way -->
+  <rect x="48" y="202" width="204" height="92" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="64" y="226" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#F47125">1. CUSTOMER TRANSFERS</text>
+  <text x="64" y="248" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0F172A">Dedicated Virtual Account</text>
+  <text x="64" y="268" font-family="system-ui, sans-serif" font-size="11" fill="#475569">Pays exact basket total to</text>
+  <text x="64" y="283" font-family="system-ui, sans-serif" font-size="11" fill="#475569">your shop collection account.</text>
+
+  <path d="M258 248 H282" stroke="#059669" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M276 242 L284 248 L276 254" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="290" y="202" width="212" height="92" rx="14" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2"/>
+  <text x="306" y="226" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#059669">2. LIVE POS CHIME &amp; BANNER</text>
+  <text x="306" y="248" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#064E3B">Unforgeable Credit Alert</text>
+  <text x="306" y="268" font-family="system-ui, sans-serif" font-size="11" fill="#065F46">POS screen shows exact ₦ figure</text>
+  <text x="306" y="283" font-family="system-ui, sans-serif" font-size="11" fill="#065F46">&amp; payer name without bank login.</text>
+
+  <path d="M508 248 H532" stroke="#059669" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M526 242 L534 248 L526 254" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="540" y="202" width="176" height="92" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="556" y="226" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#1E293B">3. AMOUNT MATCH</text>
+  <text x="556" y="248" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0F172A">Link to Receipt</text>
+  <text x="556" y="268" font-family="system-ui, sans-serif" font-size="11" fill="#475569">Catches ₦4,000 sent on</text>
+  <text x="556" y="283" font-family="system-ui, sans-serif" font-size="11" fill="#475569">a ₦40,000 basket.</text>
+
+  <path d="M722 248 H746" stroke="#059669" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M740 242 L748 248 L740 254" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="754" y="202" width="158" height="92" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5"/>
+  <text x="770" y="226" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#EA580C">4. CLOSE DAY</text>
+  <text x="770" y="248" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0F172A">₦0 Audit Gap</text>
+  <text x="770" y="268" font-family="system-ui, sans-serif" font-size="11" fill="#475569">Every credit maps 1:1</text>
+  <text x="770" y="283" font-family="system-ui, sans-serif" font-size="11" fill="#475569">to a named receipt.</text>
+
+  <text x="48" y="324" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#64748B">zeneva.space/terminal · Policy: No POS Chime = No Goods Released (Zero Exceptions)</text>
+</svg>

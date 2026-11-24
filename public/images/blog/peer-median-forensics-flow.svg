@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" fill="none" role="img" aria-label="Zeneva pure-arithmetic peer-median cashier loss prevention diagram">
+  <rect width="960" height="360" rx="24" fill="#F9F8F6"/>
+  <rect x="16" y="16" width="928" height="328" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="48" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#F47125" letter-spacing="1.6">PURE-ARITHMETIC FORENSICS · ZERO AI HALLUCINATIONS</text>
+  <text x="48" y="88" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#0F172A">How Peer-Median Math Flags Cashier Void &amp; Price-Override Leaks</text>
+
+  <!-- Left panel: Cashier void comparison bars -->
+  <rect x="48" y="116" width="440" height="178" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="68" y="142" font-family="system-ui, sans-serif" font-size="12" font-weight="800" fill="#1E293B">WEEKLY VOID RATE BY INDIVIDUAL LOGIN (EXAMPLE)</text>
+
+  <text x="68" y="174" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#475569">Cashier A</text>
+  <rect x="150" y="162" width="46" height="16" rx="8" fill="#059669"/>
+  <text x="206" y="174" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#059669">0.7%</text>
+
+  <text x="68" y="206" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#475569">Cashier B</text>
+  <rect x="150" y="194" width="54" height="16" rx="8" fill="#059669"/>
+  <text x="214" y="206" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#059669">0.9%</text>
+
+  <text x="68" y="238" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#475569">Cashier C</text>
+  <rect x="150" y="226" width="50" height="16" rx="8" fill="#059669"/>
+  <text x="210" y="238" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#059669">0.8%</text>
+
+  <text x="68" y="270" font-family="system-ui, sans-serif" font-size="12" font-weight="800" fill="#DC2626">Cashier D</text>
+  <rect x="150" y="258" width="248" height="16" rx="8" fill="#DC2626"/>
+  <text x="408" y="270" font-family="system-ui, sans-serif" font-size="12" font-weight="800" fill="#DC2626">6.4% (8x peer median)</text>
+
+  <!-- Right panel: 3-step forensic workflow -->
+  <rect x="512" y="116" width="400" height="178" rx="16" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5"/>
+  <text x="532" y="144" font-family="system-ui, sans-serif" font-size="12" font-weight="800" fill="#EA580C">WHY THIS CATCHES WHAT CAMERAS MISS</text>
+  <text x="532" y="172" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0F172A">1. Subject-Excluded Peer Median</text>
+  <text x="532" y="190" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Excludes Cashier D from the baseline so outliers</text>
+  <text x="532" y="206" font-family="system-ui, sans-serif" font-size="12" fill="#475569">cannot pull the store average up to hide themselves.</text>
+
+  <text x="532" y="234" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0F172A">2. Exact Timestamps + Receipt IDs</text>
+  <text x="532" y="252" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Surfaces exact voided cash receipts &amp; price overrides</text>
+  <text x="532" y="268" font-family="system-ui, sans-serif" font-size="12" fill="#475569">so CCTV verification takes 90 seconds, not 6 hours.</text>
+
+  <text x="48" y="324" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#64748B">zeneva.space · Pure arithmetic (forensics.ts) · Precondition: One Named Login Per Cashier (RBAC)</text>
+</svg>

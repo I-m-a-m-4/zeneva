@@ -182,8 +182,13 @@ export default function MarketingFooter() {
                       <span>System Status</span>
                     </Link>
                   </li>
-                  <li><Link href="/blog/zeneva-vs-square" className="transition text-neutral-300 hover:text-white">Zeneva vs Square</Link></li>
-                  <li><Link href="/blog/zeneva-vs-clover" className="transition text-neutral-300 hover:text-white">Zeneva vs Clover</Link></li>
+                  <li><Link href="/blog/pos-system-price-nigeria-2026" className="transition text-neutral-300 hover:text-white">POS Prices in Nigeria (2026)</Link></li>
+                  <li><Link href="/blog/zeneva-vs-bumpa-comparison-nigeria" className="transition text-neutral-300 hover:text-white">Zeneva vs Bumpa</Link></li>
+                  <li><Link href="/blog/zeneva-vs-loyverse-odoo-quickbooks-pos" className="transition text-neutral-300 hover:text-white">Zeneva vs Loyverse</Link></li>
+                  <li><Link href="/blog/moniepoint-opay-terminal-vs-retail-pos-nigeria" className="transition text-neutral-300 hover:text-white">Moniepoint / OPay vs POS</Link></li>
+                  <li><Link href="/tools" className="transition text-neutral-300 hover:text-white">Free Retail Tools</Link></li>
+                  <li><Link href="/pos" className="transition text-neutral-300 hover:text-white">Nigerian Market Hubs</Link></li>
+                  <li><Link href="/compare" className="transition text-neutral-300 hover:text-white">Compare Alternatives</Link></li>
                 </ul>
               </div>
               <div className="mt-6">

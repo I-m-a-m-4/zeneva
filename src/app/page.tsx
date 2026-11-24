@@ -146,58 +146,24 @@ export default function Home() {
     const microsoftStoreUrl = "https://apps.microsoft.com/detail/9nvn0f8njwmj?hl=en-US&gl=NG&ocid=pdpshare";
     const googlePlayStoreUrl = "https://play.google.com/store/apps/details?id=com.zeneva.app&hl=en-US&ah=8ZdJB3DBf5hWEO6U2hBOws2DuyY";
 
+    // Organization & SoftwareApplication live once in root layout.tsx so there
+    // are no conflicting entity duplicates or mismatched rating counts on "/".
     const structuredData = {
         "@context": "https://schema.org",
         "@graph": [
             {
-                "@type": "Organization",
-                "@id": "https://zeneva.space/#organization",
-                "name": "Zeneva",
-                "url": "https://zeneva.space",
-                "logo": "https://zeneva.space/logo.png",
-                "sameAs": [
-                    "https://twitter.com/zenevahq",
-                    "https://linkedin.com/company/zeneva"
-                ]
-            },
-            {
-                "@type": "SoftwareApplication",
-                "@id": "https://zeneva.space/#software",
-                "name": "Zeneva Retail OS",
-                "applicationCategory": "BusinessApplication",
-                "operatingSystem": "Windows, Web",
-                "description": "The borderless retail operating system unifying inventory management, offline-capable POS, sales analytics, and multi-currency (USD/NGN) payments.",
-                "publisher": {
-                    "@id": "https://zeneva.space/#organization"
-                },
-                "featureList": [
-                    "Offline-capable Point of Sale (POS)",
-                    "AI-driven Inventory Management and Forecasting",
-                    "AI Visual Stock Take & Instant Shelf Reconciliation",
-                    "Multi-location Store Management",
-                    "Multi-currency Checkout (USD, NGN)",
-                    "Real-time Sales Analytics",
-                    "Customizable Online Storefront"
-                ],
-                "offers": {
-                    "@type": "Offer",
-                    "price": "10000",
-                    "priceCurrency": "NGN",
-                    "category": "Subscription"
-                },
-                "aggregateRating": {
-                    "@type": "AggregateRating",
-                    "ratingValue": "4.8",
-                    "reviewCount": "220"
-                }
-            },
-            {
                 "@type": "WebPage",
                 "@id": "https://zeneva.space/#webpage",
                 "url": "https://zeneva.space",
-                "name": "Zeneva | Advanced Retail POS & Inventory Management System",
+                "name": "Zeneva | Offline-First Retail POS & Inventory Operating System",
+                "isPartOf": {
+                    "@id": "https://zeneva.space/#website"
+                },
                 "about": {
                     "@id": "https://zeneva.space/#software"
+                },
+                "publisher": {
+                    "@id": "https://zeneva.space/#organization"
                 }
             },
             {

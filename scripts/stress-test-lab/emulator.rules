@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Admin emulator transactions bypass rules; this lab does not test client authorization.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,7 +1,7 @@
 
 import { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { allBlogPosts, getPostDate, truncateMeta } from '@/lib/blog-data';
+import { allBlogPosts, getPostDate, getPostModifiedDate, truncateMeta } from '@/lib/blog-data';
 import { adminFirestore } from '@/firebase/admin';
 import BlogPostClient from './blog-post-client';
 
@@ -51,6 +51,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (staticPost) {
     const description = truncateMeta(staticPost.excerpt);
     const published = getPostDate(staticPost).toISOString();
+    const modified = getPostModifiedDate(staticPost).toISOString();
     // Keep the brand suffix only while it still fits the ~60-character SERP
     // title. Long headlines keep their own words instead of being cut mid-brand.
     const title = staticPost.title.length <= 50
@@ -71,7 +72,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         locale: 'en_US',
         type: 'article',
         publishedTime: published,
-        modifiedTime: published,
+        modifiedTime: modified,
         section: staticPost.category,
         authors: [staticPost.authorName || 'Zeneva Editorial'],
         images: [
@@ -124,6 +125,10 @@ export default async function Page({ params }: Props) {
   }
 
   const publishedAt = staticPost ? getPostDate(staticPost).toISOString() : null;
+  const modifiedAt = staticPost ? getPostModifiedDate(staticPost).toISOString() : null;
+  const isOrgAuthor =
+    !staticPost?.authorName ||
+    staticPost.authorName.toLowerCase().startsWith('zeneva');
 
   // Structured data is emitted from the server component so it is in the HTML
   // Google receives, rather than injected after hydration. FAQPage is only
@@ -141,17 +146,31 @@ export default async function Page({ params }: Props) {
             image: staticPost.imageUrl,
             articleSection: staticPost.category,
             inLanguage: 'en',
-            // Every post rendered "April 19, 2026" and the schema carried no
-            // dates at all, so date-based freshness signals were simply absent.
             datePublished: publishedAt,
-            dateModified: publishedAt,
+            dateModified: modifiedAt,
+            about: {
+              '@type': 'SoftwareApplication',
+              name: 'Zeneva',
+              applicationCategory: 'BusinessApplication',
+              url: siteUrl,
+            },
             mainEntityOfPage: {
               '@type': 'WebPage',
               '@id': `${siteUrl}/blog/${staticPost.slug}`,
             },
-            author: staticPost.authorName
-              ? { '@type': 'Person', name: staticPost.authorName }
-              : { '@type': 'Organization', name: 'Zeneva Editorial', url: siteUrl },
+            author: isOrgAuthor
+              ? {
+                  '@type': 'Organization',
+                  name: staticPost.authorName || 'Zeneva Editorial',
+                  url: siteUrl,
+                  sameAs: [`${siteUrl}/about/our-mission`, 'https://instagram.com/zeneva_pos'],
+                }
+              : { '@type': 'Person', name: staticPost.authorName },
+            reviewedBy: {
+              '@type': 'Organization',
+              name: 'Zeneva Retail Engineering & Operations Team',
+              url: `${siteUrl}/about/our-mission`,
+            },
             publisher: { '@id': `${siteUrl}/#organization` },
           },
           ...(staticPost.faq?.length

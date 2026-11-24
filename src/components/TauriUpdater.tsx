@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { onRestartRequested, publishUpdate, resetUpdate } from '@/lib/update-status';
+import { prepareForRestart } from '@/lib/sqlite-sync';
 
 /**
  * Headless updater: downloads sideloaded desktop updates in the background and
@@ -17,7 +18,14 @@ export function TauriUpdater() {
   const handleRestart = async () => {
     publishUpdate({ restarting: true });
     try {
-      // Install downloaded payload when user explicitly triggers restart
+      // 1. Checkpoint SQLite, create pre-update snapshot backup, and close open DB handles
+      try {
+        await prepareForRestart();
+      } catch (prepErr) {
+        console.warn('Pre-restart SQLite snapshot error (proceeding with relaunch):', prepErr);
+      }
+
+      // 2. Install downloaded payload when user explicitly triggers restart
       if (updateRef.current && typeof updateRef.current.install === 'function') {
         await updateRef.current.install();
       }

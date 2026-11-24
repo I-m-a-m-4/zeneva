@@ -99,7 +99,9 @@ async function ensureSchema(loadedDb: Database) {
     console.error('SQLite journal_size_limit Error:', err);
   }
   try {
-    await loadedDb.execute('PRAGMA busy_timeout = 5000');
+    // 10,000ms gives aggressive antivirus filter drivers (Norton, Avast, Defender)
+    // and busy HDDs sufficient time to release locks on .db-wal files without failing sales.
+    await loadedDb.execute('PRAGMA busy_timeout = 10000');
   } catch (err) {
     console.error('SQLite busy_timeout Error:', err);
   }
@@ -114,6 +116,82 @@ async function ensureSchema(loadedDb: Database) {
     // Busy here only means another connection is reading; the limit above still
     // caps future growth.
     console.error('SQLite WAL checkpoint Error:', err);
+  }
+}
+
+let checkpointInterval: any = null;
+
+/**
+ * Periodically checkpoints and truncates the WAL file in the background (every 5 minutes by default).
+ * Flushes dirty memory into the main database file and prevents .db-wal bloat, minimizing the attack
+ * surface for third-party antivirus file monitors while the cashier till is idle.
+ */
+export function startPeriodicWalCheckpointer(intervalMs = 5 * 60 * 1000) {
+  if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
+  if (checkpointInterval) return;
+
+  checkpointInterval = setInterval(async () => {
+    try {
+      if (db) {
+        await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+        await db.execute('PRAGMA optimize');
+      }
+    } catch (err) {
+      // Ignored: non-fatal if another connection is actively reading/writing
+    }
+  }, intervalMs);
+}
+
+/**
+ * Prepares the SQLite store for a safe desktop auto-updater restart:
+ * 1. Stops the periodic background checkpointer.
+ * 2. Executes `PRAGMA wal_checkpoint(TRUNCATE)` to merge dirty WAL pages into the main .db file.
+ * 3. Creates a local timestamped backup copy via `VACUUM INTO 'zeneva.db.bak-[timestamp]'`.
+ * 4. Explicitly closes open database connection handles so Windows releases all file locks.
+ */
+export async function prepareForRestart(): Promise<{ ok: boolean; backupName?: string }> {
+  if (checkpointInterval) {
+    clearInterval(checkpointInterval);
+    checkpointInterval = null;
+  }
+
+  if (!db) {
+    return { ok: true };
+  }
+
+  try {
+    // 1. Flush all journal/WAL memory into the base file
+    try {
+      await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch (walErr) {
+      console.warn('Pre-restart WAL checkpoint warning:', walErr);
+    }
+
+    // 2. Create an atomic, uncorrupted snapshot backup of the database
+    const timestamp = Date.now();
+    const backupName = `zeneva.db.bak-${timestamp}`;
+    try {
+      await db.execute(`VACUUM INTO '${backupName}'`);
+      console.log(`Pre-update snapshot created successfully: ${backupName}`);
+    } catch (vacErr) {
+      console.warn('Pre-restart database backup snapshot warning (continuing shutdown):', vacErr);
+    }
+
+    // 3. Explicitly close the SQLite handle to release OS file locks
+    try {
+      if (typeof (db as any).close === 'function') {
+        await (db as any).close();
+      }
+    } catch (closeErr) {
+      console.warn('Pre-restart db.close() warning:', closeErr);
+    }
+
+    db = null;
+    initPromise = null;
+    return { ok: true, backupName };
+  } catch (err) {
+    console.error('prepareForRestart encountered error:', err);
+    return { ok: false };
   }
 }
 
@@ -206,6 +284,7 @@ export async function getOfflineDb() {
 
       db = loadedDb;
       dbUsable = true;
+      startPeriodicWalCheckpointer();
       return db;
     } catch (err) {
       console.error('Failed to initialize SQLite offline DB:', err);
@@ -216,6 +295,39 @@ export async function getOfflineDb() {
   })();
 
   return initPromise;
+}
+
+/**
+ * Executes a write query with an automatic exponential retry loop and jitter.
+ * Designed to handle transient locks caused by antivirus scanners (Norton, Avast, Windows Defender)
+ * hooking and reading SQLite WAL/SHM files during active cashier write bursts.
+ */
+async function executeWithRetry(
+  database: Database,
+  sql: string,
+  binds: any[] = [],
+  maxRetries = 3
+): Promise<any> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await database.execute(sql, binds);
+    } catch (err: any) {
+      attempt++;
+      const message = String(err?.message || err || '');
+      const isLockError =
+        /busy|locked|busy_timeout|SQLITE_BUSY|SQLITE_LOCKED/i.test(message);
+
+      if (isLockError && attempt <= maxRetries) {
+        // Backoff with jitter: 100ms, 250ms, 550ms + random 0-50ms jitter
+        const delay = Math.floor(100 * Math.pow(2.2, attempt - 1) + Math.random() * 50);
+        console.warn(`[SQLite] Lock detected (${message.trim()}). Retrying write attempt ${attempt}/${maxRetries} after ${delay}ms...`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 /**
@@ -263,7 +375,8 @@ async function upsertRows(
      * connections - the transaction would then hold a write lock on one while the
      * insert waits on another, blocking the till until `busy_timeout` expires.
      */
-    await db.execute(
+    await executeWithRetry(
+      db,
       `INSERT OR REPLACE INTO ${table} (${columnList}) VALUES ${placeholders.join(', ')}`,
       binds
     );
@@ -275,7 +388,8 @@ export async function syncBusinessToOffline(business: any) {
   if (!db || !business?.id) return;
   
   try {
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO business (id, data, updated_at) VALUES ($1, $2, CURRENT_TIMESTAMP)',
       [business.id, JSON.stringify(business)]
     );
@@ -322,7 +436,8 @@ export async function syncProductToOffline(businessId: string, product: any) {
   if (!db || !product?.id) return;
   
   try {
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO products (id, business_id, data, updated_at) VALUES ($1, $2, $3, CURRENT_TIMESTAMP)',
       [product.id, businessId, JSON.stringify(product)]
     );
@@ -336,7 +451,7 @@ export async function deleteProductFromOffline(productId: string) {
   if (!db) return;
   
   try {
-    await db.execute('DELETE FROM products WHERE id = $1', [productId]);
+    await executeWithRetry(db, 'DELETE FROM products WHERE id = $1', [productId]);
   } catch (err) {
     console.error('SQLite Delete Error (Product):', err);
   }
@@ -362,7 +477,7 @@ export async function deleteMultipleProductsFromOffline(productIds: string[]): P
 
   try {
     for (const id of productIds) {
-      await db.execute('DELETE FROM products WHERE id = $1', [id]);
+      await executeWithRetry(db, 'DELETE FROM products WHERE id = $1', [id]);
     }
     return true;
   } catch (err) {
@@ -427,7 +542,8 @@ export async function setLastSyncMetadata(businessId: string, type: string, time
   if (!db) return;
   const id = `${businessId}_${type}`;
   try {
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO sync_metadata (id, business_id, last_sync_timestamp) VALUES ($1, $2, $3)',
       [id, businessId, timestamp]
     );
@@ -528,7 +644,8 @@ export async function syncProfileToOffline(profile: any) {
   if (!db || !profile?.id) return;
 
   try {
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO profiles (id, data, updated_at) VALUES ($1, $2, CURRENT_TIMESTAMP)',
       [profile.id, JSON.stringify(profile)]
     );
@@ -625,7 +742,8 @@ export async function syncStatsToOffline(businessId: string, stats: any) {
   if (!db || !businessId) return;
   
   try {
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO stats (id, data, updated_at) VALUES ($1, $2, CURRENT_TIMESTAMP)',
       [businessId, JSON.stringify(stats)]
     );
@@ -736,7 +854,8 @@ export async function syncReceiptToOffline(businessId: string, receipt: any) {
 
   try {
     const createdAt = receiptCreatedAtSeconds(receipt);
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO receipts (id, business_id, data, created_at, updated_at) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)',
       [receipt.id, businessId, JSON.stringify(receipt), createdAt]
     );
@@ -750,7 +869,7 @@ export async function deleteReceiptFromOffline(receiptId: string) {
   if (!db) return;
   
   try {
-    await db.execute('DELETE FROM receipts WHERE id = $1', [receiptId]);
+    await executeWithRetry(db, 'DELETE FROM receipts WHERE id = $1', [receiptId]);
   } catch (err) {
     console.error('SQLite Delete Error (Receipt):', err);
   }
@@ -830,7 +949,8 @@ export async function saveActionToOfflineQueue(action: any, businessId?: string)
   if (!db) return;
   
   try {
-    await db.execute(
+    await executeWithRetry(
+      db,
       'INSERT OR REPLACE INTO sync_queue (id, action_type, payload, description, timestamp, status, business_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
       [action.id, action.type, JSON.stringify(action.payload), action.description, action.timestamp, action.status, businessId || null]
     );
@@ -923,7 +1043,7 @@ export async function removeActionFromOfflineQueue(actionId: string) {
   if (!db) return;
   
   try {
-    await db.execute('DELETE FROM sync_queue WHERE id = $1', [actionId]);
+    await executeWithRetry(db, 'DELETE FROM sync_queue WHERE id = $1', [actionId]);
   } catch (err) {
     console.error('SQLite Queue Delete Error:', err);
   }
@@ -961,7 +1081,8 @@ export async function purgeForeignRows(businessId: string): Promise<number> {
    */
   try {
     for (const table of tables) {
-      const adopted: any = await db.execute(
+      const adopted: any = await executeWithRetry(
+        db,
         `UPDATE ${table} SET business_id = $1
          WHERE json_valid(data)
            AND json_extract(data, '$.businessId') = $1
@@ -970,7 +1091,8 @@ export async function purgeForeignRows(businessId: string): Promise<number> {
       );
       if (typeof adopted?.rowsAffected === 'number') affected += adopted.rowsAffected;
 
-      const refiled: any = await db.execute(
+      const refiled: any = await executeWithRetry(
+        db,
         `UPDATE ${table} SET business_id = json_extract(data, '$.businessId')
          WHERE business_id = $1
            AND json_valid(data)
@@ -1047,7 +1169,7 @@ export async function clearAllTables(businessId?: string): Promise<boolean> {
 
   try {
     for (const [sql, args] of statements) {
-      await db.execute(sql, args);
+      await executeWithRetry(db, sql, args);
     }
     console.log(businessId ? `SQLite: Cleared rows for ${businessId}.` : 'SQLite: All tables cleared.');
     return true;

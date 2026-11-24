@@ -1,0 +1,1386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+<title>Zeneva — Launch Motion Film (Real UI + Nexa &amp; Inter)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  @font-face {
+    font-family: 'NexaClean';
+    src: url('../../public/fonts/NexaDemo-Bold.otf') format('opentype');
+    font-weight: 700;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "clig" 0, "dlig" 0;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #0b0705;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  .font-nexa { font-family: 'Inter', 'NexaClean', sans-serif; letter-spacing: -0.03em; }
+  .font-inter { font-family: 'Inter', sans-serif; }
+
+  #stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #0b0705;
+  }
+
+  #bg-gradient {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  #halftone {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    pointer-events: none;
+  }
+
+  .scene {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  .hero-title {
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    color: #ffffff;
+    text-align: center;
+    line-height: 1.08;
+  }
+
+  /* REAL ZENEVA DESKTOP APP SHELL */
+  .zeneva-window {
+    width: 1620px;
+    height: 920px;
+    background: #ffffff;
+    border-radius: 22px;
+    box-shadow: 0 45px 130px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.75);
+    display: flex;
+    overflow: hidden;
+    color: #0f172a;
+    font-family: 'Inter', sans-serif;
+  }
+
+  .z-sidebar {
+    width: 215px;
+    background: #fcfbf9;
+    border-right: 1px solid #ece9e2;
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+
+  .z-logo-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 4px 0 14px;
+  }
+
+  .z-branch-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #f6f4f0;
+    border: 1px solid #ebe7e0;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #334155;
+    margin-bottom: 14px;
+  }
+
+  .z-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+  }
+
+  .z-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 11px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #334155;
+  }
+
+  .z-nav-item svg {
+    width: 16px;
+    height: 16px;
+    stroke: currentColor;
+    stroke-width: 1.85;
+    fill: none;
+    flex-shrink: 0;
+  }
+
+  .z-nav-item.active {
+    background: #f47125;
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(244, 113, 37, 0.25);
+  }
+
+  .z-badge-new {
+    margin-left: auto;
+    background: #f47125;
+    color: #ffffff;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 5px;
+  }
+
+  .z-user-footer {
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px solid #ece9e2;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .z-avatar-ring {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 2px solid #0ea5e9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #0f172a;
+    background: #f8fafc;
+    flex-shrink: 0;
+  }
+
+  .z-lifetime-pill {
+    display: inline-block;
+    background: #f47125;
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1.5px 7px;
+    border-radius: 999px;
+    margin-top: 2px;
+  }
+
+  .z-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    min-width: 0;
+  }
+
+  .z-topbar {
+    height: 54px;
+    border-bottom: 1px solid #f1efe9;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .z-rating-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid #ebe7e0;
+    background: #fcfbf9;
+    padding: 5px 12px;
+    border-radius: 10px;
+  }
+
+  .z-rating-num {
+    background: #fef3c7;
+    color: #d97706;
+    font-weight: 800;
+    font-size: 13px;
+    padding: 3px 7px;
+    border-radius: 6px;
+  }
+
+  .z-ver-pill {
+    background: #f3f2ee;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  /* Glass card */
+  .glass-card {
+    background: rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .float-pill {
+    position: absolute;
+    padding: 13px 22px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 20px 50px rgba(30, 14, 4, 0.22);
+    border: 1px solid rgba(244, 113, 37, 0.18);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 17px;
+    color: #1c1917;
+  }
+
+  #flash {
+    position: absolute;
+    inset: 0;
+    background: #ffffff;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 90;
+  }
+
+  #preview-bar {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    background: rgba(15, 10, 7, 0.85);
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.15);
+  }
+  #preview-bar input { width: 320px; accent-color: #f47125; }
+  #preview-bar button {
+    background: #f47125; color: #fff; border: 0; padding: 5px 12px;
+    border-radius: 999px; font-weight: 600; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bg-gradient"></div>
+  <canvas id="halftone" width="1920" height="1080"></canvas>
+
+  <!-- SCENE 1 & 2A: INTRO + GLOWING ORANGE CHART -->
+  <div id="scene-intro" class="scene">
+    <div id="intro-text-1" class="hero-title" style="position:absolute; left:0; right:0; top:486px; font-size:74px;">
+      Retail favors a clear view
+    </div>
+    <div id="intro-text-2" class="hero-title" style="position:absolute; left:0; right:0; top:486px; font-size:74px; opacity:0;">
+      Here&rsquo;s yours
+    </div>
+    <svg id="intro-chart-svg" width="1920" height="1080" viewBox="0 0 1920 1080" style="position:absolute; inset:0; opacity:0;">
+      <defs>
+        <linearGradient id="orangeArea" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f47125" stop-opacity="0.48" />
+          <stop offset="100%" stop-color="#f47125" stop-opacity="0.0" />
+        </linearGradient>
+        <filter id="orangeGlow" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="8" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+        <clipPath id="chartRevealClip">
+          <rect id="chart-clip-rect" x="0" y="0" width="0" height="1080" />
+        </clipPath>
+      </defs>
+      <g clip-path="url(#chartRevealClip)">
+        <path id="intro-chart-area" fill="url(#orangeArea)" />
+        <path id="intro-chart-line" fill="none" stroke="#ff8a3d" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" filter="url(#orangeGlow)" />
+      </g>
+      <g id="intro-chart-dot" opacity="0">
+        <circle cx="0" cy="0" r="26" fill="#f47125" opacity="0.28" />
+        <circle cx="0" cy="0" r="14" fill="#ff9933" opacity="0.65" />
+        <circle cx="0" cy="0" r="8" fill="#ffffff" />
+      </g>
+    </svg>
+  </div>
+
+  <!-- SCENE 2B & 3: REAL ZENEVA POS SCREEN (USER SCREENSHOT) + "Sell, track and scale" -->
+  <div id="scene-dashboard" class="scene">
+    <div id="dash-headline" class="hero-title" style="position:absolute; left:0; right:0; top:195px; font-size:74px; opacity:0;">
+      Sell, track and scale
+    </div>
+    <div id="dash-frame-wrap" style="position:absolute; left:150px; top:76px; transform-origin: center top;">
+      <div class="zeneva-window" style="position:relative; background:#ffffff;">
+        <!-- The REAL Zeneva POS Screenshot uploaded by user -->
+        <img src="assets/real-pos.jpg" alt="Zeneva POS" style="width:100%; height:100%; object-fit:cover; object-position:top left; display:block;" />
+        <!-- Animated orange highlight ring on Next: Customer CTA & Product Card -->
+        <div id="pos-cta-glow" style="position:absolute; right:46px; bottom:276px; width:268px; height:48px; border-radius:10px; box-shadow:0 0 0 4px rgba(244,113,37,0.35), 0 12px 30px rgba(244,113,37,0.35); pointer-events:none; opacity:0;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 4: METRIC COUNTER + FLOATING TAGS + REAL ZENEVA INVENTORY -->
+  <div id="scene-inventory" class="scene">
+    <div id="inv-counter-wrap" style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center;">
+      <div id="inv-counter" class="hero-title" style="font-size:132px; font-weight:800;">10</div>
+    </div>
+    <div id="inv-tagline-wrap" style="position:absolute; inset:0; opacity:0;">
+      <div class="hero-title" style="position:absolute; left:0; right:0; top:490px; font-size:74px;">
+        products in real time
+      </div>
+      <div style="position:absolute; left:240px; top:210px; font-size:30px; color:rgba(255,255,255,0.45); filter:blur(2px); font-weight:500;">Barcode Scan</div>
+      <div style="position:absolute; left:1080px; top:160px; font-size:34px; color:rgba(255,255,255,0.7); font-weight:600;">Multi-Branch</div>
+      <div style="position:absolute; left:520px; top:360px; font-size:32px; color:rgba(255,255,255,0.8); font-weight:600;">Smart Import</div>
+      <div style="position:absolute; left:1260px; top:390px; font-size:30px; color:#fed7aa; font-weight:600;">Live Margin <span style="color:#4ade80;">+38.4%</span></div>
+      <div style="position:absolute; left:280px; top:700px; font-size:30px; color:rgba(255,255,255,0.72); font-weight:500;">WhatsApp Receipts</div>
+      <div style="position:absolute; left:1180px; top:730px; font-size:28px; color:rgba(255,255,255,0.45); filter:blur(2px); font-weight:500;">Offline SQLite</div>
+    </div>
+
+    <!-- Real-Chrome Zeneva Inventory Window -->
+    <div id="inv-frame-wrap" style="position:absolute; left:150px; top:76px; opacity:0;">
+      <div class="zeneva-window">
+        <!-- Exact Zeneva Sidebar -->
+        <div class="z-sidebar" id="sidebar-inv"></div>
+        <div class="z-main" style="overflow:hidden;">
+          <!-- Exact Zeneva Topbar -->
+          <div class="z-topbar" id="topbar-inv"></div>
+          <!-- Scrolling Inventory Body -->
+          <div id="inv-scroll-inner" style="padding:24px 30px; will-change:transform;">
+            <div style="height:210px; border-radius:18px; background:linear-gradient(125deg, #9a3412 0%, #ea580c 52%, #fb923c 100%); padding:32px 36px; color:#fff; display:flex; flex-direction:column; justify-content:center; margin-bottom:22px;">
+              <div class="font-nexa" style="font-size:40px; font-weight:700; letter-spacing:-0.02em;">Inventory Catalog</div>
+              <div style="font-size:15.5px; opacity:0.92; margin-top:6px; max-width:560px; line-height:1.45;">
+                Safeway Dermatology &bull; Track stock levels, variants, expiry alerts, and branch transfers in real time.
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px; font-size:12.5px; font-weight:600;">
+              <span style="background:#0f172a; color:#fff; padding:6px 14px; border-radius:8px;">All Products (208)</span>
+              <span style="background:#f6f4f0; color:#475569; padding:6px 14px; border-radius:8px;">Dermatology</span>
+              <span style="background:#f6f4f0; color:#475569; padding:6px 14px; border-radius:8px;">Services &amp; Procedures</span>
+              <span style="background:#fff1e6; color:#ea580c; padding:6px 14px; border-radius:8px;">Low Stock (4)</span>
+              <div style="margin-left:auto; background:#f8fafc; border:1px solid #e2e8f0; padding:6px 14px; border-radius:8px; color:#64748b;">Search name or SKU...</div>
+            </div>
+            <div id="inv-table-rows" style="display:flex; flex-direction:column; border-top:1px solid #ece9e2;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 5: 3D ORBITAL DIAGRAM ("Zeneva OS") -->
+  <div id="scene-orbit" class="scene">
+    <svg id="orbit-svg" width="1920" height="1080" viewBox="0 0 1920 1080" style="position:absolute; inset:0;">
+      <ellipse id="orbit-ring" cx="960" cy="540" rx="460" ry="185" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="3" stroke-dasharray="4 14" stroke-linecap="round" transform="rotate(-14 960 540)" />
+    </svg>
+    <div id="orbit-nodes" style="position:absolute; inset:0;"></div>
+    <!-- Center Frosted Pill with EXACT Zeneva outline ring+smile icon -->
+    <div id="orbit-center-pill" class="glass-card" style="position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:20px 38px; border-radius:24px; display:flex; align-items:center; gap:16px;">
+      <svg width="44" height="44" viewBox="0 0 120 120">
+        <path d="M 60 22 A 30 30 0 1 0 60 82 A 30 30 0 1 0 60 22 Z M 60 30 A 22 22 0 1 1 60 74 A 22 22 0 1 1 60 30 Z" fill="#ff9933"/>
+        <path d="M 26 86 Q 60 110 94 86 Q 60 99 26 86 Z" fill="#ff9933"/>
+      </svg>
+      <span class="font-nexa" style="font-size:40px; font-weight:700; color:#ffffff; letter-spacing:-0.02em;">Zeneva OS</span>
+    </div>
+  </div>
+
+  <!-- SCENE 6: "Do more with your store" + ROTARY ARC DIAL (POS / Inventory / Zen AI) -->
+  <div id="scene-arc" class="scene">
+    <div id="arc-headline" class="hero-title" style="position:absolute; left:0; right:0; top:485px; font-size:74px; color:#1c1917;">
+      Do more with your <span id="arc-headline-accent" style="color:#ea580c;">store</span>
+    </div>
+    <svg id="arc-svg" width="1920" height="1080" viewBox="0 0 1920 1080" style="position:absolute; inset:0; opacity:0;">
+      <circle id="arc-dotted-circle" cx="960" cy="1480" r="880" fill="none" stroke="rgba(28,25,23,0.75)" stroke-width="5" stroke-dasharray="2 16" stroke-linecap="round" />
+    </svg>
+    <div id="arc-dial-items" style="position:absolute; inset:0; opacity:0;"></div>
+    <div id="arc-active-label" class="font-nexa" style="position:absolute; left:0; right:0; top:385px; text-align:center; font-size:82px; font-weight:700; color:#1c1917; letter-spacing:-0.03em; opacity:0;">
+      POS
+    </div>
+  </div>
+
+  <!-- SCENE 7: INTERACTIVE ZEN AI PROPOSAL MODAL -->
+  <div id="scene-modal" class="scene">
+    <svg width="1920" height="1080" viewBox="0 0 1920 1080" style="position:absolute; inset:0; opacity:0.65;">
+      <circle cx="-120" cy="540" r="480" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="4" stroke-dasharray="2 14" stroke-linecap="round" />
+      <circle cx="2040" cy="540" r="480" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="4" stroke-dasharray="2 14" stroke-linecap="round" />
+      <line x1="360" y1="540" x2="620" y2="540" stroke="rgba(255,255,255,0.45)" stroke-width="3" stroke-dasharray="3 10" />
+      <line x1="1300" y1="540" x2="1560" y2="540" stroke="rgba(255,255,255,0.45)" stroke-width="3" stroke-dasharray="3 10" />
+      <circle cx="360" cy="540" r="10" fill="#ffffff" />
+      <circle cx="1560" cy="540" r="10" fill="#ffffff" />
+    </svg>
+
+    <div id="zen-modal-card" style="position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:700px; background:rgba(255,255,255,0.97); border-radius:28px; padding:38px 42px; box-shadow:0 45px 120px rgba(30,10,0,0.42), 0 0 0 1px rgba(255,255,255,0.85); color:#0f172a;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <svg width="36" height="36" viewBox="0 0 120 120">
+            <path d="M 60 22 A 30 30 0 1 0 60 82 A 30 30 0 1 0 60 22 Z M 60 30 A 22 22 0 1 1 60 74 A 22 22 0 1 1 60 30 Z" fill="#f47125"/>
+            <path d="M 26 86 Q 60 110 94 86 Q 60 99 26 86 Z" fill="#f47125"/>
+          </svg>
+          <div>
+            <div class="font-nexa" style="font-size:22px; font-weight:700;">Zen AI Restock Proposal</div>
+            <div style="font-size:13px; color:#64748b;">Safeway Dermatology &bull; Verified against live branch stock</div>
+          </div>
+        </div>
+        <span style="font-size:11.5px; font-weight:700; color:#ea580c; background:#fff1e6; padding:5px 12px; border-radius:999px;">LOW STOCK &bull; 3 LEFT</span>
+      </div>
+
+      <div style="background:#faf9f6; border:1px solid #ece9e2; border-radius:18px; padding:20px 22px; margin-bottom:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-size:13px; color:#64748b; font-weight:500;">Restock Quantity</div>
+            <div id="modal-qty" class="font-nexa" style="font-size:52px; font-weight:700; color:#0f172a; line-height:1.1; margin-top:4px;">20</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="display:inline-flex; align-items:center; gap:8px; background:#fff; border:1px solid #e7e2dc; padding:8px 14px; border-radius:12px; font-weight:700; font-size:14.5px;">
+              <span style="width:10px; height:10px; border-radius:50%; background:#10b981;"></span>
+              Sebium Actif wash 400mls
+            </div>
+            <div id="modal-cost" style="font-size:13.5px; color:#64748b; margin-top:8px;">Unit Price: &#8358;6,000 &bull; Total: &#8358;120,000</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; background:#fff7ed; border:1px solid #fed7aa; border-radius:16px; padding:16px 20px; margin-bottom:24px;">
+        <span style="font-size:14.5px; font-weight:600; color:#9a3412;">Projected Retail Value</span>
+        <span id="modal-profit" class="font-nexa" style="font-size:26px; font-weight:700; color:#ea580c;">&#8358;120,000</span>
+      </div>
+
+      <div style="margin-bottom:28px;">
+        <div style="display:flex; justify-content:space-between; font-size:13.5px; font-weight:600; color:#475569; margin-bottom:12px;">
+          <span>Restock Batch Size</span>
+          <span id="modal-days-cover" style="color:#ea580c;">14 days supply</span>
+        </div>
+        <div style="position:relative; height:10px; background:#ece9e2; border-radius:999px;">
+          <div id="modal-slider-fill" style="position:absolute; left:0; top:0; bottom:0; width:28%; background:linear-gradient(90deg, #f47125, #ff9933); border-radius:999px;"></div>
+          <div id="modal-slider-thumb" style="position:absolute; top:50%; left:28%; transform:translate(-50%,-50%); width:26px; height:26px; border-radius:50%; background:#f47125; border:4px solid #fff; box-shadow:0 4px 14px rgba(244,113,37,0.45);"></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:#94a3b8; margin-top:10px; font-weight:600;">
+          <span>10 pcs</span>
+          <span>60 pcs</span>
+        </div>
+      </div>
+
+      <div id="modal-confirm-btn" style="background:#0f172a; color:#ffffff; text-align:center; padding:17px; border-radius:14px; font-size:16.5px; font-weight:700;">
+        Approve &amp; Commit to Queue
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 8: 4-TO-1 COMPRESSION ("What used to take four apps" -> "Now takes one") -->
+  <div id="scene-four-to-one" class="scene">
+    <div id="four-title" class="hero-title" style="position:absolute; left:0; right:0; top:486px; font-size:74px;">
+      What used to take four tools
+    </div>
+    <svg id="four-line-svg" width="1920" height="1080" viewBox="0 0 1920 1080" style="position:absolute; inset:0; opacity:0;">
+      <line x1="960" y1="80" x2="960" y2="1000" stroke="rgba(255,255,255,0.45)" stroke-width="2.5" />
+    </svg>
+    <div id="four-stack-container" style="position:absolute; inset:0; opacity:0;">
+      <div id="tile-0" class="glass-card" style="position:absolute; left:790px; top:370px; width:340px; height:280px; border-radius:26px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px;">
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#fed7aa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        <div class="font-nexa" style="font-size:30px; font-weight:700; color:#fff;">POS Register</div>
+      </div>
+      <div id="tile-1" class="glass-card" style="position:absolute; left:790px; top:370px; width:340px; height:280px; border-radius:26px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px;">
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#fed7aa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+        <div class="font-nexa" style="font-size:30px; font-weight:700; color:#fff;">Stock Sheets</div>
+      </div>
+      <div id="tile-2" class="glass-card" style="position:absolute; left:790px; top:370px; width:340px; height:280px; border-radius:26px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px;">
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#fed7aa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <div class="font-nexa" style="font-size:30px; font-weight:700; color:#fff;">Accounting</div>
+      </div>
+      <div id="tile-3" class="glass-card" style="position:absolute; left:790px; top:370px; width:340px; height:280px; border-radius:26px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px;">
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#fed7aa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        <div class="font-nexa" style="font-size:30px; font-weight:700; color:#fff;">Web Storefront</div>
+      </div>
+    </div>
+
+    <div id="one-title" class="hero-title" style="position:absolute; left:0; right:0; top:270px; font-size:74px; opacity:0;">
+      Now takes one
+    </div>
+    <div id="one-badge" class="glass-card" style="position:absolute; left:50%; top:565px; transform:translate(-50%,-50%); width:270px; height:250px; border-radius:30px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; opacity:0; background:rgba(244,113,37,0.22); border-color:rgba(255,190,140,0.55);">
+      <svg width="88" height="88" viewBox="0 0 120 120">
+        <path d="M 60 22 A 30 30 0 1 0 60 82 A 30 30 0 1 0 60 22 Z M 60 30 A 22 22 0 1 1 60 74 A 22 22 0 1 1 60 30 Z" fill="#ffffff"/>
+        <path d="M 26 86 Q 60 110 94 86 Q 60 99 26 86 Z" fill="#ffffff"/>
+      </svg>
+      <div class="font-nexa" style="font-size:38px; font-weight:700; color:#fff;">zeneva</div>
+    </div>
+  </div>
+
+  <!-- SCENE 9 & 10A: REAL ZENEVA REPORTS -> SPATIAL COLLAGE (WITH REAL POS + REAL ZEN AI) -> SIGN IN -->
+  <div id="scene-collage" class="scene">
+    <div id="collage-blur-layer" style="position:absolute; inset:0; will-change:filter, transform;">
+      <div id="collage-title-1" class="hero-title" style="position:absolute; left:0; right:0; top:485px; font-size:76px; opacity:0;">
+        See it all
+      </div>
+      <div id="collage-title-2" class="hero-title" style="position:absolute; left:0; right:0; top:485px; font-size:76px; opacity:0;">
+        in one place
+      </div>
+
+      <!-- Real Zeneva Reports Window -->
+      <div id="reports-frame-wrap" style="position:absolute; left:150px; top:76px; transform-origin:center center;">
+        <div class="zeneva-window">
+          <div class="z-sidebar" id="sidebar-rep"></div>
+          <div class="z-main">
+            <div class="z-topbar" id="topbar-rep"></div>
+            <div style="padding:22px 28px; display:flex; flex-direction:column; gap:16px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-end;">
+                <div>
+                  <div class="font-nexa" style="font-size:28px; font-weight:700; color:#0f172a;">Reports</div>
+                  <div style="font-size:13.5px; color:#64748b; margin-top:2px;">Deep dive into your business performance.</div>
+                </div>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <div style="background:#f3f2ee; padding:4px; border-radius:9px; display:flex; gap:4px; font-size:12px; font-weight:600;">
+                    <span style="background:#fff; padding:6px 12px; border-radius:6px; color:#0f172a; box-shadow:0 1px 2px rgba(0,0,0,0.06);">Analytics Dashboard</span>
+                    <span style="padding:6px 12px; color:#64748b;">Daily Sales Items</span>
+                  </div>
+                  <div style="border:1px solid #e2e8f0; padding:7px 14px; border-radius:8px; font-size:12px; font-weight:500; color:#334155;">Jan 24, 2026 &ndash; Nov 20, 2026</div>
+                </div>
+              </div>
+
+              <!-- Real 6-column Summary Metric Cards from Zeneva Reports -->
+              <div style="display:grid; grid-template-columns:repeat(6, 1fr); gap:12px;">
+                <div style="border:1px solid #ece9e2; border-radius:12px; padding:14px;">
+                  <div style="font-size:12px; color:#64748b; font-weight:500;">Revenue</div>
+                  <div id="reports-profit-num" class="font-nexa" style="font-size:22px; font-weight:700; color:#0f172a; margin-top:6px;">&#8358;14,280,000</div>
+                  <div style="font-size:11px; color:#10b981; font-weight:600; margin-top:4px;">+24.8% vs last month</div>
+                </div>
+                <div style="border:1px solid #ece9e2; border-radius:12px; padding:14px;">
+                  <div style="font-size:12px; color:#64748b; font-weight:500;">Net Profit</div>
+                  <div class="font-nexa" style="font-size:22px; font-weight:700; color:#0f172a; margin-top:6px;">&#8358;5,480,000</div>
+                  <div style="font-size:11px; color:#64748b; margin-top:4px;">Earnings minus costs</div>
+                </div>
+                <div style="border:1px solid #ece9e2; border-radius:12px; padding:14px;">
+                  <div style="font-size:12px; color:#64748b; font-weight:500;">Product Revenue</div>
+                  <div class="font-nexa" style="font-size:22px; font-weight:700; color:#0f172a; margin-top:6px;">&#8358;11,120,000</div>
+                  <div style="font-size:11px; color:#64748b; margin-top:4px;">Physical dermatology</div>
+                </div>
+                <div style="border:1px solid #ece9e2; border-radius:12px; padding:14px;">
+                  <div style="font-size:12px; color:#64748b; font-weight:500;">Service Revenue</div>
+                  <div class="font-nexa" style="font-size:22px; font-weight:700; color:#0f172a; margin-top:6px;">&#8358;3,160,000</div>
+                  <div style="font-size:11px; color:#64748b; margin-top:4px;">PRP &amp; Lab procedures</div>
+                </div>
+                <div style="border:1px solid #ece9e2; border-radius:12px; padding:14px;">
+                  <div style="font-size:12px; color:#64748b; font-weight:500;">Catalog Size</div>
+                  <div class="font-nexa" style="font-size:22px; font-weight:700; color:#0f172a; margin-top:6px;">208</div>
+                  <div style="font-size:11px; color:#64748b; margin-top:4px;">Active SKUs in stock</div>
+                </div>
+                <div style="border:1px solid #ece9e2; border-radius:12px; padding:14px;">
+                  <div style="font-size:12px; color:#64748b; font-weight:500;">Customers</div>
+                  <div class="font-nexa" style="font-size:22px; font-weight:700; color:#0f172a; margin-top:6px;">1,482</div>
+                  <div style="font-size:11px; color:#10b981; font-weight:600; margin-top:4px;">64.5% repeat buyers</div>
+                </div>
+              </div>
+
+              <!-- Sales Overview Chart Card (matches Zeneva OverviewChart) -->
+              <div style="border:1px solid #ece9e2; border-radius:16px; padding:22px; flex:1; display:flex; flex-direction:column;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <div>
+                    <div class="font-nexa" style="font-size:18px; font-weight:700; color:#0f172a;">Sales Overview</div>
+                    <div style="font-size:12.5px; color:#64748b;">Monthly sales performance for the current year.</div>
+                  </div>
+                  <span style="background:#fff1e6; color:#ea580c; font-size:12px; font-weight:700; padding:5px 12px; border-radius:999px;">Best Month: Nov 2026</span>
+                </div>
+                <div id="reports-bars" style="display:flex; align-items:flex-end; gap:18px; height:290px; margin-top:24px; padding:0 12px;">
+                  <div class="rbar" data-h="95" style="flex:1; background:#fed7aa; border-radius:8px 8px 3px 3px; height:95px;"></div>
+                  <div class="rbar" data-h="125" style="flex:1; background:#fdba74; border-radius:8px 8px 3px 3px; height:125px;"></div>
+                  <div class="rbar" data-h="155" style="flex:1; background:#fb923c; border-radius:8px 8px 3px 3px; height:155px;"></div>
+                  <div class="rbar" data-h="140" style="flex:1; background:#f97316; border-radius:8px 8px 3px 3px; height:140px;"></div>
+                  <div class="rbar" data-h="185" style="flex:1; background:#f47125; border-radius:8px 8px 3px 3px; height:185px;"></div>
+                  <div class="rbar" data-h="215" style="flex:1; background:#ea580c; border-radius:8px 8px 3px 3px; height:215px;"></div>
+                  <div class="rbar" data-h="245" style="flex:1; background:#ea580c; border-radius:8px 8px 3px 3px; height:245px;"></div>
+                  <div class="rbar" data-h="275" style="flex:1; background:#c2410c; border-radius:8px 8px 3px 3px; height:275px;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating Real POS Window Card in Collage (Top-Left) -->
+      <div id="bento-card-1" style="position:absolute; left:70px; top:70px; width:560px; border-radius:18px; overflow:hidden; box-shadow:0 28px 70px rgba(0,0,0,0.32); border:2px solid rgba(255,255,255,0.85); opacity:0;">
+        <img src="assets/real-pos.jpg" alt="Real POS" style="width:100%; height:auto; display:block;" />
+      </div>
+
+      <!-- Floating Real Zen AI Screen Card in Collage (Bottom-Left) -->
+      <div id="bento-card-2" style="position:absolute; left:90px; top:550px; width:500px; border-radius:18px; overflow:hidden; box-shadow:0 28px 70px rgba(0,0,0,0.28); border:2px solid rgba(255,255,255,0.85); opacity:0; background:#fff;">
+        <img src="assets/real-zen.png" alt="Real Zen AI" style="width:100%; height:auto; display:block;" />
+      </div>
+
+      <div id="bento-pill-1" class="float-pill" style="left:650px; top:760px; opacity:0;">
+        <span style="width:11px; height:11px; border-radius:50%; background:#f47125;"></span> Offline SQLite
+      </div>
+      <div id="bento-pill-2" class="float-pill" style="left:680px; top:210px; opacity:0;">
+        <span style="color:#10b981; font-weight:800;">&#10003;</span> 70 Business Rating
+      </div>
+      <div id="bento-pill-3" class="float-pill" style="left:1100px; top:140px; opacity:0;">
+        <span style="color:#f47125; font-weight:800;">+</span> Zen AI &bull; 46 Tools
+      </div>
+      <div id="bento-pill-4" class="float-pill" style="left:1340px; top:280px; opacity:0;">
+        <span style="color:#ea580c; font-weight:800;">&#9679;</span> Loss Prevention
+      </div>
+
+      <div id="bento-card-3" class="float-pill" style="left:1020px; top:680px; width:350px; padding:20px 22px; flex-direction:column; align-items:stretch; gap:8px; opacity:0;">
+        <div style="display:flex; justify-content:space-between; font-size:13px; font-weight:700;">
+          <span>POS Cart &bull; Safeway</span><span style="color:#10b981;">2 Items</span>
+        </div>
+        <div class="font-nexa" style="font-size:30px; font-weight:700;">&#8358; 47,000.00</div>
+        <div style="background:#f47125; color:#fff; text-align:center; padding:10px; border-radius:9px; font-size:13.5px; font-weight:700;">Next: Customer</div>
+      </div>
+    </div>
+
+    <!-- Sign In Modal -->
+    <div id="signin-modal" style="position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) scale(0.92); width:540px; background:#ffffff; border-radius:26px; padding:42px 44px; box-shadow:0 45px 120px rgba(0,0,0,0.45); opacity:0; color:#0f172a;">
+      <div style="display:flex; align-items:center; justify-content:center; gap:9px; margin-bottom:10px;">
+        <svg width="36" height="36" viewBox="0 0 120 120">
+          <path d="M 60 22 A 30 30 0 1 0 60 82 A 30 30 0 1 0 60 22 Z M 60 30 A 22 22 0 1 1 60 74 A 22 22 0 1 1 60 30 Z" fill="#f47125"/>
+          <path d="M 26 86 Q 60 110 94 86 Q 60 99 26 86 Z" fill="#f47125"/>
+        </svg>
+        <span class="font-nexa" style="font-size:30px; font-weight:700; color:#ea580c;">zeneva</span>
+      </div>
+      <div style="text-align:center; font-size:14px; color:#64748b; margin-bottom:24px;">Sign in to your store workspace</div>
+      <div style="background:#f6f4f0; border-radius:11px; padding:15px 18px; font-size:14.5px; color:#64748b; margin-bottom:12px;">hamidah@safewaydermatology.com</div>
+      <div style="background:#0f172a; color:#ffffff; text-align:center; padding:15px; border-radius:11px; font-size:15px; font-weight:700; margin-bottom:16px;">Continue with Email</div>
+      <div style="text-align:center; font-size:11.5px; color:#94a3b8; font-weight:600; margin-bottom:16px;">OR</div>
+      <div id="signin-google-btn" style="border:1.5px solid #e2e8f0; border-radius:11px; padding:15px; text-align:center; font-size:15px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:10px; background:#fff;">
+        <span style="font-weight:800; color:#ea580c; font-size:18px;">G</span> Continue with Google
+      </div>
+      <svg id="signin-cursor" width="46" height="46" viewBox="0 0 36 36" style="position:absolute; left:380px; top:390px; filter:drop-shadow(0 8px 14px rgba(244,113,37,0.45)); opacity:0;">
+        <path d="M6 4 L29 16 L18 19 L14 30 Z" fill="#f47125" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" />
+      </svg>
+    </div>
+  </div>
+
+  <!-- SCENE 10B: END CARD + FINAL ZENEVA LOGO -->
+  <div id="scene-end" class="scene">
+    <div id="end-headline" class="hero-title" style="position:absolute; left:0; right:0; top:486px; font-size:78px; opacity:0;">
+      The new Zeneva is here.
+    </div>
+    <div id="end-black" style="position:absolute; inset:0; background:#050505; opacity:0; display:flex; align-items:center; justify-content:center;">
+      <div id="end-logo-wrap" style="display:flex; align-items:center; gap:20px; opacity:0;">
+        <svg width="104" height="104" viewBox="0 0 120 120">
+          <defs>
+            <linearGradient id="endOrangeGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#ff9933" />
+              <stop offset="100%" stop-color="#ea580c" />
+            </linearGradient>
+          </defs>
+          <path d="M 60 22 A 30 30 0 1 0 60 82 A 30 30 0 1 0 60 22 Z M 60 30 A 22 22 0 1 1 60 74 A 22 22 0 1 1 60 30 Z" fill="url(#endOrangeGrad)"/>
+          <path d="M 26 86 Q 60 110 94 86 Q 60 99 26 86 Z" fill="url(#endOrangeGrad)"/>
+        </svg>
+        <span class="font-nexa" style="font-size:102px; font-weight:700; color:#ffffff; letter-spacing:-0.03em;">zeneva</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+</div>
+
+<div id="preview-bar">
+  <button id="play-btn">Play</button>
+  <input id="scrubber" type="range" min="0" max="46.5" step="0.033" value="0" />
+  <span id="time-readout" style="font-variant-numeric:tabular-nums; min-width:52px;">0.00s</span>
+</div>
+
+<script>
+(() => {
+  const DURATION = 46.5;
+  const params = new URLSearchParams(location.search);
+  const isRender = params.get('render') === '1';
+  if (isRender) {
+    document.getElementById('preview-bar').style.display = 'none';
+  }
+
+  // Build authentic Zeneva Sidebar & Topbar HTML (matching user's POS screenshot pixel-for-pixel)
+  function buildZenevaSidebar(activeLabel) {
+    const items = [
+      { label: 'Dashboard', svg: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>' },
+      { label: 'Inventory', svg: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>' },
+      { label: 'POS', svg: '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>' },
+      { label: 'Storefront', svg: '<path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>' },
+      { label: 'Online Orders', svg: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>' },
+      { label: 'Receipts', svg: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>' },
+      { label: 'Invoices', svg: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>' },
+      { label: 'Expenses & Purchases', svg: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>' },
+      { label: 'Reports', svg: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>' },
+      { label: 'Zen AI', svg: '<circle cx="12" cy="10" r="6"/><path d="M5 16a10 10 0 0 0 14 0"/>' },
+      { label: 'Customers', svg: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>' },
+      { label: 'Terminal Alerts', svg: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>', isNew: true },
+    ];
+    return `
+      <div class="z-logo-row">
+        <svg width="26" height="26" viewBox="0 0 120 120">
+          <path d="M 60 22 A 30 30 0 1 0 60 82 A 30 30 0 1 0 60 22 Z M 60 30 A 22 22 0 1 1 60 74 A 22 22 0 1 1 60 30 Z" fill="#ea580c"/>
+          <path d="M 26 86 Q 60 110 94 86 Q 60 99 26 86 Z" fill="#ea580c"/>
+        </svg>
+        <span class="font-nexa" style="font-size:22px; font-weight:700; color:#ea580c; letter-spacing:-0.02em;">zeneva</span>
+      </div>
+      <div class="z-branch-btn">
+        <span style="color:#ea580c;">&#8962;</span>
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Safeway Dermatology a...</span>
+        <span style="margin-left:auto; opacity:0.6;">&#8964;</span>
+      </div>
+      <div class="z-nav-list">
+        ${items.map(it => `
+          <div class="z-nav-item ${it.label === activeLabel ? 'active' : ''}">
+            <svg viewBox="0 0 24 24">${it.svg}</svg>
+            <span>${it.label}</span>
+            ${it.isNew ? '<span class="z-badge-new">New</span>' : ''}
+          </div>
+        `).join('')}
+      </div>
+      <div class="z-user-footer">
+        <div class="z-avatar-ring">HB</div>
+        <div>
+          <div style="font-size:12px; font-weight:600; color:#0f172a;">Hamidah Bello</div>
+          <span class="z-lifetime-pill">Lifetime</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildZenevaTopbar() {
+    return `
+      <div style="display:flex; align-items:center; gap:14px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        <div class="z-rating-pill">
+          <span class="z-rating-num">70</span>
+          <div>
+            <div style="font-size:11px; font-weight:700; color:#0f172a;">Business Rating <span style="color:#d97706;">B</span></div>
+            <div style="width:74px; height:3.5px; background:#fde68a; border-radius:99px; margin-top:2px;"><div style="width:70%; height:100%; background:#f59e0b; border-radius:99px;"></div></div>
+          </div>
+        </div>
+        <span class="z-ver-pill">v3.5.10</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:16px; color:#475569;">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/></svg>
+        <div style="position:relative;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/></svg>
+          <span style="position:absolute; top:-6px; right:-8px; background:#ef4444; color:#fff; font-size:9px; font-weight:700; padding:1px 4px; border-radius:999px;">18</span>
+        </div>
+        <div class="z-avatar-ring">HB</div>
+      </div>
+    `;
+  }
+
+  document.getElementById('sidebar-inv').innerHTML = buildZenevaSidebar('Inventory');
+  document.getElementById('topbar-inv').innerHTML = buildZenevaTopbar();
+  document.getElementById('sidebar-rep').innerHTML = buildZenevaSidebar('Reports');
+  document.getElementById('topbar-rep').innerHTML = buildZenevaTopbar();
+
+  // Easing helpers
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const norm = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOutCubic = t => 1 - Math.pow(1 - clamp(t), 3);
+  const easeInOutCubic = t => { t = clamp(t); return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2; };
+  const easeOutExpo = t => { t = clamp(t); return t === 1 ? 1 : 1 - Math.pow(2, -10 * t); };
+  const easeOutBack = t => { t = clamp(t); const c1 = 1.4, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+
+  // Build Inventory table rows using REAL Safeway Dermatology products from user's POS screenshot!
+  const invItems = [
+    { sku: 'SKU-401', name: 'Sebium Actif wash 400mls', cat: 'Dermatology', unit: 'per Piece', stock: '3 left', margin: '+42.0%', price: '₦ 6,000', low: true },
+    { sku: 'SKU-402', name: 'ODOREX DEO', cat: 'Dermatology', unit: 'per Piece', stock: '34 in stock', margin: '+38.5%', price: '₦ 41,000' },
+    { sku: 'SKU-403', name: 'DORIS GOAT MILK BODY WASH 1LITRE', cat: 'Body Care', unit: 'per Piece', stock: '62 in stock', margin: '+41.2%', price: '₦ 16,500' },
+    { sku: 'SKU-404', name: 'Drugfield beta salic ointment', cat: 'Ointment', unit: 'per Piece', stock: '48 in stock', margin: '+36.0%', price: '₦ 6,000' },
+    { sku: 'SKU-405', name: 'DRUG: REFUCIL (GRISEOFULVIN) 500MG', cat: 'Prescription', unit: 'per Piece', stock: '29 in stock', margin: '+33.5%', price: '₦ 7,500' },
+    { sku: 'SKU-406', name: 'PROCEDURE: PRP', cat: 'Service', unit: 'per Session', stock: 'Service', margin: '+78.0%', price: '₦ 120,000' },
+    { sku: 'SKU-407', name: 'TOPICREM DA PROTECT EMOLLIENT FACE CREAM', cat: 'Dermatology', unit: 'per Piece', stock: '19 in stock', margin: '+44.0%', price: '₦ 28,500' },
+    { sku: 'SKU-408', name: 'ADVANCED CLINICALS RETINOL + FERULIC ACID', cat: 'Clinical Skincare', unit: 'per Piece', stock: '4 left', margin: '+46.5%', price: '₦ 24,000', low: true },
+  ];
+  const invTable = document.getElementById('inv-table-rows');
+  invItems.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.id = `inv-row-${idx}`;
+    row.style.cssText = 'display:grid; grid-template-columns:2.4fr 1.1fr 0.9fr 1fr 0.9fr 1fr; align-items:center; padding:16px 14px; border-bottom:1px solid #f1efe9; font-size:14px;';
+    row.innerHTML = `
+      <div>
+        <div style="font-weight:700; color:#0f172a;">${item.name}</div>
+        <div style="font-size:11.5px; color:#94a3b8;">${item.sku}</div>
+      </div>
+      <div style="color:#475569; font-weight:500;">${item.cat}</div>
+      <div style="color:#64748b; font-size:12.5px;">${item.unit}</div>
+      <div><span style="padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700; background:${item.low ? '#fff1e6' : '#f3f2ee'}; color:${item.low ? '#ea580c' : '#334155'};">${item.stock}</span></div>
+      <div style="color:#059669; font-weight:700;">${item.margin}</div>
+      <div style="font-weight:700; text-align:right; color:#0f172a;">${item.price}</div>
+    `;
+    invTable.appendChild(row);
+  });
+
+  // Build Intro Chart path
+  const chartPts = [
+    [0, 820], [90, 790], [180, 805], [270, 845], [350, 770], [430, 735], [510, 755],
+    [600, 690], [700, 705], [790, 650], [880, 670], [970, 560], [1050, 515], [1140, 530],
+    [1240, 445], [1340, 465], [1440, 360], [1540, 330], [1640, 290]
+  ];
+  let lineD = `M ${chartPts[0][0]} ${chartPts[0][1]}`;
+  for (let i = 1; i < chartPts.length; i++) {
+    lineD += ` L ${chartPts[i][0]} ${chartPts[i][1]}`;
+  }
+  const areaD = `${lineD} L ${chartPts[chartPts.length-1][0]} 1080 L 0 1080 Z`;
+  document.getElementById('intro-chart-line').setAttribute('d', lineD);
+  document.getElementById('intro-chart-area').setAttribute('d', areaD);
+
+  function sampleChartAtX(x) {
+    for (let i = 0; i < chartPts.length - 1; i++) {
+      const [x1, y1] = chartPts[i];
+      const [x2, y2] = chartPts[i + 1];
+      if (x >= x1 && x <= x2) {
+        const f = (x - x1) / (x2 - x1);
+        return lerp(y1, y2, f);
+      }
+    }
+    return chartPts[chartPts.length - 1][1];
+  }
+
+  // Orbit nodes
+  const orbitLabels = [
+    'Offline POS', 'Live Inventory', 'Zen AI', 'Storefront', 'Loss Prevention', 'Multi-Branch'
+  ];
+  const orbitNodesWrap = document.getElementById('orbit-nodes');
+  const orbitEls = orbitLabels.map((label) => {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:absolute; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none;';
+    el.innerHTML = `
+      <div class="font-nexa" style="font-size:25px; font-weight:700; color:#ffffff; text-shadow:0 4px 20px rgba(0,0,0,0.45); white-space:nowrap;">${label}</div>
+      <div style="width:14px; height:14px; border-radius:50%; background:#ffffff; box-shadow:0 0 18px rgba(255,153,51,0.9);"></div>
+    `;
+    orbitNodesWrap.appendChild(el);
+    return el;
+  });
+
+  // Arc dial items with crisp SVG icons (no emojis!)
+  const arcPillars = [
+    { name: 'POS', svg: '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ea580c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>' },
+    { name: 'Inventory', svg: '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ea580c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>' },
+    { name: 'Zen AI', svg: '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ea580c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="6"/><path d="M5 16a10 10 0 0 0 14 0"/></svg>' },
+  ];
+  const arcDialWrap = document.getElementById('arc-dial-items');
+  const arcEls = arcPillars.map((p) => {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:absolute; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:14px;';
+    el.innerHTML = `
+      <div style="width:68px; height:68px; border-radius:20px; background:#ffffff; border:2px solid #f47125; display:flex; align-items:center; justify-content:center; box-shadow:0 16px 36px rgba(234,88,12,0.22);">${p.svg}</div>
+      <div style="width:18px; height:18px; border-radius:50%; background:#1c1917; border:3px solid #ffffff;"></div>
+    `;
+    arcDialWrap.appendChild(el);
+    return el;
+  });
+
+  // Halftone canvas renderer
+  const htCanvas = document.getElementById('halftone');
+  const htCtx = htCanvas.getContext('2d');
+
+  function drawHalftone(t, alpha, mode = 'warm') {
+    htCtx.clearRect(0, 0, 1920, 1080);
+    if (alpha <= 0.005) return;
+    const step = 28;
+    const cols = Math.ceil(1920 / step);
+    const rows = Math.ceil(1080 / step);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = c * step + 14;
+        const y = r * step + 14;
+        const nx = c / cols;
+        const ny = r / rows;
+        const wave = Math.sin(nx * 6.5 - t * 2.2 + ny * 3.1) * 0.5 + 0.5;
+        const wave2 = Math.cos(nx * 4.2 + ny * 5.0 - t * 1.4) * 0.5 + 0.5;
+        const density = wave * 0.65 + wave2 * 0.35;
+        if (density < 0.28) continue;
+        const rad = 1.5 + density * 5.8;
+        const a = alpha * (0.12 + density * 0.45);
+        htCtx.fillStyle = mode === 'warm'
+          ? `rgba(255, 224, 195, ${a.toFixed(3)})`
+          : `rgba(244, 113, 37, ${a.toFixed(3)})`;
+        htCtx.beginPath();
+        htCtx.arc(x, y, rad, 0, Math.PI * 2);
+        htCtx.fill();
+      }
+    }
+  }
+
+  const bgGrad = document.getElementById('bg-gradient');
+  const flashEl = document.getElementById('flash');
+  const sIntro = document.getElementById('scene-intro');
+  const sDash = document.getElementById('scene-dashboard');
+  const sInv = document.getElementById('scene-inventory');
+  const sOrbit = document.getElementById('scene-orbit');
+  const sArc = document.getElementById('scene-arc');
+  const sModal = document.getElementById('scene-modal');
+  const sFour = document.getElementById('scene-four-to-one');
+  const sCollage = document.getElementById('scene-collage');
+  const sEnd = document.getElementById('scene-end');
+
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION);
+
+    [sIntro, sDash, sInv, sOrbit, sArc, sModal, sFour, sCollage, sEnd].forEach(s => {
+      s.style.opacity = 0;
+    });
+    flashEl.style.opacity = 0;
+
+    if (t < 6.6) {
+      const sweep = easeInOutCubic(norm(t, 0, 4.5));
+      const gx = lerp(18, 78, sweep);
+      const gy = lerp(22, 30, sweep);
+      bgGrad.style.background = `radial-gradient(circle at ${gx}% ${gy}%, #ea580c 0%, #7c2d12 32%, #1c100a 70%, #090503 100%)`;
+      drawHalftone(t, lerp(0.45, 0.72, norm(t, 0.5, 4.0)), 'warm');
+    } else if (t < 11.0) {
+      bgGrad.style.background = `radial-gradient(circle at 50% 18%, #fb923c 0%, #c2410c 42%, #291206 100%)`;
+      drawHalftone(t, 0.14, 'warm');
+    } else if (t < 16.0) {
+      const p = norm(t, 11.0, 14.0);
+      bgGrad.style.background = `radial-gradient(circle at ${lerp(58, 42, p)}% 26%, #fdba74 0%, #ea580c 38%, #431407 82%, #170803 100%)`;
+      drawHalftone(t, 0.22 * (1 - norm(t, 13.8, 14.3)), 'warm');
+    } else if (t < 20.0) {
+      bgGrad.style.background = `radial-gradient(circle at 75% 70%, #ea580c 0%, #7c2d12 34%, #140b06 78%)`;
+      drawHalftone(t, 0.16, 'warm');
+    } else if (t < 26.0) {
+      bgGrad.style.background = `radial-gradient(circle at 50% 42%, #fff7ed 0%, #fed7aa 48%, #ea580c 100%)`;
+      drawHalftone(t, 0.12, 'orange');
+    } else if (t < 29.5) {
+      bgGrad.style.background = `radial-gradient(circle at 50% 45%, #ffedd5 0%, #f97316 48%, #7c2d12 100%)`;
+      drawHalftone(t, 0.18, 'warm');
+    } else if (t < 35.5) {
+      const p = norm(t, 29.5, 35.5);
+      bgGrad.style.background = `radial-gradient(circle at ${lerp(82, 50, p)}% 50%, #fb923c 0%, #9a3412 36%, #1c0f08 74%, #0b0604 100%)`;
+      drawHalftone(t, 0.28, 'warm');
+    } else if (t < 43.3) {
+      bgGrad.style.background = `radial-gradient(circle at 50% 35%, #fff7ed 0%, #fdba74 42%, #c2410c 100%)`;
+      drawHalftone(t, 0.10, 'warm');
+    } else {
+      bgGrad.style.background = `linear-gradient(180deg, #9a3412 0%, #431407 55%, #170803 100%)`;
+      drawHalftone(t, 0.08, 'warm');
+    }
+
+    // SCENE 1 & 2A
+    if (t < 6.8) {
+      sIntro.style.opacity = 1;
+      const t1 = document.getElementById('intro-text-1');
+      const t2 = document.getElementById('intro-text-2');
+      const chartSvg = document.getElementById('intro-chart-svg');
+      const clipRect = document.getElementById('chart-clip-rect');
+      const dot = document.getElementById('intro-chart-dot');
+
+      const in1 = easeOutCubic(norm(t, 0.45, 1.3));
+      const out1 = 1 - easeInOutCubic(norm(t, 2.55, 3.0));
+      t1.style.opacity = in1 * out1;
+      t1.style.transform = `translateY(${lerp(24, 0, in1)}px) scale(${lerp(0.96, 1, in1)})`;
+
+      const in2 = easeOutCubic(norm(t, 3.05, 3.65));
+      const slide2 = easeInOutCubic(norm(t, 5.1, 6.2));
+      t2.style.opacity = in2 * (1 - norm(t, 5.8, 6.3));
+      t2.style.transform = `translate(${lerp(0, -680, slide2)}px, ${lerp(20, 0, in2)}px)`;
+
+      const cp = easeInOutCubic(norm(t, 3.85, 6.35));
+      chartSvg.style.opacity = norm(t, 3.8, 4.1);
+      const curX = lerp(0, 1640, cp);
+      clipRect.setAttribute('width', curX);
+      if (cp > 0.01) {
+        const curY = sampleChartAtX(curX);
+        dot.setAttribute('opacity', '1');
+        dot.setAttribute('transform', `translate(${curX}, ${curY})`);
+      } else {
+        dot.setAttribute('opacity', '0');
+      }
+
+      if (t >= 6.3 && t <= 6.8) {
+        const f = t < 6.55 ? norm(t, 6.3, 6.55) : 1 - norm(t, 6.55, 6.8);
+        flashEl.style.opacity = f * 0.92;
+      }
+    }
+
+    // SCENE 2B & 3: REAL ZENEVA POS SCREEN + "Sell, track and scale"
+    if (t >= 6.55 && t < 11.2) {
+      const fadeOut = 1 - easeInOutCubic(norm(t, 10.65, 11.15));
+      sDash.style.opacity = fadeOut;
+
+      const dashWrap = document.getElementById('dash-frame-wrap');
+      const headline = document.getElementById('dash-headline');
+      const ctaGlow = document.getElementById('pos-cta-glow');
+
+      const enter = easeOutExpo(norm(t, 6.55, 7.35));
+      const drop = easeInOutCubic(norm(t, 8.2, 9.25));
+      const y = lerp(40, 0, enter) + lerp(0, 390, drop);
+      const sc = lerp(1.06, 0.98, enter) * lerp(1, 0.94, drop);
+      dashWrap.style.transform = `translateY(${y}px) scale(${sc})`;
+      ctaGlow.style.opacity = Math.sin(norm(t, 7.0, 8.3) * Math.PI);
+
+      const hIn = easeOutCubic(norm(t, 8.5, 9.3));
+      headline.style.opacity = hIn;
+      headline.style.transform = `translateY(${lerp(28, 0, hIn)}px)`;
+    }
+
+    // SCENE 4: METRIC COUNTER + REAL INVENTORY
+    if (t >= 11.0 && t < 16.2) {
+      const fadeOut = 1 - easeInOutCubic(norm(t, 15.7, 16.15));
+      sInv.style.opacity = fadeOut;
+
+      const cWrap = document.getElementById('inv-counter-wrap');
+      const cText = document.getElementById('inv-counter');
+      const tagWrap = document.getElementById('inv-tagline-wrap');
+      const frameWrap = document.getElementById('inv-frame-wrap');
+      const scrollInner = document.getElementById('inv-scroll-inner');
+
+      const cIn = easeOutCubic(norm(t, 11.0, 11.3));
+      const cOut = 1 - easeInOutCubic(norm(t, 12.25, 12.6));
+      cWrap.style.opacity = cIn * cOut;
+      const countP = easeOutCubic(norm(t, 11.05, 12.15));
+      if (countP < 0.35) {
+        cText.textContent = Math.round(lerp(10, 100, countP / 0.35)).toLocaleString();
+      } else if (countP < 0.85) {
+        cText.textContent = Math.round(lerp(100, 10000, (countP - 0.35) / 0.5)).toLocaleString();
+      } else {
+        cText.textContent = '10,000+';
+      }
+      cWrap.style.transform = `scale(${lerp(0.88, 1.05, countP)})`;
+
+      const tIn = easeOutCubic(norm(t, 12.55, 13.0));
+      const tOut = 1 - easeInOutCubic(norm(t, 13.75, 14.15));
+      tagWrap.style.opacity = tIn * tOut;
+      tagWrap.style.transform = `scale(${lerp(0.95, 1.04, norm(t, 12.55, 14.1))})`;
+
+      const fIn = easeOutExpo(norm(t, 13.75, 14.45));
+      frameWrap.style.opacity = fIn;
+      frameWrap.style.transform = `translate(${lerp(240, 0, fIn)}px, ${lerp(220, 0, fIn)}px) scale(${lerp(0.9, 1.0, fIn)})`;
+
+      const scrollP = easeInOutCubic(norm(t, 14.4, 15.8));
+      scrollInner.style.transform = `translateY(${lerp(0, -310, scrollP)}px)`;
+      const activeIdx = Math.min(invItems.length - 1, Math.floor(scrollP * 6.0));
+      invItems.forEach((_, i) => {
+        const r = document.getElementById(`inv-row-${i}`);
+        if (i === activeIdx && t > 14.45) {
+          r.style.background = '#fff3e8';
+          r.style.borderRadius = '10px';
+        } else {
+          r.style.background = 'transparent';
+        }
+      });
+    }
+
+    // SCENE 5: 3D ORBITAL DIAGRAM
+    if (t >= 16.0 && t < 20.15) {
+      const sIn = easeOutCubic(norm(t, 16.0, 16.5));
+      const sOut = 1 - easeInOutCubic(norm(t, 19.65, 20.1));
+      sOrbit.style.opacity = sIn * sOut;
+
+      const collapse = easeInOutCubic(norm(t, 18.8, 19.75));
+      const expand = easeOutBack(norm(t, 16.1, 17.0));
+      const radiusMult = expand * (1 - collapse * 0.92);
+
+      const ring = document.getElementById('orbit-ring');
+      ring.setAttribute('rx', (470 * radiusMult).toFixed(1));
+      ring.setAttribute('ry', (190 * radiusMult).toFixed(1));
+      ring.style.opacity = 1 - collapse;
+
+      const pill = document.getElementById('orbit-center-pill');
+      pill.style.transform = `translate(-50%,-50%) scale(${lerp(0.82, 1.0, sIn) * lerp(1, 1.18, collapse)})`;
+
+      const tilt = -14 * Math.PI / 180;
+      const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+      const baseAngle = (t - 16.0) * 0.72;
+
+      orbitEls.forEach((el, i) => {
+        const a = baseAngle + (i / orbitEls.length) * Math.PI * 2;
+        const rx = 470 * radiusMult;
+        const ry = 190 * radiusMult;
+        const lx = Math.cos(a) * rx;
+        const ly = Math.sin(a) * ry;
+        const x = 960 + lx * cosT - ly * sinT;
+        const y = 540 + lx * sinT + ly * cosT;
+        const depth = (Math.sin(a) + 1) / 2;
+        const sc = lerp(0.76, 1.08, depth) * (1 - collapse * 0.7);
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.style.opacity = lerp(0.55, 1.0, depth) * (1 - collapse);
+        el.style.transform = `translate(-50%,-50%) scale(${sc.toFixed(3)})`;
+      });
+    }
+
+    // SCENE 6: ARC DIAL
+    if (t >= 20.0 && t < 26.2) {
+      const fadeOut = 1 - easeInOutCubic(norm(t, 25.6, 26.15));
+      sArc.style.opacity = fadeOut;
+
+      const head = document.getElementById('arc-headline');
+      const arcSvg = document.getElementById('arc-svg');
+      const dialWrap = document.getElementById('arc-dial-items');
+      const activeLbl = document.getElementById('arc-active-label');
+
+      const hIn = easeOutCubic(norm(t, 20.0, 20.5));
+      const hOut = 1 - easeInOutCubic(norm(t, 21.35, 21.85));
+      head.style.opacity = hIn * hOut;
+      head.style.transform = `translateY(${lerp(24, 0, hIn)}px)`;
+
+      const dIn = easeOutExpo(norm(t, 21.75, 22.35));
+      arcSvg.style.opacity = dIn;
+      dialWrap.style.opacity = dIn;
+      activeLbl.style.opacity = dIn;
+
+      const step1 = easeInOutCubic(norm(t, 22.7, 23.5));
+      const step2 = easeInOutCubic(norm(t, 24.0, 24.85));
+      const dialPos = step1 + step2;
+
+      const cx = 960, cy = 1480, R = 880;
+      const spacing = 0.42;
+
+      arcEls.forEach((el, i) => {
+        const theta = -Math.PI / 2 + (i - dialPos) * spacing;
+        const x = cx + Math.cos(theta) * R;
+        const y = cy + Math.sin(theta) * R;
+        const dist = Math.abs(i - dialPos);
+        const sc = clamp(1.15 - dist * 0.32, 0.72, 1.15);
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.style.transform = `translate(-50%,-50%) scale(${sc.toFixed(3)})`;
+        el.style.opacity = clamp(1 - dist * 0.45, 0.35, 1);
+      });
+
+      const currentIdx = dialPos < 0.5 ? 0 : (dialPos < 1.5 ? 1 : 2);
+      activeLbl.textContent = arcPillars[currentIdx].name;
+      const zoomOut = easeInOutCubic(norm(t, 25.15, 26.0));
+      activeLbl.style.transform = `scale(${lerp(1, 1.16, zoomOut)})`;
+    }
+
+    // SCENE 7: INTERACTIVE ZEN AI MODAL
+    if (t >= 25.9 && t < 29.7) {
+      const sIn = easeOutExpo(norm(t, 25.95, 26.55));
+      const sOut = 1 - easeInOutCubic(norm(t, 29.15, 29.65));
+      sModal.style.opacity = sIn * sOut;
+
+      const card = document.getElementById('zen-modal-card');
+      card.style.transform = `translate(-50%,-50%) scale(${lerp(0.84, 1.0, sIn) * lerp(1, 1.06, norm(t, 29.15, 29.65))})`;
+
+      const sp = easeInOutCubic(norm(t, 26.7, 28.2));
+      const qty = Math.round(lerp(20, 50, sp));
+      const pct = lerp(22, 82, sp);
+      document.getElementById('modal-qty').textContent = qty;
+      document.getElementById('modal-cost').textContent = `Unit Price: ₦6,000 • Total: ₦${(qty * 6000).toLocaleString()}`;
+      document.getElementById('modal-profit').textContent = `₦${(qty * 6000).toLocaleString()}`;
+      document.getElementById('modal-days-cover').textContent = `${Math.round(lerp(14, 35, sp))} days supply`;
+      document.getElementById('modal-slider-fill').style.width = `${pct}%`;
+      document.getElementById('modal-slider-thumb').style.left = `${pct}%`;
+
+      const btn = document.getElementById('modal-confirm-btn');
+      if (t >= 28.4) {
+        const clickPulse = t < 28.65 ? 0.96 : 1.0;
+        btn.style.background = 'linear-gradient(90deg, #ea580c, #f47125)';
+        btn.style.boxShadow = '0 14px 32px rgba(244,113,37,0.45)';
+        btn.style.transform = `scale(${clickPulse})`;
+        btn.textContent = t >= 28.65 ? '✓ Committed via addToQueue' : 'Approve & Commit to Queue';
+      } else {
+        btn.style.background = '#0f172a';
+        btn.style.boxShadow = 'none';
+        btn.style.transform = 'scale(1)';
+        btn.textContent = 'Approve & Commit to Queue';
+      }
+    }
+
+    // SCENE 8: 4-TO-1 COMPRESSION
+    if (t >= 29.5 && t < 35.7) {
+      const sOut = 1 - easeInOutCubic(norm(t, 35.2, 35.65));
+      sFour.style.opacity = sOut;
+
+      const title = document.getElementById('four-title');
+      const lineSvg = document.getElementById('four-line-svg');
+      const stack = document.getElementById('four-stack-container');
+      const oneTitle = document.getElementById('one-title');
+      const oneBadge = document.getElementById('one-badge');
+
+      const tIn = easeOutCubic(norm(t, 29.55, 30.1));
+      const tOut = 1 - easeInOutCubic(norm(t, 30.65, 31.1));
+      title.style.opacity = tIn * tOut;
+      title.style.transform = `translateY(${lerp(22, 0, tIn)}px)`;
+
+      const tilesIn = easeOutCubic(norm(t, 31.0, 31.35));
+      const scrollDown = easeInOutCubic(norm(t, 31.2, 33.2));
+      const collapse = easeInOutCubic(norm(t, 33.3, 34.05));
+      const hideTiles = 1 - norm(t, 34.0, 34.25);
+
+      lineSvg.style.opacity = tilesIn * (1 - collapse);
+      stack.style.opacity = tilesIn * hideTiles;
+
+      for (let i = 0; i < 4; i++) {
+        const el = document.getElementById(`tile-${i}`);
+        const baseOffset = (i - scrollDown * 3) * 350;
+        const stackedOffset = (i - 1.5) * -14;
+        const yOff = lerp(baseOffset, stackedOffset, collapse);
+        const sc = lerp(1, 0.88 - i * 0.03, collapse);
+        el.style.transform = `translateY(${yOff}px) scale(${sc})`;
+        el.style.zIndex = 10 - i;
+      }
+
+      const oIn = easeOutBack(norm(t, 33.95, 34.55));
+      oneTitle.style.opacity = norm(t, 33.9, 34.35);
+      oneTitle.style.transform = `translateY(${lerp(24, 0, norm(t, 33.9, 34.35))}px)`;
+      oneBadge.style.opacity = norm(t, 34.05, 34.45);
+      oneBadge.style.transform = `translate(-50%,-50%) scale(${lerp(0.72, 1.05, oIn)})`;
+    }
+
+    // SCENE 9 & 10A: REAL REPORTS -> SPATIAL COLLAGE -> SIGN IN
+    if (t >= 35.5 && t < 43.5) {
+      const sIn = easeOutCubic(norm(t, 35.5, 36.0));
+      const sOut = 1 - easeInOutCubic(norm(t, 43.0, 43.45));
+      sCollage.style.opacity = sIn * sOut;
+
+      const blurLayer = document.getElementById('collage-blur-layer');
+      const repWrap = document.getElementById('reports-frame-wrap');
+      const ct1 = document.getElementById('collage-title-1');
+      const ct2 = document.getElementById('collage-title-2');
+      const signin = document.getElementById('signin-modal');
+      const cursor = document.getElementById('signin-cursor');
+      const gBtn = document.getElementById('signin-google-btn');
+
+      const barP = easeOutExpo(norm(t, 35.6, 37.2));
+      document.querySelectorAll('.rbar').forEach(b => {
+        const h = parseFloat(b.getAttribute('data-h'));
+        b.style.height = `${Math.max(12, h * barP)}px`;
+      });
+      const profitVal = Math.round(lerp(11400000, 14280000, barP));
+      document.getElementById('reports-profit-num').textContent = `₦${profitVal.toLocaleString()}`;
+
+      const pull = easeInOutCubic(norm(t, 37.5, 39.1));
+      const rx = lerp(0, 560, pull);
+      const ry = lerp(0, 320, pull);
+      const rsc = lerp(0.96, 0.55, pull);
+      repWrap.style.transform = `translate(${rx}px, ${ry}px) scale(${rsc})`;
+
+      ct1.style.opacity = easeOutCubic(norm(t, 37.7, 38.2)) * (1 - norm(t, 39.0, 39.4));
+      ct2.style.opacity = easeOutCubic(norm(t, 39.3, 39.8)) * (1 - norm(t, 41.0, 41.4));
+
+      ['bento-card-1', 'bento-card-2', 'bento-pill-1', 'bento-pill-2', 'bento-pill-3', 'bento-pill-4', 'bento-card-3'].forEach((id, idx) => {
+        const el = document.getElementById(id);
+        const stagger = easeOutExpo(norm(t, 38.1 + idx * 0.12, 39.2 + idx * 0.12));
+        el.style.opacity = stagger;
+        const dy = (idx % 2 === 0 ? -40 : 40) * (1 - stagger);
+        el.style.transform = `translateY(${dy}px) scale(${lerp(0.88, 1, stagger)})`;
+      });
+
+      const modalIn = easeOutBack(norm(t, 41.2, 41.8));
+      const blurAmt = lerp(0, 14, easeOutCubic(norm(t, 41.15, 41.7)));
+      blurLayer.style.filter = blurAmt > 0.1 ? `blur(${blurAmt.toFixed(1)}px)` : 'none';
+      blurLayer.style.transform = `scale(${lerp(1, 0.96, norm(t, 41.15, 41.7))})`;
+
+      signin.style.opacity = norm(t, 41.2, 41.55);
+      signin.style.transform = `translate(-50%,-50%) scale(${lerp(0.86, 1.0, modalIn)})`;
+
+      const curMove = easeInOutCubic(norm(t, 41.65, 42.3));
+      cursor.style.opacity = norm(t, 41.6, 41.8);
+      cursor.style.left = `${lerp(460, 310, curMove)}px`;
+      cursor.style.top = `${lerp(420, 305, curMove)}px`;
+      const clicked = t >= 42.35;
+      cursor.style.transform = clicked && t < 42.55 ? 'scale(0.86)' : 'scale(1)';
+      if (clicked) {
+        gBtn.style.borderColor = '#f47125';
+        gBtn.style.background = '#fff7ed';
+        gBtn.style.boxShadow = '0 0 0 4px rgba(244,113,37,0.22)';
+      } else {
+        gBtn.style.borderColor = '#e2e8f0';
+        gBtn.style.background = '#ffffff';
+        gBtn.style.boxShadow = 'none';
+      }
+    }
+
+    // SCENE 10B: END CARD + FINAL LOGO
+    if (t >= 43.3) {
+      sEnd.style.opacity = 1;
+      const endHead = document.getElementById('end-headline');
+      const endBlack = document.getElementById('end-black');
+      const endLogo = document.getElementById('end-logo-wrap');
+
+      const hIn = easeOutCubic(norm(t, 43.35, 43.9));
+      const hOut = 1 - norm(t, 44.7, 44.95);
+      endHead.style.opacity = hIn * hOut;
+      endHead.style.transform = `translateY(${lerp(20, 0, hIn)}px)`;
+
+      if (t >= 44.95) {
+        endBlack.style.opacity = 1;
+        const lIn = easeOutCubic(norm(t, 44.95, 45.25));
+        const lOut = 1 - easeInOutCubic(norm(t, 45.95, 46.45));
+        endLogo.style.opacity = lIn * lOut;
+        endLogo.style.transform = `scale(${lerp(0.94, 1.0, lIn)})`;
+      } else {
+        endBlack.style.opacity = 0;
+      }
+    }
+  }
+
+  window.renderAt = renderAt;
+  window.VIDEO_DURATION = DURATION;
+
+  renderAt(0);
+
+  if (!isRender) {
+    const scrubber = document.getElementById('scrubber');
+    const readout = document.getElementById('time-readout');
+    const playBtn = document.getElementById('play-btn');
+    let playing = false, startTs = 0, offset = 0;
+
+    scrubber.addEventListener('input', () => {
+      offset = parseFloat(scrubber.value);
+      readout.textContent = offset.toFixed(2) + 's';
+      renderAt(offset);
+    });
+
+    playBtn.addEventListener('click', () => {
+      playing = !playing;
+      playBtn.textContent = playing ? 'Pause' : 'Play';
+      if (playing) {
+        if (offset >= DURATION) offset = 0;
+        startTs = performance.now() - offset * 1000;
+        requestAnimationFrame(tick);
+      }
+    });
+
+    function tick(now) {
+      if (!playing) return;
+      offset = (now - startTs) / 1000;
+      if (offset >= DURATION) {
+        offset = DURATION;
+        playing = false;
+        playBtn.textContent = 'Play';
+      }
+      scrubber.value = offset;
+      readout.textContent = offset.toFixed(2) + 's';
+      renderAt(offset);
+      if (playing) requestAnimationFrame(tick);
+    }
+  }
+})();
+</script>
+</body>
+</html>

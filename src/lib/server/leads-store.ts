@@ -1,4 +1,4 @@
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, type Transaction } from 'firebase-admin/firestore';
 import { adminFirestore } from '@/firebase/admin';
 import { computeLeadScore } from './lead-score';
 
@@ -76,6 +76,15 @@ export interface LeadInput {
   source?: string;
   score?: number;
   relevance?: number;
+  /** Exact page the business was discovered on. */
+  sourceUrl?: string;
+  /** Contact page that produced the email or phone, when one did. */
+  contactSourceUrl?: string;
+  /** Short, verbatim snippet used as the evidence line in outreach. */
+  evidence?: string;
+  fitScore?: number;
+  fitBand?: string;
+  fitReasons?: string[];
 }
 
 export interface LeadRecord extends LeadInput {
@@ -96,6 +105,15 @@ export interface LeadRecord extends LeadInput {
   lostAt?: any;
   invalidAt?: any;
   emailValidationReason?: string;
+  /** Next step in the outbound sequence; 0 means the first touch has not sent. */
+  sequenceStep?: number;
+  /** Epoch ms of the next scheduled touch, or null when the sequence is done. */
+  nextTouchAt?: number | null;
+  sequenceCompletedAt?: any;
+  sequenceStoppedReason?: string;
+  replySubject?: string;
+  replyMessageId?: string;
+  replyDetectedAt?: any;
   updatedAt?: any;
   createdAt?: any;
 }
@@ -156,6 +174,17 @@ function cleanInput(input: LeadInput) {
   if (input.summary) out.summary = input.summary.slice(0, 2000);
   if (input.highlights?.length) out.highlights = input.highlights.slice(0, 10);
   if (input.persona) out.persona = input.persona;
+  // Source evidence is what lets the first line of an email cite where the shop
+  // was actually found. It used to be discovered and then dropped on the floor
+  // because it was not on this allow-list.
+  if (input.sourceUrl) out.sourceUrl = String(input.sourceUrl).slice(0, 500);
+  if (input.contactSourceUrl) out.contactSourceUrl = String(input.contactSourceUrl).slice(0, 500);
+  if (input.evidence) out.evidence = String(input.evidence).slice(0, 500);
+  if (typeof input.fitScore === 'number') out.fitScore = Math.max(0, Math.min(100, Math.round(input.fitScore)));
+  if (input.fitBand) out.fitBand = String(input.fitBand).slice(0, 1);
+  if (input.fitReasons?.length) {
+    out.fitReasons = input.fitReasons.slice(0, 8).map((reason) => String(reason).slice(0, 160));
+  }
   out.score = typeof input.score === 'number' ? input.score : computeLeadScore(out as LeadInput);
   return out;
 }
@@ -216,9 +245,23 @@ export async function upsertDiscoveredLead(
     'jobTitle',
     'linkedinUrl',
     'score',
+    'sourceUrl',
+    'contactSourceUrl',
+    'evidence',
   ]) {
     const value = (data as any)[key];
     if (value !== undefined && value !== null && value !== '') updates[key] = value;
+  }
+
+  // A domain is one row across five personas. Keep the strongest fit it has
+  // ever scored rather than letting a later, less relevant persona demote it.
+  if (
+    typeof data.fitScore === 'number' &&
+    (typeof existing.fitScore !== 'number' || data.fitScore >= existing.fitScore)
+  ) {
+    updates.fitScore = data.fitScore;
+    if (data.fitBand) updates.fitBand = data.fitBand;
+    if (data.fitReasons) updates.fitReasons = data.fitReasons;
   }
 
   // A verified address outranks anything a scraper picked up later.
@@ -257,6 +300,19 @@ export async function listLeads(options: { includeDiscovered?: boolean; limit?: 
     0,
     limit,
   );
+}
+
+/** Leads sitting in the operator's holding pen, newest save first. */
+export async function listSavedLeads(limit = 200): Promise<LeadRecord[]> {
+  const snapshot = await db()
+    .collection(LEADS_COLLECTION)
+    .where('status', '==', 'saved')
+    .limit(Math.min(Math.max(limit, 1), 300))
+    .get();
+
+  return snapshot.docs
+    .map((doc: any) => ({ id: doc.id, ...doc.data() }))
+    .sort((a: any, b: any) => toMillis(b.savedAt) - toMillis(a.savedAt)) as LeadRecord[];
 }
 
 export async function listDispatchable(limit = 50): Promise<LeadRecord[]> {
@@ -347,6 +403,113 @@ export async function markInvalid(id: string, reason: string): Promise<void> {
     emailValidationReason: reason,
     verifiedAt: FieldValue.serverTimestamp(),
     invalidAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+/**
+ * Record a successful touch and schedule the next one.
+ *
+ * A transaction rather than a blind update because a reply can land between the
+ * send and this write. If the lead is already closed, the sequence fields must
+ * not be resurrected.
+ */
+export async function recordOutreach(
+  id: string,
+  data: { subject: string; trackId: string; step: number; nextTouchAt: number | null },
+): Promise<boolean> {
+  const ref = db().collection(LEADS_COLLECTION).doc(id);
+  return db().runTransaction(async (tx: Transaction) => {
+    const snap: any = await tx.get(ref);
+    if (!snap.exists) return false;
+    const status = snap.data()?.status as LeadStatus;
+    if (['replied', 'demo', 'converted', 'lost', 'invalid'].includes(status)) return false;
+
+    const update: Record<string, any> = {
+      status: 'contacted',
+      contactedAt: FieldValue.serverTimestamp(),
+      lastContactedAt: FieldValue.serverTimestamp(),
+      lastOutreachSubject: data.subject,
+      lastTrackId: data.trackId,
+      outreachCount: FieldValue.increment(1),
+      sequenceStep: data.step + 1,
+      nextTouchAt: data.nextTouchAt,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    if (data.nextTouchAt === null) {
+      update.sequenceCompletedAt = FieldValue.serverTimestamp();
+      update.sequenceStoppedReason = 'completed';
+    } else {
+      update.sequenceCompletedAt = null;
+      update.sequenceStoppedReason = null;
+    }
+
+    tx.update(ref, update);
+    return true;
+  });
+}
+
+/** Contacted leads whose scheduled follow-up is due. */
+export async function listDueFollowUps(now = Date.now(), limit = 100): Promise<LeadRecord[]> {
+  const snapshot = await db()
+    .collection(LEADS_COLLECTION)
+    .where('status', '==', 'contacted')
+    .limit(500)
+    .get();
+
+  return snapshot.docs
+    .map((doc: any) => ({ id: doc.id, ...doc.data() }))
+    .filter((lead: any) => typeof lead.nextTouchAt === 'number' && lead.nextTouchAt <= now)
+    .sort((a: any, b: any) => Number(a.nextTouchAt) - Number(b.nextTouchAt))
+    .slice(0, Math.max(1, Math.min(limit, 200))) as LeadRecord[];
+}
+
+/** Contacted leads that can still receive a reply. */
+export async function listReplyCandidates(limit = 500): Promise<LeadRecord[]> {
+  const snapshot = await db()
+    .collection(LEADS_COLLECTION)
+    .where('status', '==', 'contacted')
+    .limit(Math.max(1, Math.min(limit, 500)))
+    .get();
+
+  return snapshot.docs.map((doc: any) => ({ id: doc.id, ...doc.data() })) as LeadRecord[];
+}
+
+/**
+ * Mark a contacted lead as replied and stop its sequence.
+ *
+ * Only metadata is stored. The reply body stays in the mailbox: copying a
+ * prospect's message into our database adds no operational value and turns the
+ * CRM into a second, unprotected copy of someone else's correspondence.
+ */
+export async function markReplied(
+  id: string,
+  data: { subject?: string; messageId?: string },
+): Promise<boolean> {
+  const lead = await getLead(id);
+  if (!lead) return false;
+  if (lead.status === 'replied') return true;
+  if (lead.status !== 'contacted') return false;
+
+  await updateLeadStatus(id, 'replied', {
+    nextTouchAt: null,
+    sequenceCompletedAt: FieldValue.serverTimestamp(),
+    sequenceStoppedReason: 'reply',
+    replySubject: data.subject ? String(data.subject).slice(0, 200) : null,
+    replyMessageId: data.messageId || null,
+    replyDetectedAt: FieldValue.serverTimestamp(),
+  });
+
+  return true;
+}
+
+/** Cancel future touches without changing the lead's pipeline status. */
+export async function stopSequence(id: string, reason: string): Promise<void> {
+  await db().collection(LEADS_COLLECTION).doc(id).update({
+    nextTouchAt: null,
+    sequenceStoppedReason: String(reason).slice(0, 80),
+    sequenceCompletedAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
 }

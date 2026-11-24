@@ -2,11 +2,15 @@
   "crons": [
     {
       "path": "/api/cron/weekly-performance",
-      "schedule": "0 8 * * 1"
+      "schedule": "0 8 * * *"
     },
     {
       "path": "/api/admin/leads/cron",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/cron/striking-distance",
+      "schedule": "0 6 * * *"
     }
   ]
 }

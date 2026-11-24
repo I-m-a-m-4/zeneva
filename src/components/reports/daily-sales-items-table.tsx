@@ -76,9 +76,17 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
     (receipts || []).forEach(r => {
       const rTime = safeToDate(r.createdAt).getTime();
       if (rTime >= targetDateStart && rTime <= targetDateEnd) {
-        if (r.paymentMethod === 'Cash') cash += r.total;
-        if (r.paymentMethod === 'Bank Transfer') transfer += r.total;
-        if (r.paymentMethod === 'Card' || r.paymentMethod === 'POS Card' || r.paymentMethod?.toLowerCase().includes('card')) card += r.total;
+        if (r.paymentMethod === 'Split' && Array.isArray(r.splitPayments)) {
+          r.splitPayments.forEach(sp => {
+            if (sp.method === 'Cash') cash += Number(sp.amount || 0);
+            else if (sp.method === 'Bank Transfer') transfer += Number(sp.amount || 0);
+            else if (sp.method === 'Card' || sp.method === 'POS Card' || sp.method?.toLowerCase().includes('card')) card += Number(sp.amount || 0);
+          });
+        } else {
+          if (r.paymentMethod === 'Cash') cash += r.total;
+          if (r.paymentMethod === 'Bank Transfer') transfer += r.total;
+          if (r.paymentMethod === 'Card' || r.paymentMethod === 'POS Card' || r.paymentMethod?.toLowerCase().includes('card')) card += r.total;
+        }
       }
     });
 

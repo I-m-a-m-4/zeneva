@@ -55,12 +55,18 @@ trigger-keystore
 backup_keys.mjs
 generate_keystore.mjs
 
+# google cloud service accounts & api keys
+*service-account*.json
+*gsc*.json
+gsc-key.json
+studio-*.json
+
 # marketing recorder output (videos + raw frame sequences)
 /marketing-out
 
-# throwaway capture/encode probes — sample mp4s and wavs from tuning the
-# recorder. Large binaries with no reason to be in history.
-/.tmp-probe
+# throwaway capture/encode probes and temporary scratch files
+/.tmp*
+/archive/
 
 # next-pwa generated service worker artifacts (regenerated on every build)
 public/sw.js
@@ -70,3 +76,33 @@ public/workbox-*.js.map
 branch_structure.json
 temp_auto_push.bat
 temp_interactive_push.bat
+
+/.stress-test-lab/
+
+# runtime daemon state & logs
+scripts/.zengtm-daemon.pid
+scripts/zengtm-daemon.log
+
+# local scratch screenshots & logo preview probes
+scripts/clip_*_done.jpg
+scripts/flow_*.jpg
+scripts/generation_status.jpg
+scripts/google_flow_real.jpg
+scripts/prompt_injected.jpg
+scripts/zeneva_frame_*.jpg
+public/brand_pill.html
+public/brand_pill.png
+public/brand_pill_cropped.png
+public/brand_white.html
+public/brand_white.png
+public/brand_white_cropped.png
+public/logo_white.html
+public/logo_white.png
+public/navbar_glass.html
+public/navbar_glass.png
+public/navbar_pill_cropped.png
+public/pure_white_logo.html
+public/pure_white_logo.png
+public/pure_white_logo_cropped.png
+public/test_logo.html
+public/test_logo.png

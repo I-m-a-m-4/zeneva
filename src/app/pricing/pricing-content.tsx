@@ -161,6 +161,9 @@ export default function PricingContent() {
 
                                 <div className="mt-4">
                                     <span className="text-4xl font-bold tracking-tight text-slate-900">{t('pricing.free')}</span>
+                                    <div className="text-xs text-slate-500 font-medium mt-1">
+                                        ₦0 / $0 · No credit card required
+                                    </div>
                                 </div>
                                 <ul className="mt-6 space-y-4 text-sm flex-1">
                                     <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF1')}</li>
@@ -193,6 +196,12 @@ export default function PricingContent() {
                                     <span className="text-base font-medium text-slate-500">
                                         {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
                                     </span>
+                                    <div className="text-xs text-slate-500 font-medium mt-1">
+                                        {currency === 'NGN'
+                                            ? (billingCycle === 'monthly' ? `International: $${PRO_MONTHLY_USD}/mo` : `International: $${PRO_YEARLY_USD}/year`)
+                                            : (billingCycle === 'monthly' ? `Nigeria: ₦${PRO_MONTHLY_NGN.toLocaleString()}/mo` : `Nigeria: ₦${PRO_YEARLY_NGN.toLocaleString()}/year`)
+                                        }
+                                    </div>
                                     {billingCycle === 'yearly' && (
                                         <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">
                                             {t('pricing.saveAmount', { amount: currency === 'NGN' ? `₦${proSavingsNGN.toLocaleString()}` : `$${proSavingsUSD}` })}
@@ -235,6 +244,12 @@ export default function PricingContent() {
                                     <span className="text-base font-medium text-slate-500">
                                         {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
                                     </span>
+                                    <div className="text-xs text-slate-500 font-medium mt-1">
+                                        {currency === 'NGN'
+                                            ? (billingCycle === 'monthly' ? `International: $${BIZ_MONTHLY_USD}/mo` : `International: $${BIZ_YEARLY_USD}/year`)
+                                            : (billingCycle === 'monthly' ? `Nigeria: ₦${BIZ_MONTHLY_NGN.toLocaleString()}/mo` : `Nigeria: ₦${BIZ_YEARLY_NGN.toLocaleString()}/year`)
+                                        }
+                                    </div>
                                     {billingCycle === 'yearly' && (
                                         <div className="text-xs text-emerald-600 font-bold mt-1 block">
                                             {t('pricing.saveAmount', { amount: currency === 'NGN' ? `₦${bizSavingsNGN.toLocaleString()}` : `$${bizSavingsUSD}` })}
@@ -286,6 +301,17 @@ export default function PricingContent() {
                                 <Button asChild size="lg">
                                     <Link href="/contact">{t('pricing.contactSupport')}</Link>
                                 </Button>
+                            </div>
+                            <div className="mt-8 pt-6 border-t border-slate-200/80 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-semibold">
+                                <Link href="/blog/pos-system-price-nigeria-2026" className="text-orange-600 hover:underline">
+                                    Full 2026 Nigeria POS Cost Breakdown →
+                                </Link>
+                                <Link href="/blog/free-pos-system-small-shop-nigeria" className="text-slate-700 hover:text-orange-600 hover:underline">
+                                    What a Free POS Should Include →
+                                </Link>
+                                <Link href="/compare" className="text-slate-700 hover:text-orange-600 hover:underline">
+                                    Compare Zeneva vs Loyverse &amp; Bumpa →
+                                </Link>
                             </div>
                         </div>
                     </div>

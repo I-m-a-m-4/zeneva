@@ -671,11 +671,19 @@ function SettingsPageContent() {
                         });
                         await update.downloadAndInstall();
                         const { relaunch } = await import('@tauri-apps/plugin-process');
+                        const { prepareForRestart } = await import('@tauri-apps/plugin-process').then(async () => {
+                            return await import('@/lib/sqlite-sync');
+                        });
                         toast({
                             title: 'Update Downloaded',
                             description: 'Click here or restart Zeneva to apply the update.',
                             action: (
-                                <Button size="sm" onClick={() => relaunch()}>
+                                <Button size="sm" onClick={async () => {
+                                    try {
+                                        await prepareForRestart();
+                                    } catch {}
+                                    await relaunch();
+                                }}>
                                     Restart Now
                                 </Button>
                             ),

@@ -4,38 +4,59 @@ import { MetadataRoute } from 'next';
 // meant zeneva.space served no robots.txt at all and the sitemap was never
 // advertised to any crawler.
 export default function robots(): MetadataRoute.Robots {
+  const commonDisallows = [
+    '/api/',
+    '/admin/',
+    '/admin-imamshaffy/',
+    // Signed-in surfaces. These are auth-gated, so a crawler only ever
+    // sees a redirect or an empty shell — indexing them yields soft-404s.
+    '/dashboard',
+    '/inventory',
+    '/sales',
+    '/customers',
+    '/receipts',
+    '/settings',
+    '/billing',
+    '/audit-log',
+    '/notifications',
+    '/ai-insights',
+    // '/terminal-alerts', not '/terminal'. These are prefix matches, so
+    // the shorter form also blocked /terminal — which is a public
+    // marketing page for the Terminal product, not a signed-in surface.
+    '/terminal-alerts',
+    '/invoice/details',
+    '/receipts/details',
+    '/auth/login-session',
+    // Tenant storefronts are served off subdomains via middleware; the
+    // /store/* rewrite target is an implementation detail.
+    '/store/',
+  ];
+
   return {
     rules: [
       {
         userAgent: '*',
         allow: '/',
-        disallow: [
-          '/api/',
-          '/admin/',
-          '/admin-imamshaffy/',
-          // Signed-in surfaces. These are auth-gated, so a crawler only ever
-          // sees a redirect or an empty shell — indexing them yields soft-404s.
-          '/dashboard',
-          '/inventory',
-          '/sales',
-          '/customers',
-          '/receipts',
-          '/settings',
-          '/billing',
-          '/audit-log',
-          '/notifications',
-          '/ai-insights',
-          // '/terminal-alerts', not '/terminal'. These are prefix matches, so
-          // the shorter form also blocked /terminal — which is a public
-          // marketing page for the Terminal product, not a signed-in surface.
-          '/terminal-alerts',
-          '/invoice/details',
-          '/receipts/details',
-          '/auth/login-session',
-          // Tenant storefronts are served off subdomains via middleware; the
-          // /store/* rewrite target is an implementation detail.
-          '/store/',
+        disallow: commonDisallows,
+      },
+      // Explicit allow for AI search crawlers (ChatGPT Search, Perplexity, Claude, Gemini, Apple, Bing)
+      {
+        userAgent: [
+          'GPTBot',
+          'OAI-SearchBot',
+          'ChatGPT-User',
+          'PerplexityBot',
+          'ClaudeBot',
+          'Claude-SearchBot',
+          'Claude-User',
+          'Google-Extended',
+          'Bingbot',
+          'Applebot-Extended',
+          'Amazonbot',
+          'CCBot',
         ],
+        allow: ['/', '/llms.txt', '/llms-full.txt'],
+        disallow: commonDisallows,
       },
     ],
     sitemap: 'https://zeneva.space/sitemap.xml',

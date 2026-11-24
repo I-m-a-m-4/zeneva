@@ -95,6 +95,57 @@ function SignupPageContent() {
   const [isLoadingInvitation, setIsLoadingInvitation] = useState(true);
   const invitationCode = searchParams.get('invitationCode');
 
+  // Persist ZenGTM / Viral Receipt / Blog attribution params across signup flows
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const refLead = searchParams.get('ref_lead');
+    const refBiz = searchParams.get('ref_biz');
+    const utmSource = searchParams.get('utm_source');
+    const utmContent = searchParams.get('utm_content');
+    const utmCampaign = searchParams.get('utm_campaign');
+    const refPost = searchParams.get('ref_post');
+    if (refLead || refBiz || utmSource || utmContent || utmCampaign || refPost) {
+      try {
+        sessionStorage.setItem(
+          'zeneva_gtm_attr',
+          JSON.stringify({
+            refLead: refLead || '',
+            refBiz: refBiz || '',
+            utmSource: utmSource || '',
+            utmContent: utmContent || '',
+            utmCampaign: utmCampaign || '',
+            refPost: refPost || utmContent || '',
+          }),
+        );
+      } catch (_) {}
+    }
+  }, [searchParams]);
+
+  const fireGtmSignupAttribution = (businessId?: string, userEmail?: string | null) => {
+    if (typeof window === 'undefined' || !businessId) return;
+    try {
+      const raw = sessionStorage.getItem('zeneva_gtm_attr');
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed.refLead && !parsed.refBiz && !parsed.utmSource && !parsed.refPost && !parsed.utmContent) return;
+      sessionStorage.removeItem('zeneva_gtm_attr');
+      fetch('/api/gtm/intent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'lead_signup_attributed',
+          businessId,
+          userEmail: userEmail || '',
+          refLead: parsed.refLead || '',
+          refBiz: parsed.refBiz || '',
+          utmSource: parsed.utmSource || '',
+          refPost: parsed.refPost || parsed.utmContent || '',
+          ctaSlot: parsed.utmCampaign || '',
+        }),
+      }).catch(() => {});
+    } catch (_) {}
+  };
+
   const [isPlaying, setIsPlaying] = useState(true);
 
   const handleVideoEnded = (index: number) => {
@@ -209,7 +260,8 @@ function SignupPageContent() {
 
           if (!userDocSnap.exists()) {
             await createUserProfileDocument(firestore, user, user.displayName || '', user.phoneNumber || '', invitationCode);
-            await waitForUserProfile(firestore, user.uid);
+            const createdProfile: any = await waitForUserProfile(firestore, user.uid);
+            fireGtmSignupAttribution(createdProfile?.businessId, user.email);
             triggerRefresh();
             await new Promise(resolve => setTimeout(resolve, 1500));
             router.push(invitationCode ? '/sales/pos/select-products' : '/onboarding');
@@ -299,7 +351,8 @@ function SignupPageContent() {
 
       if (!userDocSnap.exists()) {
         await createUserProfileDocument(firestore, user, user.displayName || '', user.phoneNumber || '', invitationCode);
-        await waitForUserProfile(firestore, user.uid);
+        const createdProfile: any = await waitForUserProfile(firestore, user.uid);
+        fireGtmSignupAttribution(createdProfile?.businessId, user.email);
         triggerRefresh();
 
         // Send welcome email asynchronously (the route sends only to this token's address)
@@ -396,7 +449,8 @@ function SignupPageContent() {
 
       // Pass invitation code to the creation function with empty strings for name and phone
       await createUserProfileDocument(firestore, userCredential.user, '', '', invitationCode);
-      await waitForUserProfile(firestore, userCredential.user.uid);
+      const createdProfile: any = await waitForUserProfile(firestore, userCredential.user.uid);
+      fireGtmSignupAttribution(createdProfile?.businessId, userCredential.user.email);
 
       triggerRefresh();
 

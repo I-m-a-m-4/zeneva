@@ -22,6 +22,11 @@ export interface DiscoveredLead {
   domain: string;
   phone?: string;
   email?: string;
+  /** Validation verdict from the enrichment waterfall, when one ran. */
+  emailStatus?: string;
+  decisionMaker?: string;
+  jobTitle?: string;
+  linkedinUrl?: string;
   address?: string;
   summary: string;
   highlights: string[];
@@ -36,7 +41,17 @@ export interface DiscoveredLead {
   score: number;
   source?: 'tavily' | 'exa';
   relevance?: number;
-  /** Populated by the search route after the lead is upserted into the CRM. */
+  /** Page the business was discovered on, before the contact-page second pass. */
+  sourceUrl?: string;
+  /** Contact page that produced the email or phone, when one did. */
+  contactSourceUrl?: string;
+  /** Verbatim snippet used as the evidence line in the first email. */
+  evidence?: string;
+  fitScore?: number;
+  fitBand?: string;
+  fitReasons?: string[];
+  /** Populated by the discovery pipeline after the lead is upserted. */
+  crmId?: string;
   crmStatus?: string;
 }
 

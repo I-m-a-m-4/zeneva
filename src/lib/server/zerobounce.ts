@@ -46,13 +46,14 @@ export async function validateEmailWithZeroBounce(email: string): Promise<EmailV
     };
   }
 
-  const apiKey = process.env.ZEROBOUNCE_API_KEY || 'e3ce8d63b7eb470fada1a4085bb4ab99';
+  const apiKey = process.env.ZEROBOUNCE_API_KEY;
   if (!apiKey) {
-    // If no key configured, pass syntax check to avoid blocking
+    // Fail closed. Cold outreach without verification is how a spam trap gets
+    // mailed, and a missing key is a configuration fault, not a licence to send.
     return {
-      canSend: true,
-      status: 'unverified_bypass',
-      reason: 'ZeroBounce API key not configured; passed syntax validation only.',
+      canSend: false,
+      status: 'not_configured',
+      reason: 'Email verification is not configured; send blocked until ZEROBOUNCE_API_KEY is set.',
     };
   }
 

@@ -11,7 +11,7 @@ import { usePOS } from "@/context/pos-context";
 import Link from "next/link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Banknote, CreditCard, Landmark, Loader2, FileText } from "lucide-react";
+import { Banknote, CreditCard, Landmark, Loader2, FileText, Split } from "lucide-react";
 import { useBusiness } from '@/context/pos-context';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/context/i18n-context';
@@ -20,13 +20,29 @@ import { isCoreFeatureBlocked } from '@/lib/plan';
 import { useToast } from '@/hooks/use-toast';
 
 export default function PaymentPage() {
-    const { subtotal, tax, taxRate, discount, total, setTax, setDiscount, paymentMethod, setPaymentMethod, amountReceived, setAmountReceived, currencySymbol, autoPrint, setAutoPrint } = usePOS();
+    const { subtotal, tax, taxRate, discount, total, setTax, setDiscount, paymentMethod, setPaymentMethod, splitPayments = [], setSplitPayments, amountReceived, setAmountReceived, currencySymbol, autoPrint, setAutoPrint } = usePOS();
     const business = useBusiness();
     const router = useRouter();
     const { toast } = useToast();
     const { t } = useI18n();
     const isReadOnly = isCoreFeatureBlocked(business);
     const [isNavigating, setIsNavigating] = React.useState(false);
+
+    // Local state for split tender amounts
+    const [splitCash, setSplitCash] = React.useState<number>(0);
+    const [splitTransfer, setSplitTransfer] = React.useState<number>(0);
+    const [splitCard, setSplitCard] = React.useState<number>(0);
+
+    // Synchronize split payments whenever split amounts change
+    React.useEffect(() => {
+        if (paymentMethod === 'Split') {
+            const splits: { method: string; amount: number }[] = [];
+            if (splitCash > 0) splits.push({ method: 'Cash', amount: splitCash });
+            if (splitTransfer > 0) splits.push({ method: 'Bank Transfer', amount: splitTransfer });
+            if (splitCard > 0) splits.push({ method: 'Card', amount: splitCard });
+            setSplitPayments?.(splits);
+        }
+    }, [paymentMethod, splitCash, splitTransfer, splitCard, setSplitPayments]);
 
     const handleNext = () => {
         if (isReadOnly) {
@@ -36,6 +52,18 @@ export default function PaymentPage() {
                 variant: 'destructive',
             });
             return;
+        }
+
+        if (paymentMethod === 'Split') {
+            const splitTotal = (splitCash || 0) + (splitTransfer || 0) + (splitCard || 0);
+            if (Math.abs(splitTotal - total) > 0.01) {
+                toast({
+                    title: 'Split Tender Imbalance',
+                    description: `Total split payments (${currencySymbol}${splitTotal.toFixed(2)}) must exactly match order total (${currencySymbol}${total.toFixed(2)}). Difference: ${currencySymbol}${Math.abs(total - splitTotal).toFixed(2)}`,
+                    variant: 'destructive',
+                });
+                return;
+            }
         }
         setIsNavigating(true);
         // Added a timeout safeguard to prevent the button from being stuck if navigation is slow
@@ -59,7 +87,7 @@ export default function PaymentPage() {
                         <CardDescription>{t('pos.paymentMethodDescription')}</CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <RadioGroup value={paymentMethod} onValueChange={setPaymentMethod} className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <RadioGroup value={paymentMethod} onValueChange={setPaymentMethod} className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
                             <Label htmlFor="cash" className="cursor-pointer">
                                 <Card className={`flex flex-col items-center justify-center p-6 ${paymentMethod === 'Cash' ? 'border-primary ring-1 ring-primary' : ''} hover:border-primary hover:bg-muted transition-colors h-full`}>
                                     <RadioGroupItem value="Cash" id="cash" className="sr-only" />
@@ -82,6 +110,14 @@ export default function PaymentPage() {
                                     <Landmark className="h-8 w-8 mb-2" />
                                     <span className="font-semibold text-sm">{t('pos.bankTransfer')}</span>
                                     <span className="text-[10px] text-muted-foreground mt-1">{t('pos.bankTransferDescription')}</span>
+                                </Card>
+                            </Label>
+                            <Label htmlFor="split" className="cursor-pointer">
+                                <Card className={`flex flex-col items-center justify-center p-6 ${paymentMethod === 'Split' ? 'border-primary ring-1 ring-primary' : ''} hover:border-primary hover:bg-muted transition-colors h-full`}>
+                                    <RadioGroupItem value="Split" id="split" className="sr-only" />
+                                    <Split className="h-8 w-8 mb-2 text-orange-500" />
+                                    <span className="font-semibold text-sm">Split Tender</span>
+                                    <span className="text-[10px] text-muted-foreground mt-1">Cash + Transfer / Card</span>
                                 </Card>
                             </Label>
                             <Label htmlFor="invoice" className="cursor-pointer">
@@ -127,6 +163,96 @@ export default function PaymentPage() {
                                     )}
                                 </AlertDescription>
                             </Alert>
+                        )}
+                        {paymentMethod === 'Split' && (
+                            <div className="mt-6 p-5 rounded-xl border bg-card/60 shadow-sm space-y-4">
+                                <div className="flex items-center justify-between pb-3 border-b">
+                                    <div>
+                                        <h4 className="font-bold text-sm flex items-center gap-2">
+                                            <Split className="w-4 h-4 text-orange-500" />
+                                            Split Tender Allocation
+                                        </h4>
+                                        <p className="text-xs text-muted-foreground mt-0.5">
+                                            Enter the breakdown of payment methods for this sale.
+                                        </p>
+                                    </div>
+                                    <Badge variant="outline" className="text-xs font-mono font-bold">
+                                        Target: {currencySymbol}{total.toFixed(2)}
+                                    </Badge>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="split-cash" className="text-xs font-semibold flex items-center gap-1.5">
+                                            <Banknote className="w-3.5 h-3.5 text-emerald-600" /> Cash ({currencySymbol})
+                                        </Label>
+                                        <Input
+                                            id="split-cash"
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            placeholder="0.00"
+                                            value={splitCash || ''}
+                                            onChange={(e) => setSplitCash(Math.max(0, Number(e.target.value)))}
+                                            className="h-10 text-sm font-semibold"
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="split-transfer" className="text-xs font-semibold flex items-center gap-1.5">
+                                            <Landmark className="w-3.5 h-3.5 text-blue-600" /> Transfer ({currencySymbol})
+                                        </Label>
+                                        <Input
+                                            id="split-transfer"
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            placeholder="0.00"
+                                            value={splitTransfer || ''}
+                                            onChange={(e) => setSplitTransfer(Math.max(0, Number(e.target.value)))}
+                                            className="h-10 text-sm font-semibold"
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="split-card" className="text-xs font-semibold flex items-center gap-1.5">
+                                            <CreditCard className="w-3.5 h-3.5 text-purple-600" /> Card / POS ({currencySymbol})
+                                        </Label>
+                                        <Input
+                                            id="split-card"
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            placeholder="0.00"
+                                            value={splitCard || ''}
+                                            onChange={(e) => setSplitCard(Math.max(0, Number(e.target.value)))}
+                                            className="h-10 text-sm font-semibold"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="pt-3 border-t flex items-center justify-between text-xs">
+                                    <div className="flex items-center gap-4">
+                                        <span>Allocated: <strong>{currencySymbol}{((splitCash || 0) + (splitTransfer || 0) + (splitCard || 0)).toFixed(2)}</strong></span>
+                                        <span>Remaining: <strong className={Math.abs(total - ((splitCash || 0) + (splitTransfer || 0) + (splitCard || 0))) > 0.01 ? 'text-destructive' : 'text-emerald-600'}>
+                                            {currencySymbol}{(total - ((splitCash || 0) + (splitTransfer || 0) + (splitCard || 0))).toFixed(2)}
+                                        </strong></span>
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 text-xs"
+                                        onClick={() => {
+                                            // Auto-fill remainder to bank transfer if cash is partially filled
+                                            const remainder = Math.max(0, total - (splitCash || 0) - (splitCard || 0));
+                                            setSplitTransfer(remainder);
+                                        }}
+                                    >
+                                        Fill Remainder
+                                    </Button>
+                                </div>
+                            </div>
                         )}
                         {paymentMethod === 'Cash' && (
                             <div className="mt-6 p-4 rounded-lg border bg-card">

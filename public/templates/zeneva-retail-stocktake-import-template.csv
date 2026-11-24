@@ -1,0 +1,7 @@
+sku,product_name,category,base_unit,cost_price_ngn,selling_price_ngn,opening_stock,reorder_point,supplier_name,barcode_or_imei
+SUP-001,Peak Evaporated Milk 160g Tin,Supermarket - Dairy,Tin,780,950,144,48,FrieslandCampina Distributor,6151100010234
+SUP-002,Golden Penny Spaghetti 500g,Supermarket - Groceries,Pack,1120,1350,80,30,FMN Trade Fair Depot,6151100045120
+PHM-001,Amoxicillin 500mg Capsules (10s Blister),Pharmacy - Antibiotics,Blister,1450,2100,60,20,Emzor Wholesale Ikeja,NAFDAC-A4-0192-B2611
+PHM-002,Paracetamol 500mg Tablets (100s Box),Pharmacy - Analgesics,Box,1800,2600,35,12,Fidson Distribution Lagos,6154000011229
+GAD-001,Samsung Galaxy A15 128GB Black,Gadgets - Smartphones,Unit,198000,225000,4,2,Otigba Direct Supply,354892110483921
+GAD-002,Oraimo 20000mAh Fast Power Bank,Gadgets - Accessories,Unit,21500,28000,18,6,Alaba Accessories Hub,6941237190441

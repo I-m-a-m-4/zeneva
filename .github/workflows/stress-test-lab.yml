@@ -1,0 +1,56 @@
+name: Stress Test Lab
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    tags-ignore: ['v*']
+  pull_request:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  resilience:
+    name: Resilience (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Type-check lab harness
+        run: npm run test:chaos:types
+      - name: Native staging safety checks
+        run: npm run test:chaos:native
+      - name: Catalogue state regression checks
+        run: npm run test:catalog-state
+      - name: SQLite and emulator resilience
+        if: runner.os == 'Linux'
+        run: npm run test:chaos
+      - name: Windows SQLite resilience
+        if: runner.os == 'Windows'
+        run: npm run test:chaos:local
+      - name: Retain synthetic test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-test-lab-${{ matrix.os }}
+          path: .stress-test-lab/runs/*/report.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
