@@ -2,31 +2,55 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
+  browserSessionPersistence,
+  getAuth,
+  initializeAuth,
   GoogleAuthProvider,
   getAdditionalUserInfo,
   getRedirectResult,
   signInWithPopup,
   signInWithRedirect,
   signOut,
-  type UserCredential,
+  type Auth,
+  type User,
 } from 'firebase/auth';
-import { auth } from '@/firebase';
+import { firebaseConfig } from '@/firebase/config';
 import { AppConfig } from '@/lib/config';
-import { Loader2, AlertCircle, ArrowLeft, ExternalLink } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ExternalLink } from 'lucide-react';
 
+const BRIDGE_APP_NAME = 'zeneva-mobile-google-bridge';
 const STORAGE_KEY = 'zeneva_mobile_google_oauth_ctx';
 const ALLOWED_PROTOCOLS = new Set(['zeneva:', 'exp:', 'exps:']);
 
 type BridgeMode = 'login' | 'signup';
-type BridgePhase = 'init' | 'redirecting' | 'ready_for_manual' | 'completing' | 'done' | 'error';
+type BridgePhase = 'loading' | 'manual' | 'return_fallback' | 'error';
 
 interface StoredContext {
   redirectUri: string;
   mode: BridgeMode;
-  nonce: string;
+  sid: string;
   phase: 'redirecting';
   ts: number;
+}
+
+function getBridgeAuth(): Auth {
+  const existing = getApps().find((a) => a.name === BRIDGE_APP_NAME);
+  let app: FirebaseApp;
+  if (existing) {
+    app = existing;
+  } else {
+    app = initializeApp(firebaseConfig, BRIDGE_APP_NAME);
+  }
+
+  try {
+    return initializeAuth(app, {
+      persistence: browserSessionPersistence,
+    });
+  } catch {
+    return getAuth(app);
+  }
 }
 
 function validateRedirectUri(raw: string | null): string | null {
@@ -42,11 +66,26 @@ function validateRedirectUri(raw: string | null): string | null {
   }
 }
 
-function buildCallbackUrl(baseRedirectUri: string, params: Record<string, string>): string {
-  const url = new URL(baseRedirectUri);
-  for (const [k, v] of Object.entries(params)) {
-    url.searchParams.set(k, v);
-  }
+function buildFinishUrl(
+  redirectUri: string,
+  params: { sid?: string; error?: string; message?: string },
+): string {
+  const url = new URL('/api/auth/mobile-finish', window.location.origin);
+  url.searchParams.set('redirect_uri', redirectUri);
+  if (params.sid) url.searchParams.set('sid', params.sid);
+  if (params.error) url.searchParams.set('error', params.error);
+  if (params.message) url.searchParams.set('message', params.message);
+  return url.toString();
+}
+
+function buildDirectAppUrl(
+  redirectUri: string,
+  params: { sid?: string; error?: string; message?: string },
+): string {
+  const url = new URL(redirectUri);
+  if (params.sid) url.searchParams.set('sid', params.sid);
+  if (params.error) url.searchParams.set('error', params.error);
+  if (params.message) url.searchParams.set('message', params.message);
   return url.toString();
 }
 
@@ -56,7 +95,6 @@ function readStoredContext(): StoredContext | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredContext>;
     if (!parsed.redirectUri || !validateRedirectUri(parsed.redirectUri)) return null;
-    // Expire stale attempts after 10 minutes
     if (!parsed.ts || Date.now() - parsed.ts > 10 * 60 * 1000) {
       sessionStorage.removeItem(STORAGE_KEY);
       return null;
@@ -64,7 +102,7 @@ function readStoredContext(): StoredContext | null {
     return {
       redirectUri: parsed.redirectUri,
       mode: parsed.mode === 'signup' ? 'signup' : 'login',
-      nonce: typeof parsed.nonce === 'string' ? parsed.nonce : '',
+      sid: typeof parsed.sid === 'string' ? parsed.sid : '',
       phase: 'redirecting',
       ts: parsed.ts,
     };
@@ -81,97 +119,96 @@ function clearStoredContext() {
 
 function MobileGoogleAuthContent() {
   const searchParams = useSearchParams();
-  const [phase, setPhase] = useState<BridgePhase>('init');
-  const [statusMessage, setStatusMessage] = useState('Connecting to Google...');
+  const [phase, setPhase] = useState<BridgePhase>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [returnUrl, setReturnUrl] = useState<string | null>(null);
-  const [activeRedirectUri, setActiveRedirectUri] = useState<string | null>(null);
-  const [activeMode, setActiveMode] = useState<BridgeMode>('login');
+  const [fallbackAppUrl, setFallbackAppUrl] = useState<string | null>(null);
+  const [activeCtx, setActiveCtx] = useState<{
+    redirectUri: string;
+    mode: BridgeMode;
+    sid: string;
+  } | null>(null);
   const hasStartedRef = useRef(false);
 
-  const finishWithResult = useCallback(
-    async (result: UserCredential, redirectUri: string, mode: BridgeMode) => {
-      setPhase('completing');
-      setStatusMessage('Signing you into Zeneva...');
-      clearStoredContext();
+  const handoffToApp = useCallback(
+    (redirectUri: string, params: { sid?: string; error?: string; message?: string }) => {
+      const serverRedirectUrl = buildFinishUrl(redirectUri, params);
+      const directAppUrl = buildDirectAppUrl(redirectUri, params);
+      setFallbackAppUrl(directAppUrl);
 
-      const addlInfo = getAdditionalUserInfo(result);
-      const isNewUser = Boolean(addlInfo?.isNewUser);
+      // Navigate via same-origin HTTPS -> HTTP 302 Location: exp:// or zeneva://
+      // Chrome Custom Tabs & iOS ASWebAuthenticationSession intercept server 302s
+      // automatically without requiring an extra tap.
+      window.location.replace(serverRedirectUrl);
 
-      // Mirror desktop/web login rule: do not auto-create an account on the Login screen
-      if (mode === 'login' && isNewUser) {
-        await result.user.delete().catch(() => {});
-        await signOut(auth).catch(() => {});
-        const errCallback = buildCallbackUrl(redirectUri, {
-          error: 'account_not_found',
-          message: "It looks like you don't have an account. Please sign up first.",
-        });
-        setReturnUrl(errCallback);
-        setPhase('done');
-        window.location.replace(errCallback);
-        return;
-      }
-
-      const firebaseIdToken = await result.user.getIdToken(true);
-      const googleCred = GoogleAuthProvider.credentialFromResult(result);
-
-      let customToken = '';
-      try {
-        const res = await fetch('/api/auth/mobile-token', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${firebaseIdToken}`,
-          },
-          body: JSON.stringify({ idToken: firebaseIdToken }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data?.customToken === 'string') {
-            customToken = data.customToken;
-          }
-        }
-      } catch (err) {
-        console.warn('[mobile-google] Custom token exchange failed, checking credential fallback:', err);
-      }
-
-      // Sign out the temporary Custom Tabs web session so account switching stays clean
-      await signOut(auth).catch(() => {});
-
-      const payload: Record<string, string> = {
-        isNewUser: isNewUser ? 'true' : 'false',
-      };
-      if (customToken) {
-        payload.customToken = customToken;
-      } else if (googleCred?.idToken) {
-        payload.googleIdToken = googleCred.idToken;
-        if (googleCred.accessToken) {
-          payload.googleAccessToken = googleCred.accessToken;
-        }
-      } else {
-        throw new Error('Could not complete Google token handoff to the mobile app.');
-      }
-
-      const callbackUrl = buildCallbackUrl(redirectUri, payload);
-      setReturnUrl(callbackUrl);
-      setPhase('done');
-      window.location.replace(callbackUrl);
+      // Only if the OS/browser didn't switch back after 1.5s, reveal a clean one-tap button.
+      window.setTimeout(() => {
+        setPhase('return_fallback');
+      }, 1500);
     },
     [],
   );
 
-  const startGooglePopupOrRedirect = useCallback(
-    async (redirectUri: string, mode: BridgeMode, nonce: string, preferPopup: boolean) => {
+  const completeForUser = useCallback(
+    async (
+      bridgeAuth: Auth,
+      user: User,
+      isNewUser: boolean,
+      redirectUri: string,
+      mode: BridgeMode,
+      sid: string,
+    ) => {
+      clearStoredContext();
+
+      const firebaseIdToken = await user.getIdToken(true);
+      const res = await fetch('/api/auth/mobile-token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${firebaseIdToken}`,
+        },
+        body: JSON.stringify({
+          idToken: firebaseIdToken,
+          sid,
+          mode,
+          isNewUser,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      await signOut(bridgeAuth).catch(() => {});
+
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not verify your Google account.');
+      }
+
+      if (data?.error === 'account_not_found') {
+        handoffToApp(redirectUri, {
+          sid,
+          error: 'account_not_found',
+          message: data?.message || "It looks like you don't have an account. Please sign up first.",
+        });
+        return;
+      }
+
+      handoffToApp(redirectUri, { sid });
+    },
+    [handoffToApp],
+  );
+
+  const launchGoogle = useCallback(
+    async (redirectUri: string, mode: BridgeMode, sid: string, preferPopup: boolean) => {
+      const bridgeAuth = getBridgeAuth();
       setErrorMessage(null);
+
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
       if (preferPopup) {
         try {
-          setPhase('completing');
-          setStatusMessage('Waiting for Google account selection...');
-          const result = await signInWithPopup(auth, provider);
-          await finishWithResult(result, redirectUri, mode);
+          setPhase('loading');
+          const result = await signInWithPopup(bridgeAuth, provider);
+          const isNewUser = Boolean(getAdditionalUserInfo(result)?.isNewUser);
+          await completeForUser(bridgeAuth, result.user, isNewUser, redirectUri, mode, sid);
           return;
         } catch (err: any) {
           const code = err?.code || '';
@@ -180,11 +217,9 @@ function MobileGoogleAuthContent() {
             code === 'auth/cancelled-popup-request' ||
             code === 'auth/user-cancelled';
           if (cancelled) {
-            setPhase('ready_for_manual');
-            setStatusMessage('Sign in with your Google account to continue.');
+            setPhase('manual');
             return;
           }
-          // Fall through to redirect if popup is blocked or unsupported
           if (
             code !== 'auth/popup-blocked' &&
             code !== 'auth/operation-not-supported-in-this-environment' &&
@@ -201,18 +236,16 @@ function MobileGoogleAuthContent() {
         const ctx: StoredContext = {
           redirectUri,
           mode,
-          nonce,
+          sid,
           phase: 'redirecting',
           ts: Date.now(),
         };
         sessionStorage.setItem(STORAGE_KEY, JSON.stringify(ctx));
       } catch {}
 
-      setPhase('redirecting');
-      setStatusMessage('Redirecting to Google...');
-      await signInWithRedirect(auth, provider);
+      await signInWithRedirect(bridgeAuth, provider);
     },
-    [finishWithResult],
+    [completeForUser],
   );
 
   useEffect(() => {
@@ -221,55 +254,76 @@ function MobileGoogleAuthContent() {
 
     const queryRedirect = validateRedirectUri(searchParams.get('redirect_uri'));
     const queryMode: BridgeMode = searchParams.get('mode') === 'signup' ? 'signup' : 'login';
-    const queryNonce = searchParams.get('nonce') || '';
+    const querySid = (searchParams.get('sid') || searchParams.get('nonce') || '').trim();
     const stored = readStoredContext();
 
     const resolvedRedirect = queryRedirect || stored?.redirectUri || null;
     const resolvedMode: BridgeMode = queryRedirect ? queryMode : stored?.mode || queryMode;
-    const resolvedNonce = queryNonce || stored?.nonce || '';
+    const resolvedSid = querySid || stored?.sid || '';
 
     if (!resolvedRedirect) {
       setPhase('error');
-      setErrorMessage('Missing or invalid mobile redirect URI. Please return to the Zeneva app and try again.');
+      setErrorMessage('Invalid mobile redirect link. Please return to Zeneva and try again.');
       return;
     }
 
-    setActiveRedirectUri(resolvedRedirect);
-    setActiveMode(resolvedMode);
+    setActiveCtx({ redirectUri: resolvedRedirect, mode: resolvedMode, sid: resolvedSid });
 
-    // If a fresh attempt arrived from mobile with a new nonce, discard any stale
-    // `redirecting` state left behind by a previously cancelled Custom Tab.
-    const isFreshLaunch = Boolean(queryNonce && stored?.nonce && queryNonce !== stored.nonce);
+    // A fresh launch with a new sid supersedes any stale cancelled session
+    const isFreshLaunch = Boolean(querySid && stored?.sid && querySid !== stored.sid);
     if (isFreshLaunch) {
       clearStoredContext();
     }
 
     const run = async () => {
-      // Returning from Google OAuth redirect
+      const bridgeAuth = getBridgeAuth();
+
       if (!isFreshLaunch && stored && stored.phase === 'redirecting') {
-        setPhase('completing');
-        setStatusMessage('Verifying your Google account...');
         try {
-          const result = await getRedirectResult(auth);
+          const result = await getRedirectResult(bridgeAuth);
           if (result) {
-            await finishWithResult(result, resolvedRedirect, resolvedMode);
+            const isNewUser = Boolean(getAdditionalUserInfo(result)?.isNewUser);
+            await completeForUser(
+              bridgeAuth,
+              result.user,
+              isNewUser,
+              resolvedRedirect,
+              resolvedMode,
+              resolvedSid,
+            );
             return;
           }
-          // User backed out of Google or browser (e.g., iOS ITP) dropped redirect storage;
-          // present one-tap popup button so they can still complete immediately.
+
+          // Fallback: Chrome Android storage partitioning can make getRedirectResult return null
+          // even when Firebase Auth has already hydrated `bridgeAuth.currentUser`.
+          await bridgeAuth.authStateReady();
+          if (bridgeAuth.currentUser) {
+            await completeForUser(
+              bridgeAuth,
+              bridgeAuth.currentUser,
+              false,
+              resolvedRedirect,
+              resolvedMode,
+              resolvedSid,
+            );
+            return;
+          }
+
+          // User backed out or browser dropped redirect state — offer instant popup button
           clearStoredContext();
-          setPhase('ready_for_manual');
-          setStatusMessage('Tap below to continue with your Google account.');
+          setPhase('manual');
         } catch (err: any) {
           clearStoredContext();
           const code = err?.code || '';
-          const cancelled =
-            code === 'auth/redirect-cancelled-by-user' ||
-            code === 'auth/user-cancelled';
-          if (cancelled) {
-            const cancelUrl = buildCallbackUrl(resolvedRedirect, { error: 'cancelled' });
-            setReturnUrl(cancelUrl);
-            window.location.replace(cancelUrl);
+          if (code === 'auth/redirect-cancelled-by-user' || code === 'auth/user-cancelled') {
+            if (resolvedSid) {
+              fetch('/api/auth/mobile-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sid: resolvedSid, error: 'cancelled' }),
+              }).catch(() => {});
+            }
+            handoffToApp(resolvedRedirect, { sid: resolvedSid, error: 'cancelled' });
             return;
           }
           setPhase('error');
@@ -278,69 +332,71 @@ function MobileGoogleAuthContent() {
         return;
       }
 
-      // Fresh launch from Zeneva Mobile -> auto-redirect to Google
+      // Fresh launch: clear any leftover session on the isolated bridge instance and jump straight to Google
       try {
-        await startGooglePopupOrRedirect(resolvedRedirect, resolvedMode, resolvedNonce, false);
+        if (bridgeAuth.currentUser) {
+          await signOut(bridgeAuth).catch(() => {});
+        }
+        await launchGoogle(resolvedRedirect, resolvedMode, resolvedSid, false);
       } catch (err: any) {
         clearStoredContext();
-        setPhase('ready_for_manual');
         setErrorMessage(err?.message || null);
-        setStatusMessage('Tap below to continue with your Google account.');
+        setPhase('manual');
       }
     };
 
     run();
-  }, [searchParams, finishWithResult, startGooglePopupOrRedirect]);
+  }, [searchParams, completeForUser, launchGoogle, handoffToApp]);
 
   const handleCancel = () => {
     clearStoredContext();
-    if (activeRedirectUri) {
-      const cancelUrl = buildCallbackUrl(activeRedirectUri, { error: 'cancelled' });
-      window.location.replace(cancelUrl);
+    if (!activeCtx) return;
+    if (activeCtx.sid) {
+      fetch('/api/auth/mobile-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sid: activeCtx.sid, error: 'cancelled' }),
+      }).catch(() => {});
     }
+    handoffToApp(activeCtx.redirectUri, { sid: activeCtx.sid, error: 'cancelled' });
   };
 
+  // Minimal clean white transition (zero "Redirecting to something..." text!)
+  if (phase === 'loading') {
+    return (
+      <div className="min-h-[100dvh] w-full bg-white flex items-center justify-center">
+        <div
+          aria-label="Loading"
+          className="h-8 w-8 rounded-full border-[3px] border-slate-200 border-t-[#F47125] animate-spin"
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-[100dvh] w-full bg-[#131110] text-white flex items-center justify-center p-6 font-sans">
-      <div className="w-full max-w-sm rounded-2xl bg-[#1C1917] border border-white/10 p-7 text-center shadow-2xl space-y-5">
+    <div className="min-h-[100dvh] w-full bg-white text-slate-900 flex items-center justify-center p-6 font-sans">
+      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-7 text-center shadow-sm space-y-5">
         <div className="flex justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={AppConfig.logoUrl} alt="Zeneva" className="h-12 object-contain" />
+          <img src={AppConfig.logoUrl} alt="Zeneva" className="h-10 object-contain" />
         </div>
 
-        {(phase === 'init' || phase === 'redirecting' || phase === 'completing') && (
-          <div className="space-y-4 py-2">
-            <div className="flex justify-center">
-              <Loader2 className="h-9 w-9 animate-spin text-[#F47125]" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="text-lg font-semibold tracking-tight">{statusMessage}</h1>
-              <p className="text-xs text-white/60">
-                You will be returned to the Zeneva mobile app automatically.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {phase === 'ready_for_manual' && activeRedirectUri && (
+        {phase === 'manual' && activeCtx && (
           <div className="space-y-4">
-            <div className="space-y-1">
-              <h1 className="text-lg font-semibold tracking-tight">
-                {activeMode === 'signup' ? 'Create account with Google' : 'Sign in with Google'}
-              </h1>
-              <p className="text-xs text-white/65">{statusMessage}</p>
-            </div>
-
+            <h1 className="text-lg font-semibold tracking-tight">
+              {activeCtx.mode === 'signup' ? 'Continue with Google' : 'Sign in with Google'}
+            </h1>
             {errorMessage ? (
-              <div className="rounded-lg bg-red-500/15 border border-red-500/30 p-3 text-xs text-red-200 text-left">
+              <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-700 text-left">
                 {errorMessage}
               </div>
             ) : null}
-
             <button
               type="button"
-              onClick={() => startGooglePopupOrRedirect(activeRedirectUri, activeMode, '', true)}
-              className="w-full h-11 rounded-full bg-white text-black font-medium text-sm flex items-center justify-center gap-2.5 hover:bg-gray-100 active:scale-[0.98] transition"
+              onClick={() =>
+                launchGoogle(activeCtx.redirectUri, activeCtx.mode, activeCtx.sid, true)
+              }
+              className="w-full h-11 rounded-full bg-slate-900 text-white font-medium text-sm flex items-center justify-center gap-2.5 hover:bg-slate-800 active:scale-[0.98] transition"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#EA4335" d="M12 5.04c1.64 0 3.12.56 4.28 1.66l3.2-3.2C17.54 1.69 14.95.6 12 .6 7.41.6 3.45 3.23 1.54 7.06l3.73 2.9C6.15 7.22 8.83 5.04 12 5.04z" />
@@ -348,34 +404,28 @@ function MobileGoogleAuthContent() {
                 <path fill="#FBBC05" d="M5.27 14.94c-.24-.71-.37-1.47-.37-2.26 0-.79.14-1.55.37-2.26L1.54 7.52C.56 9.48 0 11.67 0 14c0 2.33.56 4.52 1.54 6.48l3.73-2.9z" />
                 <path fill="#34A853" d="M12 23.4c3.24 0 5.96-1.07 7.95-2.91l-3.72-2.89c-1.08.72-2.46 1.15-4.23 1.15-3.17 0-5.85-2.18-6.73-5.11l-3.73 2.9C3.45 20.77 7.41 23.4 12 23.4z" />
               </svg>
-              Continue with Google
+              Choose Google Account
             </button>
-
             <button
               type="button"
               onClick={handleCancel}
-              className="w-full h-10 rounded-full bg-white/10 text-white/80 text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-white/15 transition"
+              className="w-full h-10 rounded-full bg-slate-100 text-slate-600 text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-slate-200 transition"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Return to Zeneva
+              Back to Zeneva
             </button>
           </div>
         )}
 
-        {phase === 'done' && returnUrl && (
+        {phase === 'return_fallback' && fallbackAppUrl && (
           <div className="space-y-4">
-            <div className="space-y-1">
-              <h1 className="text-lg font-semibold tracking-tight">Signed in!</h1>
-              <p className="text-xs text-white/65">
-                Opening the Zeneva app. If it didn&apos;t switch automatically, tap below.
-              </p>
-            </div>
+            <h1 className="text-lg font-semibold tracking-tight">Signed in</h1>
             <a
-              href={returnUrl}
+              href={fallbackAppUrl}
               className="w-full h-11 rounded-full bg-[#F47125] text-white font-medium text-sm flex items-center justify-center gap-2 hover:bg-[#EA580C] transition"
             >
               <ExternalLink className="h-4 w-4" />
-              Return to Zeneva
+              Open Zeneva
             </a>
           </div>
         )}
@@ -383,32 +433,32 @@ function MobileGoogleAuthContent() {
         {phase === 'error' && (
           <div className="space-y-4">
             <div className="flex justify-center">
-              <AlertCircle className="h-9 w-9 text-red-400" />
+              <AlertCircle className="h-9 w-9 text-red-500" />
             </div>
             <div className="space-y-1">
               <h1 className="text-lg font-semibold tracking-tight">Google Sign-In Failed</h1>
-              <p className="text-xs text-white/70">{errorMessage}</p>
+              <p className="text-xs text-slate-500">{errorMessage}</p>
             </div>
-            <div className="space-y-2.5">
-              {activeRedirectUri ? (
+            {activeCtx ? (
+              <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={() => startGooglePopupOrRedirect(activeRedirectUri, activeMode, '', true)}
-                  className="w-full h-11 rounded-full bg-white text-black font-medium text-sm hover:bg-gray-100 transition"
+                  onClick={() =>
+                    launchGoogle(activeCtx.redirectUri, activeCtx.mode, activeCtx.sid, true)
+                  }
+                  className="w-full h-11 rounded-full bg-slate-900 text-white font-medium text-sm hover:bg-slate-800 transition"
                 >
                   Try Again
                 </button>
-              ) : null}
-              {activeRedirectUri ? (
                 <button
                   type="button"
                   onClick={handleCancel}
-                  className="w-full h-10 rounded-full bg-white/10 text-white/80 text-xs font-medium hover:bg-white/15 transition"
+                  className="w-full h-10 rounded-full bg-slate-100 text-slate-600 text-xs font-medium hover:bg-slate-200 transition"
                 >
                   Back to App
                 </button>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
         )}
       </div>
@@ -420,8 +470,8 @@ export default function MobileGoogleAuthPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-[100dvh] w-full bg-[#131110] text-white flex items-center justify-center p-6">
-          <Loader2 className="h-8 w-8 animate-spin text-[#F47125]" />
+        <div className="min-h-[100dvh] w-full bg-white flex items-center justify-center">
+          <div className="h-8 w-8 rounded-full border-[3px] border-slate-200 border-t-[#F47125] animate-spin" />
         </div>
       }
     >
