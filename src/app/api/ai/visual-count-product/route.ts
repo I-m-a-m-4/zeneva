@@ -1,15 +1,5 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import {
-  AI_CONFIG,
-  callOpenRouterDocumentJson,
-  extractJsonFromText,
-  getVisionModel,
-  hasGeminiKey,
-  hasGroqKey,
-  hasOpenRouterKey,
-} from '@/ai/provider';
-import { generateObject } from 'ai';
 
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -47,12 +37,14 @@ interface CountedItem {
 
 function stripDataUrlPrefix(img: string): { rawBase64: string; mimeType: string; dataUrl: string } {
   const trimmed = String(img || '').trim();
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/is.exec(trimmed);
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]*)$/i.exec(trimmed);
   if (match) {
+    const mime = match[1].toLowerCase();
+    const b64 = match[2].replace(/\s+/g, '');
     return {
-      mimeType: match[1].toLowerCase(),
-      rawBase64: match[2].replace(/\s+/g, ''),
-      dataUrl: `data:${match[1].toLowerCase()};base64,${match[2].replace(/\s+/g, '')}`,
+      mimeType: mime,
+      rawBase64: b64,
+      dataUrl: `data:${mime};base64,${b64}`,
     };
   }
   const clean = trimmed.replace(/\s+/g, '');
@@ -61,6 +53,30 @@ function stripDataUrlPrefix(img: string): { rawBase64: string; mimeType: string;
     rawBase64: clean,
     dataUrl: `data:image/jpeg;base64,${clean}`,
   };
+}
+
+function extractJsonFromText(raw: string): any {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) throw new Error('Empty model response');
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // continue
+  }
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  if (fenced && fenced[1]) {
+    try {
+      return JSON.parse(fenced[1].trim());
+    } catch {
+      // continue
+    }
+  }
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    return JSON.parse(trimmed.slice(start, end + 1));
+  }
+  throw new Error('Model did not return valid JSON.');
 }
 
 /**
@@ -88,7 +104,9 @@ function normalizeVisionBoxes(rawBoxes: any[], fallbackConf = 90): NormalizedBox
       h = (ymax - ymin) / scale;
       w = (xmax - xmin) / scale;
       label = typeof b.label === 'string' ? b.label : undefined;
-      if (typeof b.confidence === 'number') conf = b.confidence <= 1 ? Math.round(b.confidence * 100) : Math.round(b.confidence);
+      if (typeof b.confidence === 'number') {
+        conf = b.confidence <= 1 ? Math.round(b.confidence * 100) : Math.round(b.confidence);
+      }
     } else if (Array.isArray(b) && b.length === 4) {
       const [ymin, xmin, ymax, xmax] = b.map((n: any) => Number(n) || 0);
       const scale = Math.max(ymin, xmin, ymax, xmax) > 1.5 ? 1000 : 1;
@@ -108,7 +126,9 @@ function normalizeVisionBoxes(rawBoxes: any[], fallbackConf = 90): NormalizedBox
       w = rw / scale;
       h = rh / scale;
       label = typeof b.label === 'string' ? b.label : undefined;
-      if (typeof b.confidence === 'number') conf = b.confidence <= 1 ? Math.round(b.confidence * 100) : Math.round(b.confidence);
+      if (typeof b.confidence === 'number') {
+        conf = b.confidence <= 1 ? Math.round(b.confidence * 100) : Math.round(b.confidence);
+      }
     } else {
       continue;
     }
@@ -122,7 +142,6 @@ function normalizeVisionBoxes(rawBoxes: any[], fallbackConf = 90): NormalizedBox
     const clampedW = Math.max(0.03, Math.min(1 - clampedX, w));
     const clampedH = Math.max(0.03, Math.min(1 - clampedY, h));
 
-    // Drop full-frame artifacts (>94% of whole image)
     if (clampedW > 0.94 && clampedH > 0.94) continue;
 
     out.push({
@@ -138,11 +157,6 @@ function normalizeVisionBoxes(rawBoxes: any[], fallbackConf = 90): NormalizedBox
   return out;
 }
 
-/**
- * Parallel Roboflow spatial detector (optional helper with strict timeout).
- * Useful for grocery/packaged retail shelves to supply tight pixel boxes or
- * serve as an offline-billing fallback if LLM vision is unavailable.
- */
 async function tryRoboflowDetect(rawBase64: string): Promise<NormalizedBox[]> {
   const roboflowKey = process.env.ROBOFLOW_API_KEY?.trim();
   if (!roboflowKey) return [];
@@ -195,10 +209,87 @@ async function tryRoboflowDetect(rawBase64: string): Promise<NormalizedBox[]> {
   }
 }
 
-/**
- * Groq Vision fallback (`meta-llama/llama-4-scout-17b-16e-instruct`) for fast,
- * zero-cost multimodal counting when OpenRouter is unavailable or unconfigured.
- */
+async function tryOpenRouterVisionJson<T extends z.ZodTypeAny>(
+  prompt: string,
+  imageUrls: string[],
+  schema: T,
+): Promise<{ data: z.infer<T>; modelUsed: string } | null> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const customModel = process.env.OPENROUTER_VISION_MODEL?.trim();
+  const candidates: Array<{ modelId: string; isFree: boolean }> = [
+    ...(customModel
+      ? [{ modelId: customModel, isFree: customModel.endsWith(':free') || customModel === 'openrouter/free' }]
+      : []),
+    { modelId: 'google/gemini-2.5-flash-lite', isFree: false },
+    { modelId: 'openai/gpt-4o-mini', isFree: false },
+    { modelId: 'qwen/qwen3.8-27b:free', isFree: true },
+    { modelId: 'google/gemma-4-31b-it:free', isFree: true },
+    { modelId: 'openrouter/free', isFree: true },
+  ];
+
+  const contentParts: any[] = [{ type: 'text', text: prompt }];
+  for (const url of imageUrls) {
+    if (!url) continue;
+    contentParts.push({ type: 'image_url', image_url: { url } });
+  }
+
+  let skipPaid = false;
+  const seen = new Set<string>();
+
+  for (const cand of candidates) {
+    if (seen.has(cand.modelId)) continue;
+    seen.add(cand.modelId);
+    if (skipPaid && !cand.isFree) continue;
+
+    try {
+      const payload: Record<string, any> = {
+        model: cand.modelId,
+        temperature: 0.1,
+        max_tokens: 2000,
+        messages: [{ role: 'user', content: contentParts }],
+      };
+      if (!cand.isFree) {
+        payload.response_format = { type: 'json_object' };
+      }
+
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://zeneva.space',
+          'X-Title': 'Zeneva POS',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        if (res.status === 402) skipPaid = true;
+        continue;
+      }
+
+      const json = await res.json();
+      const rawContent = json?.choices?.[0]?.message?.content;
+      const textContent = Array.isArray(rawContent)
+        ? rawContent.map((p: any) => p?.text ?? '').join('\n')
+        : String(rawContent ?? '');
+      if (!textContent.trim()) continue;
+
+      const parsed = extractJsonFromText(textContent);
+      return {
+        data: schema.parse(parsed),
+        modelUsed: String(json?.model || cand.modelId),
+      };
+    } catch (err) {
+      console.warn(`[visual-count-product] OpenRouter ${cand.modelId} failed:`, err);
+    }
+  }
+
+  return null;
+}
+
 async function tryGroqVisionJson<T extends z.ZodTypeAny>(
   prompt: string,
   dataUrl: string,
@@ -207,42 +298,104 @@ async function tryGroqVisionJson<T extends z.ZodTypeAny>(
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const modelId = process.env.GROQ_VISION_MODEL?.trim() || AI_CONFIG.groq.defaultVisionModel;
+  const models = [
+    process.env.GROQ_VISION_MODEL?.trim(),
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+  ].filter(Boolean) as string[];
 
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: modelId,
-        temperature: 0.1,
-        max_tokens: 1800,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: dataUrl } },
-            ],
-          },
-        ],
-      }),
-    });
+  for (const modelId of models) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: modelId,
+          temperature: 0.1,
+          max_tokens: 1800,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+        }),
+      });
 
-    if (!res.ok) return null;
-    const json = await res.json();
-    const content = json?.choices?.[0]?.message?.content;
-    if (!content) return null;
-    const parsed = extractJsonFromText(String(content));
-    return { data: schema.parse(parsed), modelUsed: `groq/${modelId}` };
-  } catch (err) {
-    console.warn('[visual-count-product] Groq vision fallback failed:', err);
-    return null;
+      if (!res.ok) continue;
+      const json = await res.json();
+      const content = json?.choices?.[0]?.message?.content;
+      if (!content) continue;
+      const parsed = extractJsonFromText(String(content));
+      return { data: schema.parse(parsed), modelUsed: `groq/${modelId}` };
+    } catch (err) {
+      console.warn(`[visual-count-product] Groq ${modelId} failed:`, err);
+    }
   }
+
+  return null;
+}
+
+async function tryDirectGeminiVisionJson<T extends z.ZodTypeAny>(
+  prompt: string,
+  rawBase64: string,
+  mimeType: string,
+  schema: T,
+): Promise<{ data: z.infer<T>; modelUsed: string } | null> {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '').trim();
+  if (!apiKey) return null;
+
+  const models = [
+    process.env.GEMINI_VISION_MODEL?.trim(),
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+  ].filter(Boolean) as string[];
+
+  for (const modelId of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: rawBase64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        },
+      );
+
+      if (!res.ok) continue;
+      const json = await res.json();
+      const text = json?.candidates?.[0]?.content?.parts
+        ?.map((p: any) => p?.text ?? '')
+        .join('\n');
+      if (!text) continue;
+      const parsed = extractJsonFromText(text);
+      return { data: schema.parse(parsed), modelUsed: `gemini/${modelId}` };
+    } catch (err) {
+      console.warn(`[visual-count-product] Gemini ${modelId} failed:`, err);
+    }
+  }
+
+  return null;
 }
 
 const BoxInputSchema = z.union([
@@ -285,6 +438,31 @@ const ShelfMultiCountSchema = z.object({
     .default([]),
   boxes: z.array(BoxInputSchema).optional().default([]),
 });
+
+async function runVisionCascade<T extends z.ZodTypeAny>(
+  prompt: string,
+  imageUrls: string[],
+  rawBase64: string,
+  mimeType: string,
+  schema: T,
+): Promise<{ data: z.infer<T>; engineLabel: string } | null> {
+  const orRes = await tryOpenRouterVisionJson(prompt, imageUrls, schema);
+  if (orRes) {
+    return { data: orRes.data, engineLabel: `Zen Vision (${orRes.modelUsed.split('/').pop()})` };
+  }
+
+  const groqRes = await tryGroqVisionJson(prompt, imageUrls[0], schema);
+  if (groqRes) {
+    return { data: groqRes.data, engineLabel: `Zen Vision (${groqRes.modelUsed.split('/').pop()})` };
+  }
+
+  const gemRes = await tryDirectGeminiVisionJson(prompt, rawBase64, mimeType, schema);
+  if (gemRes) {
+    return { data: gemRes.data, engineLabel: `Zen Vision (${gemRes.modelUsed.split('/').pop()})` };
+  }
+
+  return null;
+}
 
 export async function POST(req: Request) {
   try {
@@ -330,79 +508,35 @@ export async function POST(req: Request) {
           : '';
 
       const shelfPrompt = `You are a precision retail inventory visual counter.
-Carefully inspect the entire photo (front rows, back rows, stacks, bottles, boxes, pouches, accessories, or any physical merchandise) and count EVERY visible sellable item.${catalogHint}
+Carefully inspect the entire photo (front rows, back rows, stacks, bottles, cans, boxes, pouches, accessories, or any physical merchandise) and count EVERY visible sellable item.${catalogHint}
 
 Rules:
 1. Group identical units under the same product name and give the exact integer count of visible units.
 2. For each visible individual unit (up to 40 units), provide its tight bounding box in "boxes" as { "box_2d": [ymin, xmin, ymax, xmax], "label": "product name" } on a 0 to 1000 normalized coordinate scale (0=top/left, 1000=bottom/right).
-3. If the photo is blank, blurry, or has no countable physical products, return items: [] and totalCount: 0.
+3. If the photo is blank or has no countable physical products, return items: [] and totalCount: 0.
 4. Return ONLY valid JSON matching:
 {
   "totalCount": number,
   "confidence": number,
   "explanation": "1 short sentence summarizing what you counted",
-  "items": [{ "name": string, "count": number, "matchedProductId": string | undefined, "confidence": number }],
+  "items": [{ "name": string, "count": number, "matchedProductId": string, "confidence": number }],
   "boxes": [{ "box_2d": [ymin, xmin, ymax, xmax], "label": string }]
 }`;
 
-      let aiData: z.infer<typeof ShelfMultiCountSchema> | null = null;
-      let engineLabel = 'Zen Vision AI';
+      const [visionRes, rfBoxes] = await Promise.all([
+        runVisionCascade(shelfPrompt, [dataUrl], rawBase64, mimeType, ShelfMultiCountSchema),
+        roboflowPromise,
+      ]);
 
-      if (hasOpenRouterKey()) {
-        try {
-          const orRes = await callOpenRouterDocumentJson({
-            prompt: shelfPrompt,
-            images: [{ base64: dataUrl, mimeType }],
-            schema: ShelfMultiCountSchema,
-            maxTokens: 2200,
-          });
-          aiData = orRes.data;
-          engineLabel = `Zen Vision (${orRes.modelUsed.split('/').pop()})`;
-        } catch (err) {
-          console.warn('[visual-count-product] OpenRouter shelf count failed:', err);
-        }
-      }
-
-      if (!aiData && hasGroqKey()) {
-        const groqRes = await tryGroqVisionJson(shelfPrompt, dataUrl, ShelfMultiCountSchema);
-        if (groqRes) {
-          aiData = groqRes.data;
-          engineLabel = `Zen Vision (${groqRes.modelUsed.split('/').pop()})`;
-        }
-      }
-
-      if (!aiData && hasGeminiKey()) {
-        try {
-          const model = getVisionModel();
-          const { object } = await generateObject({
-            model,
-            schema: ShelfMultiCountSchema,
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: shelfPrompt },
-                  { type: 'image', image: rawBase64 },
-                ],
-              },
-            ],
-          });
-          aiData = object;
-          engineLabel = 'Zen Vision (Gemini)';
-        } catch (err) {
-          console.warn('[visual-count-product] Gemini shelf count failed:', err);
-        }
-      }
-
-      const rfBoxes = await roboflowPromise;
-
-      if (aiData) {
+      if (visionRes) {
+        const aiData = visionRes.data;
+        let engineLabel = visionRes.engineLabel;
         const items: CountedItem[] = (aiData.items || [])
           .filter((it) => it.count > 0 && it.name.trim())
           .map((it) => ({
             name: it.name.trim(),
             count: it.count,
-            confidence: it.confidence ?? aiData!.confidence ?? 88,
+            confidence: it.confidence ?? aiData.confidence ?? 88,
             ...(it.matchedProductId ? { matchedProductId: it.matchedProductId } : {}),
           }));
         const sumItems = items.reduce((s, it) => s + it.count, 0);
@@ -414,14 +548,13 @@ Rules:
           engineLabel = `${engineLabel} + Roboflow`;
         }
 
-        // If AI unexpectedly saw 0 items but Roboflow detected clear retail boxes, surface Roboflow fallback
         if (totalCount === 0 && rfBoxes.length > 0) {
           return NextResponse.json(
             {
               result: {
                 count: rfBoxes.length,
                 confidence: 78,
-                explanation: `Detected ${rfBoxes.length} physical item${rfBoxes.length === 1 ? '' : 's'} on shelf via Roboflow spatial detector. Review labels below.`,
+                explanation: `Detected ${rfBoxes.length} physical item${rfBoxes.length === 1 ? '' : 's'} on shelf via Roboflow spatial detector.`,
                 boxes: rfBoxes,
                 items: [{ name: 'Detected Shelf Item', count: rfBoxes.length, confidence: 78 }],
                 engine: 'Roboflow Spatial Fallback',
@@ -482,16 +615,14 @@ Rules:
     }
 
     // ── MODE B: Specific Product Visual Counter ──────────────────────────────
-    const imagesForAi: { base64: string; mimeType?: string }[] = [
-      { base64: dataUrl, mimeType },
-    ];
+    const imageUrls: string[] = [dataUrl];
     const hasRefImage =
       typeof productImage === 'string' &&
       (productImage.startsWith('http://') ||
         productImage.startsWith('https://') ||
         productImage.startsWith('data:image/'));
     if (hasRefImage) {
-      imagesForAi.push({ base64: productImage! });
+      imageUrls.push(productImage!);
     }
 
     const singlePrompt = `You are a precision retail visual inventory counter.
@@ -502,9 +633,9 @@ Target product to count: "${cleanName}"
 Instructions:
 1. Count EVERY visible physical unit of "${cleanName}" in Image 1 (check front row, behind items, stacked units, and angled units).
 2. Ignore unrelated products, empty background, hands, price tags, and shelves.
-3. If the user is pointing the camera at a group of generic physical units matching the target category/name (even if labels are partially turned), count every visible unit carefully.
+3. If the user is pointing the camera at a group of physical units matching the target category/name (even if labels are partially turned), count every visible unit carefully.
 4. For EACH counted unit (up to 45 units), output its bounding box in "boxes" as { "box_2d": [ymin, xmin, ymax, xmax], "confidence": 0-100 } where coordinates are integers from 0 to 1000 (0=top/left, 1000=bottom/right).
-5. Make sure "count" equals the true number of visible units you see (do not undercount or stop early).
+5. Make sure "count" equals the true number of visible units you see.
 
 Return ONLY valid JSON:
 {
@@ -514,62 +645,17 @@ Return ONLY valid JSON:
   "boxes": [{ "box_2d": [ymin, xmin, ymax, xmax], "confidence": number }]
 }`;
 
-    let aiResult: z.infer<typeof SingleProductCountSchema> | null = null;
-    let engineLabel = 'Zen Vision AI';
+    const [visionRes, rfBoxes] = await Promise.all([
+      runVisionCascade(singlePrompt, imageUrls, rawBase64, mimeType, SingleProductCountSchema),
+      roboflowPromise,
+    ]);
 
-    if (hasOpenRouterKey()) {
-      try {
-        const orRes = await callOpenRouterDocumentJson({
-          prompt: singlePrompt,
-          images: imagesForAi,
-          schema: SingleProductCountSchema,
-          maxTokens: 2000,
-        });
-        aiResult = orRes.data;
-        engineLabel = `Zen Vision (${orRes.modelUsed.split('/').pop()})`;
-      } catch (err) {
-        console.warn('[visual-count-product] OpenRouter single count failed:', err);
-      }
-    }
-
-    if (!aiResult && hasGroqKey()) {
-      const groqRes = await tryGroqVisionJson(singlePrompt, dataUrl, SingleProductCountSchema);
-      if (groqRes) {
-        aiResult = groqRes.data;
-        engineLabel = `Zen Vision (${groqRes.modelUsed.split('/').pop()})`;
-      }
-    }
-
-    if (!aiResult && hasGeminiKey()) {
-      try {
-        const model = getVisionModel();
-        const { object } = await generateObject({
-          model,
-          schema: SingleProductCountSchema,
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: singlePrompt },
-                { type: 'image', image: rawBase64 },
-              ],
-            },
-          ],
-        });
-        aiResult = object;
-        engineLabel = 'Zen Vision (Gemini)';
-      } catch (err) {
-        console.warn('[visual-count-product] Gemini single count failed:', err);
-      }
-    }
-
-    const rfBoxes = await roboflowPromise;
-
-    if (aiResult) {
+    if (visionRes) {
+      const aiResult = visionRes.data;
+      let engineLabel = visionRes.engineLabel;
       let boxes = normalizeVisionBoxes(aiResult.boxes || [], aiResult.confidence ?? 90);
       const aiCount = Math.max(0, Math.round(aiResult.count));
 
-      // If AI counted items accurately but omitted boxes, fuse Roboflow's tight pixel boxes when counts agree closely
       if (boxes.length === 0 && aiCount > 0 && rfBoxes.length > 0) {
         const diff = Math.abs(rfBoxes.length - aiCount);
         if (diff <= Math.max(2, Math.ceil(aiCount * 0.35))) {
@@ -578,7 +664,6 @@ Return ONLY valid JSON:
         }
       }
 
-      // If AI returned more boxes than count or vice versa, trust explicit count unless boxes clearly enumerate them
       const finalCount = aiCount > 0 ? aiCount : boxes.length;
 
       return NextResponse.json(
@@ -599,7 +684,6 @@ Return ONLY valid JSON:
       );
     }
 
-    // Final fallback: Roboflow if all LLM vision providers failed
     if (rfBoxes.length > 0) {
       return NextResponse.json(
         {
