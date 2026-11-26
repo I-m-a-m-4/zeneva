@@ -4,6 +4,7 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react
 import { useSearchParams } from 'next/navigation';
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
+  browserPopupRedirectResolver,
   browserSessionPersistence,
   getAuth,
   initializeAuth,
@@ -47,6 +48,7 @@ function getBridgeAuth(): Auth {
   try {
     return initializeAuth(app, {
       persistence: browserSessionPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
     return getAuth(app);
@@ -206,7 +208,7 @@ function MobileGoogleAuthContent() {
       if (preferPopup) {
         try {
           setPhase('loading');
-          const result = await signInWithPopup(bridgeAuth, provider);
+          const result = await signInWithPopup(bridgeAuth, provider, browserPopupRedirectResolver);
           const isNewUser = Boolean(getAdditionalUserInfo(result)?.isNewUser);
           await completeForUser(bridgeAuth, result.user, isNewUser, redirectUri, mode, sid);
           return;
@@ -243,7 +245,7 @@ function MobileGoogleAuthContent() {
         sessionStorage.setItem(STORAGE_KEY, JSON.stringify(ctx));
       } catch {}
 
-      await signInWithRedirect(bridgeAuth, provider);
+      await signInWithRedirect(bridgeAuth, provider, browserPopupRedirectResolver);
     },
     [completeForUser],
   );
@@ -280,7 +282,7 @@ function MobileGoogleAuthContent() {
 
       if (!isFreshLaunch && stored && stored.phase === 'redirecting') {
         try {
-          const result = await getRedirectResult(bridgeAuth);
+          const result = await getRedirectResult(bridgeAuth, browserPopupRedirectResolver);
           if (result) {
             const isNewUser = Boolean(getAdditionalUserInfo(result)?.isNewUser);
             await completeForUser(
