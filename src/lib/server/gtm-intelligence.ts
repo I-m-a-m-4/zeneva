@@ -2086,8 +2086,10 @@ const GENERIC_NON_HUMAN_FIRST_NAMES = new Set([
 ]);
 
 /**
- * Finds the real human Founder / Owner / Managing Director / Superintendent Pharmacist name
- * for a company via public LinkedIn & leadership web snippets (used for $0 M365 CEO email permutation!).
+ * Multi-Source Executive Finder (Amplemarket Emulation at $0):
+ * 1) Public LinkedIn Founder / MD / CEO / Owner / Superintendent Pharmacist profiles
+ * 2) Public Web / Press / About-Us leadership snippets parsed via Cerebras + Groq (zero hallucination)
+ * Used to upgrade generic `info@` M365 stores into direct `first@domain` Boss emails for $0!
  */
 export async function discoverFounderNameForCompany(
   company: string,
@@ -2098,22 +2100,29 @@ export async function discoverFounderNameForCompany(
   const cleanDom = String(domain || '').replace(/^www\./i, '').toLowerCase();
   if (!cleanComp || cleanComp.length < 3) return null;
 
-  trackCampaignApiUsage(campaignId || 'founder_finder', 'keenable', 2).catch(() => {});
-  // Empirically proven clean Keenable LinkedIn queries (no heavy nested Boolean!)
-  const [liHits, ceoHits] = await Promise.all([
+  trackCampaignApiUsage(campaignId || 'founder_finder', 'keenable', 3).catch(() => {});
+  // 3 Clean Natural Keenable Queries IN PARALLEL (LinkedIn Founder + LinkedIn MD/CEO + Web Leadership Press)
+  const [liHits, ceoHits, webLeadershipHits] = await Promise.all([
     searchKeenable(`linkedin founder "${cleanComp}"`, 5),
-    searchKeenable(`linkedin CEO OR director "${cleanComp}"`, 5),
+    searchKeenable(`linkedin "managing director" OR CEO OR owner "${cleanComp}"`, 5),
+    searchKeenable(`"${cleanComp}" founder OR "managing director" OR "chief executive" OR "superintendent pharmacist"`, 5),
   ]);
 
-  const compWord = cleanComp.toLowerCase().split(/\s+/).find((w) => w.length >= 4 && !/^(?:pharmacy|supermarket|group|limited|store|clinic)$/.test(w)) || cleanComp.toLowerCase().split(/\s+/)[0] || '';
+  const compWord =
+    cleanComp
+      .toLowerCase()
+      .split(/\s+/)
+      .find((w) => w.length >= 4 && !/^(?:pharmacy|supermarket|group|limited|store|clinic|stores|nigeria|global|international|enterprise|enterprises|ventures|academy|school)$/.test(w)) ||
+    cleanComp.toLowerCase().split(/\s+/)[0] ||
+    '';
   const domRoot = cleanDom.split('.')[0] || '';
 
+  // PASS 1: Deterministic LinkedIn `/in/` Profile Parser (fastest, highest precision)
   for (const hit of [...liHits, ...ceoHits]) {
     if (!/linkedin\.com\/in\//i.test(hit.url)) continue;
     const titleClean = stripMarkdownNoise(hit.title)
-      .replace(/^(?:Dr\.?|Pharm\.?|Chief|Engr\.?|Alhaji|Alhaja|Mrs?\.?|Ms\.?|Prof\.?|Barr\.?)\s+/i, '')
+      .replace(/^(?:Dr\.?|Pharm\.?|Chief|Engr\.?|Alhaji|Alhaja|Mrs?\.?|Ms\.?|Prof\.?|Barr\.?|Pastor|Rev\.?)\s+/i, '')
       .trim();
-    // Match both "First Last - Role | LinkedIn" AND clean Keenable "First Last" titles!
     const m = titleClean.match(/^([A-Z][a-z]{1,18})\s+([A-Z][a-z'\-]{1,22})(?:\s+[A-Z][a-z'\-]{1,18})?(?:\s*[-–—|]\s*(.+?))?$/);
     if (!m) continue;
     const firstName = m[1].trim();
@@ -2138,9 +2147,50 @@ export async function discoverFounderNameForCompany(
       firstName,
       lastName,
       fullName: `${firstName} ${lastName}`,
-      role: roleMatch ? roleMatch[1] : 'Leadership / Director',
+      role: roleMatch ? roleMatch[1] : 'Managing Director / Leadership',
     };
   }
+
+  // PASS 2: Extract real Founder / MD / CEO from Web / Press / Leadership snippets via Cerebras + Groq (strict zero-hallucination!)
+  const evidenceSnippets = [...webLeadershipHits, ...liHits, ...ceoHits]
+    .filter((h) => {
+      const c = `${h.title} ${h.snippet}`.toLowerCase();
+      return (compWord.length >= 3 && c.includes(compWord)) || (domRoot.length >= 4 && c.includes(domRoot));
+    })
+    .slice(0, 5)
+    .map((h) => `${stripMarkdownNoise(h.title)}: ${stripMarkdownNoise(h.snippet).slice(0, 220)}`)
+    .join('\n');
+
+  if (evidenceSnippets.length >= 40) {
+    const llm = await fastJsonCompletion<{ firstName?: string | null; lastName?: string | null; role?: string | null }>({
+      system:
+        'Extract the REAL human Founder, Owner, CEO, Managing Director, or Superintendent Pharmacist explicitly named in the evidence for this exact company. NEVER guess or invent a name! If no specific person is clearly named as leader of this company, return {"firstName":null,"lastName":null,"role":null}. Strip titles like Dr./Pharm./Chief/Alhaji. Return JSON only.',
+      user: `Company: ${cleanComp} (${cleanDom})\n\nEvidence:\n${evidenceSnippets}`,
+      temperature: 0.0,
+      maxTokens: 100,
+      timeoutMs: 4500,
+      campaignId: campaignId || 'founder_finder',
+    });
+    const fn = String(llm.parsed?.firstName || '').replace(/[^a-zA-Z'\-]/g, '').trim();
+    const ln = String(llm.parsed?.lastName || '').replace(/[^a-zA-Z'\-]/g, '').trim();
+    if (
+      llm.ok &&
+      fn.length >= 2 &&
+      ln.length >= 2 &&
+      !GENERIC_NON_HUMAN_FIRST_NAMES.has(fn.toLowerCase()) &&
+      !GENERIC_NON_HUMAN_FIRST_NAMES.has(ln.toLowerCase()) &&
+      evidenceSnippets.toLowerCase().includes(fn.toLowerCase()) &&
+      evidenceSnippets.toLowerCase().includes(ln.toLowerCase())
+    ) {
+      return {
+        firstName: fn,
+        lastName: ln,
+        fullName: `${fn} ${ln}`,
+        role: String(llm.parsed?.role || 'Founder / Managing Director').slice(0, 48),
+      };
+    }
+  }
+
   return null;
 }
 

@@ -416,11 +416,6 @@ service cloud.firestore {
       }
     }
 
-    match /error_logs/{logId} {
-      allow create: if true;
-      allow read, update, delete: if isSuperAdmin();
-    }
-
     // Invitations carry a businessId that grants tenant membership on accept,
     // so they are read by token, not listed to the world.
     match /invitations/{invitationId} {
@@ -453,8 +448,18 @@ service cloud.firestore {
 
     match /branches/{branchId} {
       allow get, list: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || isRequestingUserMemberOf(resource.data.businessId)));
-      allow create, update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() && isRequestingUserMemberOf(request.resource.data.businessId));
-      allow delete: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserMemberOf(resource.data.businessId));
+      allow create: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
+                      isRequestingUserMemberOf(request.resource.data.businessId) &&
+                      (isRequestingUserManager() || branchId == request.resource.data.businessId));
+      allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
+                      isRequestingUserMemberOf(resource.data.businessId) &&
+                      fieldsUnchanged(['businessId'].toSet()) &&
+                      (isRequestingUserManager() ||
+                       (branchId == resource.data.businessId &&
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'address']))));
+      allow delete: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
+                      isRequestingUserManager() &&
+                      isRequestingUserMemberOf(resource.data.businessId));
     }
 
     match /products/{productId} {
@@ -490,11 +495,9 @@ service cloud.firestore {
                       isRequestingUserStaff() &&
                       isRequestingUserMemberOf(request.resource.data.get('businessId', null)) &&
                       isSubscriptionActive(request.resource.data.get('businessId', null)));
-      allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
-                      isRequestingUserStaff() &&
-                      isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
-                      isSubscriptionActive(resource.data.get('businessId', null)) &&
-                      fieldsUnchanged(['businessId'].toSet()));
+      // Stock ledger entries are append-only so staff cannot rewrite shrinkage
+      // or theft history after the fact.
+      allow update: if isSuperAdmin();
       allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
                       isRequestingUserManager() &&
                       isRequestingUserMemberOf(resource.data.get('businessId', null)))));
@@ -554,8 +557,9 @@ service cloud.firestore {
       allow create: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(request.resource.data.get('businessId', null)));
       allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
-                      isRequestingUserMemberOf(resource.data.get('businessId', null)));
-      allow delete: if isSuperAdmin() || (isUserAuthenticated() &&
+                      isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
+                      fieldsUnchanged(['businessId'].toSet()));
+      allow delete: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(resource.data.get('businessId', null)));
     }
 
@@ -564,8 +568,9 @@ service cloud.firestore {
       allow create: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(request.resource.data.get('businessId', null)));
       allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
-                      isRequestingUserMemberOf(resource.data.get('businessId', null)));
-      allow delete: if isSuperAdmin() || (isUserAuthenticated() &&
+                      isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
+                      fieldsUnchanged(['businessId'].toSet()));
+      allow delete: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(resource.data.get('businessId', null)));
     }
 
@@ -574,14 +579,10 @@ service cloud.firestore {
       allow create: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(request.resource.data.get('businessId', null)));
       allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
+                      isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
+                      fieldsUnchanged(['businessId'].toSet()));
+      allow delete: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(resource.data.get('businessId', null)));
-      allow delete: if isSuperAdmin() || (isUserAuthenticated() &&
-                      isRequestingUserMemberOf(resource.data.get('businessId', null)));
-    }
-
-    match /ai_sessions/{sessionId} {
-      allow read, update, delete: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserMemberOf(resource.data.get('businessId', 'none')));
-      allow create: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserMemberOf(request.resource.data.get('businessId', 'none')));
     }
 
     match /admin_analytics/{docId} {
@@ -712,9 +713,12 @@ service cloud.firestore {
       allow update, delete: if isSuperAdmin();
     }
 
+    // Collection-group read for Super Admin global audit explorer.
+    // Deliberately NO `allow create` here: Firestore evaluates overlapping match
+    // blocks with OR, so an unscoped create here would bypass the tenant check
+    // on `/businessInstances/{businessId}/auditLogs/{logId}` above.
     match /{path=**}/auditLogs/{logId} {
       allow read, list: if isSuperAdmin();
-      allow create: if isUserAuthenticated();
     }
 
     match /follow_up_logs/{logId} {
@@ -732,16 +736,33 @@ service cloud.firestore {
       allow read, update, delete: if isSuperAdmin();
     }
 
-    // Zen AI conversational chat sessions
+    // Zen AI conversational chat sessions — strictly scoped to BOTH the owning
+    // user AND their current active business membership so departed staff lose
+    // access immediately and cannot re-parent sessions across tenants.
+    // `list` uses direct field comparisons so Cloud Firestore's static query
+    // validator accepts `where('businessId', '==', ...) && where('userId', '==', ...)`.
     match /ai_sessions/{sessionId} {
-      allow get, list: if isSuperAdmin() ||
-                          (isUserAuthenticated() && resource.data.get('userId', 'none') == request.auth.uid);
+      allow get: if isSuperAdmin() ||
+                    (isUserAuthenticated() &&
+                     resource.data.get('userId', 'none') == request.auth.uid &&
+                     isRequestingUserMemberOf(resource.data.get('businessId', 'none')));
+      allow list: if isSuperAdmin() ||
+                     (isUserAuthenticated() &&
+                      resource.data.userId == request.auth.uid &&
+                      resource.data.businessId == getCurrentUserBusinessId());
       allow create: if isSuperAdmin() ||
-                       (isUserAuthenticated() && request.resource.data.get('userId', 'none') == request.auth.uid);
+                       (isUserAuthenticated() && isNotSuspended() &&
+                        request.resource.data.get('userId', 'none') == request.auth.uid &&
+                        isRequestingUserMemberOf(request.resource.data.get('businessId', 'none')));
       allow update: if isSuperAdmin() ||
-                       (isUserAuthenticated() && resource.data.get('userId', 'none') == request.auth.uid);
+                       (isUserAuthenticated() && isNotSuspended() &&
+                        resource.data.get('userId', 'none') == request.auth.uid &&
+                        isRequestingUserMemberOf(resource.data.get('businessId', 'none')) &&
+                        fieldsUnchanged(['businessId', 'userId'].toSet()));
       allow delete: if isSuperAdmin() ||
-                       (isUserAuthenticated() && resource.data.get('userId', 'none') == request.auth.uid);
+                       (isUserAuthenticated() && isNotSuspended() &&
+                        resource.data.get('userId', 'none') == request.auth.uid &&
+                        isRequestingUserMemberOf(resource.data.get('businessId', 'none')));
     }
   }
 }

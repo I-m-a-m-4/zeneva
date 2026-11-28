@@ -1,5 +1,11 @@
 import { adminFirestore } from '@/firebase/admin';
-import { CANONICAL_CAMPAIGNS, DAILY_OUTREACH_CAP, isBlockedDirectoryOrNewsDomain } from './zengtm-campaigns';
+import {
+  CANONICAL_CAMPAIGNS,
+  DAILY_OUTREACH_CAP,
+  isBlockedDirectoryOrNewsDomain,
+  loadCampaignLeadsCached,
+  loadSentOutreachCached,
+} from './zengtm-campaigns';
 import { listSafeSenderInboxes } from './sender-pool';
 
 export interface DailyOutreachPoint {
@@ -126,35 +132,10 @@ export async function getZenGtmAnalytics(): Promise<ZenGtmAnalyticsSnapshot> {
     });
   }
 
-  const [outreachSnap, leadsSnap, cacheCountAgg, senders] = await Promise.all([
-    adminFirestore
-      ? adminFirestore
-          .collection('admin_outreach_emails')
-          .select(
-            'leadEmail',
-            'to',
-            'campaignId',
-            'offerVariant',
-            'offerName',
-            'sentAt',
-            'followUpStep',
-            'followUpStatus',
-            'replied',
-            'repliedAt',
-            'replySentiment',
-            'bounced',
-            'status',
-          )
-          .get()
-          .catch(() => null)
-      : Promise.resolve(null),
-    adminFirestore
-      ? adminFirestore
-          .collection('admin_autogtm_leads')
-          .select('campaignId', 'archivedReason', 'domain', 'url', 'company', 'email', 'bounced', 'verification', 'sentStatus')
-          .get()
-          .catch(() => null)
-      : Promise.resolve(null),
+  // Reuse Upstash-cached per-campaign leads & sent outreach history (0 Firestore full-collection scans!)
+  const [sentRecords, perCampaignLeads, cacheCountAgg, senders] = await Promise.all([
+    loadSentOutreachCached(false).catch(() => []),
+    Promise.all(CANONICAL_CAMPAIGNS.map((c) => loadCampaignLeadsCached(c.id, false).catch(() => []))),
     adminFirestore
       ? adminFirestore.collection('admin_email_verification_cache').count().get().catch(() => null)
       : Promise.resolve(null),
@@ -181,71 +162,68 @@ export async function getZenGtmAnalytics(): Promise<ZenGtmAnalyticsSnapshot> {
   const sentByCamp = new Map<string, { sent: number; replies: number; bounces: number }>();
   const offerStats = new Map<string, { variant: string; name: string; sent: number; replies: number }>();
 
-  if (outreachSnap) {
-    outreachSnap.forEach((doc: any) => {
-      const d = doc.data();
-      totalDispatched++;
-      const em = String(d.leadEmail || d.to || '').toLowerCase().trim();
-      if (em) uniqueRecipients.add(em);
+  for (const d of sentRecords) {
+    totalDispatched++;
+    const em = String(d.leadEmail || d.to || '').toLowerCase().trim();
+    if (em) uniqueRecipients.add(em);
 
-      const sentAt = typeof d.sentAt === 'string' ? d.sentAt : '';
-      const dateKey = sentAt.slice(0, 10);
-      const sentMs = sentAt ? Date.parse(sentAt) : 0;
-      if (sentAt && (!lastSentAt || sentAt > lastSentAt)) lastSentAt = sentAt;
-      if (dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) activeDatesAllTime.add(dateKey);
+    const sentAt = typeof d.sentAt === 'string' ? d.sentAt : '';
+    const dateKey = sentAt.slice(0, 10);
+    const sentMs = sentAt ? Date.parse(sentAt) : 0;
+    if (sentAt && (!lastSentAt || sentAt > lastSentAt)) lastSentAt = sentAt;
+    if (dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) activeDatesAllTime.add(dateKey);
 
-      const step = Number(d.followUpStep || 0);
-      if (step > 0) followUpsTotal++;
-      else day0Total++;
+    const step = Number(d.followUpStep || 0);
+    if (step > 0) followUpsTotal++;
+    else day0Total++;
 
-      if (dateKey === todayKey) sentToday++;
-      if (sentMs >= ms7dAgo) sentLast7d++;
-      if (sentMs >= ms30dAgo) sentLast30d++;
+    if (dateKey === todayKey) sentToday++;
+    if (sentMs >= ms7dAgo) sentLast7d++;
+    if (sentMs >= ms30dAgo) sentLast30d++;
 
-      const isBounced = d.bounced === true || d.status === 'bounced';
-      const isReplied = d.replied === true;
+    const isBounced = d.bounced === true || d.status === 'bounced';
+    const isReplied = d.replied === true;
 
-      if (isBounced) totalBounces++;
-      if (isReplied) {
-        totalReplies++;
-        const sent = String(d.replySentiment || 'neutral');
-        if (sent === 'hot') hotReplies++;
-        else if (sent === 'objection') objectionReplies++;
-        else if (sent === 'ooo') oooReplies++;
-        else if (sent === 'unsubscribe') unsubReplies++;
-      } else if (!isBounced && step < 2 && d.followUpStatus === 'scheduled') {
-        followUpsScheduled++;
-      }
+    if (isBounced) totalBounces++;
+    if (isReplied) {
+      totalReplies++;
+      const sent = String(d.replySentiment || 'neutral');
+      if (sent === 'hot') hotReplies++;
+      else if (sent === 'objection') objectionReplies++;
+      else if (sent === 'ooo') oooReplies++;
+      else if (sent === 'unsubscribe') unsubReplies++;
+    } else if (!isBounced && step < 2 && d.followUpStatus === 'scheduled') {
+      followUpsScheduled++;
+    }
 
-      const bucket = dayBuckets.get(dateKey);
-      if (bucket) {
-        bucket.totalSent++;
-        bucket.outreached = true;
-        if (step > 0) bucket.followUpSent++;
-        else bucket.day0Sent++;
-        if (isReplied) bucket.replies++;
-        if (isBounced) bucket.bounces++;
-      }
+    const bucket = dayBuckets.get(dateKey);
+    if (bucket) {
+      bucket.totalSent++;
+      bucket.outreached = true;
+      if (step > 0) bucket.followUpSent++;
+      else bucket.day0Sent++;
+      if (isReplied) bucket.replies++;
+      if (isBounced) bucket.bounces++;
+    }
 
-      const cId = d.campaignId || 'unassigned';
-      const cStat = sentByCamp.get(cId) || { sent: 0, replies: 0, bounces: 0 };
-      cStat.sent++;
-      if (isReplied) cStat.replies++;
-      if (isBounced) cStat.bounces++;
-      sentByCamp.set(cId, cStat);
+    const cId = d.campaignId || 'unassigned';
+    const cStat = sentByCamp.get(cId) || { sent: 0, replies: 0, bounces: 0 };
+    cStat.sent++;
+    if (isReplied) cStat.replies++;
+    if (isBounced) cStat.bounces++;
+    sentByCamp.set(cId, cStat);
 
-      const variant = d.offerVariant || 'Standard';
-      const offerKey = `${variant}::${d.offerName || variant}`;
-      const oStat = offerStats.get(offerKey) || {
-        variant,
-        name: d.offerName || (variant === 'Standard' ? 'Standard Pitch' : `Offer ${variant}`),
-        sent: 0,
-        replies: 0,
-      };
-      oStat.sent++;
-      if (isReplied) oStat.replies++;
-      offerStats.set(offerKey, oStat);
-    });
+    const variant = d.offerVariant || 'Standard';
+    const offerKey = `${variant}::${d.offerName || variant}`;
+    const oStat = offerStats.get(offerKey) || {
+      variant,
+      name: d.offerName || (variant === 'Standard' ? 'Standard Pitch' : `Offer ${variant}`),
+      sent: 0,
+      replies: 0,
+    };
+    oStat.sent++;
+    if (isReplied) oStat.replies++;
+    offerStats.set(offerKey, oStat);
   }
 
   // Calculate consecutive active outreach streak ending today or yesterday
@@ -262,14 +240,13 @@ export async function getZenGtmAnalytics(): Promise<ZenGtmAnalyticsSnapshot> {
     }
   }
 
-  // Aggregate per-campaign lead funnel counts
+  // Aggregate per-campaign lead funnel counts directly from Upstash-cached lead arrays (0 Firestore reads!)
   const leadCounts = new Map<string, { total: number; verified: number; unverified: number; broken: number }>();
-  if (leadsSnap) {
-    leadsSnap.forEach((doc: any) => {
-      const d = doc.data();
-      const cId = d.campaignId || '';
-      if (!cId || d.archivedReason || isBlockedDirectoryOrNewsDomain(d.domain, d.url, d.company)) return;
-      const cur = leadCounts.get(cId) || { total: 0, verified: 0, unverified: 0, broken: 0 };
+  CANONICAL_CAMPAIGNS.forEach((camp, idx) => {
+    const list = perCampaignLeads[idx] || [];
+    const cur = { total: 0, verified: 0, unverified: 0, broken: 0 };
+    for (const d of list) {
+      if (d.archivedReason || isBlockedDirectoryOrNewsDomain(d.domain, d.url, d.company)) continue;
       cur.total++;
       const isBroken = d.bounced === true || d.verification?.status === 'invalid';
       const isVerified =
@@ -280,9 +257,9 @@ export async function getZenGtmAnalytics(): Promise<ZenGtmAnalyticsSnapshot> {
       if (isBroken) cur.broken++;
       else if (isVerified && d.sentStatus !== 'sent') cur.verified++;
       else if (Boolean(d.email) && !isVerified && d.sentStatus !== 'sent') cur.unverified++;
-      leadCounts.set(cId, cur);
-    });
-  }
+    }
+    leadCounts.set(camp.id, cur);
+  });
 
   const byCampaign: CampaignAnalyticsRow[] = CANONICAL_CAMPAIGNS.map((camp) => {
     const lc = leadCounts.get(camp.id) || { total: 0, verified: 0, unverified: 0, broken: 0 };

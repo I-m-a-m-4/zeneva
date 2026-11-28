@@ -123,7 +123,7 @@ export default function SourcePicker({
    */
   const routeFile = React.useCallback(
     (file: File) => {
-      if (file.type.startsWith('image/')) {
+      if (file.type.startsWith('image/') || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
         onImage(file);
         return;
       }
@@ -190,7 +190,7 @@ export default function SourcePicker({
           ref={fileRef}
           type="file"
           className="sr-only"
-          accept=".csv,.tsv,.txt,.xlsx,.xlsm,image/*"
+          accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf,application/pdf,image/*"
           onChange={(e) => {
             const file = e.target.files?.[0];
             // Cleared so re-picking the same file fires `change` again — otherwise a
@@ -207,14 +207,8 @@ export default function SourcePicker({
             key={tile.source}
             type="button"
             onClick={() => {
-              // Always record telemetry on which method the merchant clicked
+              // Always record telemetry and open the source panel (including the animated Excel guide)
               onPick(tile.source);
-
-              // The spreadsheet tile triggers file picker immediately
-              if (tile.source === 'spreadsheet') {
-                fileRef.current?.click();
-                return;
-              }
             }}
             className="group relative flex flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-start transition-colors hover:border-primary/60 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

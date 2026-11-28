@@ -132,9 +132,9 @@ export function ZenGtmAnalyticsView({
   const maxDaily = Math.max(1, ...daily14d.map((d) => d.totalSent));
 
   return (
-    <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 bg-white dark:bg-slate-950">
+    <div className="divide-y divide-slate-200/80 dark:divide-zinc-800/80 bg-white dark:bg-[#09090b]">
       {/* HEADER BAR */}
-      <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-slate-900/40">
+      <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-zinc-900/40">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-orange-500" />
@@ -142,8 +142,8 @@ export function ZenGtmAnalyticsView({
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Live Firestore telemetry &bull; Last email dispatched{' '}
-            <strong className="text-slate-800 dark:text-slate-200">{formatAge(totals.lastSentAt)}</strong>
-            {' '}&bull; Active on <strong className="text-slate-800 dark:text-slate-200">{totals.daysActiveInLast14}/14</strong> recent days.
+            <strong className="text-slate-800 dark:text-zinc-200">{formatAge(totals.lastSentAt)}</strong>
+            {' '}&bull; Active on <strong className="text-slate-800 dark:text-zinc-200">{totals.daysActiveInLast14}/14</strong> recent days.
           </p>
         </div>
 
@@ -166,7 +166,7 @@ export function ZenGtmAnalyticsView({
       </div>
 
       {/* TOP 5 EXECUTIVE KPI STRIP */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800/80">
+      <div className="grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-zinc-800/80">
         <div className="p-5 space-y-1">
           <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
             <Send className="w-3 h-3 text-blue-500" /> Total Dispatched
@@ -236,7 +236,7 @@ export function ZenGtmAnalyticsView({
       <div className="p-6 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
               14-Day Daily Outreach Log (Proof of Everyday Execution)
             </h3>
             <p className="text-[11px] text-slate-400">
@@ -252,7 +252,7 @@ export function ZenGtmAnalyticsView({
         </div>
 
         {/* Minimalist Bar Chart */}
-        <div className="grid grid-cols-14 gap-1.5 items-end h-32 pt-4 pb-1 border-b border-slate-100 dark:border-slate-800/80" style={{ gridTemplateColumns: 'repeat(14, minmax(0, 1fr))' }}>
+        <div className="grid grid-cols-14 gap-1.5 items-end h-32 pt-4 pb-1 border-b border-slate-100 dark:border-zinc-800/80" style={{ gridTemplateColumns: 'repeat(14, minmax(0, 1fr))' }}>
           {daily14d.map((day) => {
             const pct = day.totalSent > 0 ? Math.max(8, Math.round((day.totalSent / maxDaily) * 100)) : 4;
             const fuPct = day.totalSent > 0 ? Math.round((day.followUpSent / day.totalSent) * 100) : 0;
@@ -263,11 +263,11 @@ export function ZenGtmAnalyticsView({
                 </span>
                 <div className="w-full max-w-[26px] flex flex-col justify-end rounded-t-md overflow-hidden" style={{ height: `${pct}%` }}>
                   {day.totalSent === 0 ? (
-                    <div className="w-full h-full bg-slate-100 dark:bg-slate-800/70 rounded-t-sm" />
+                    <div className="w-full h-full bg-slate-100 dark:bg-zinc-800/70 rounded-t-sm" />
                   ) : (
                     <>
                       {fuPct > 0 && <div className="w-full bg-purple-500" style={{ height: `${fuPct}%` }} />}
-                      <div className="w-full bg-slate-900 dark:bg-slate-100 flex-1" />
+                      <div className="w-full bg-slate-900 dark:bg-zinc-100 flex-1" />
                     </>
                   )}
                 </div>
@@ -285,11 +285,11 @@ export function ZenGtmAnalyticsView({
               className={`p-2.5 rounded-lg border space-y-0.5 ${
                 day.outreached
                   ? 'border-emerald-200/80 bg-emerald-50/30 dark:border-emerald-900/50 dark:bg-emerald-950/10'
-                  : 'border-slate-200/80 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/40'
+                  : 'border-slate-200/80 bg-slate-50/50 dark:border-zinc-800 dark:bg-zinc-900/40'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-700 dark:text-slate-300">{day.label}</span>
+                <span className="font-medium text-slate-700 dark:text-zinc-300">{day.label}</span>
                 {day.outreached ? (
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                 ) : (
@@ -306,9 +306,9 @@ export function ZenGtmAnalyticsView({
       </div>
 
       {/* HTTPS EMAIL VERIFIER ENGINE STATUS (NO PORT-25 DEPENDENCY!) */}
-      <div className="px-6 py-4 bg-[#FBFBFA] dark:bg-slate-900/30 space-y-2">
+      <div className="px-6 py-4 bg-[#FBFBFA] dark:bg-zinc-900/30 space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-zinc-300 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
             <span>HTTPS Verification Engine Stack (Works on MTN &amp; Vercel — Zero Port 25 Required)</span>
           </h3>
@@ -354,15 +354,15 @@ export function ZenGtmAnalyticsView({
 
       {/* PER-CAMPAIGN PERFORMANCE TABLE */}
       <div>
-        <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800/80">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+        <div className="px-6 py-3 border-b border-slate-100 dark:border-zinc-800/80">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
             Campaign Performance Breakdown
           </h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-[#FBFBFA] dark:bg-slate-900/40 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-[#FBFBFA] dark:bg-zinc-900/40 text-[11px] font-medium uppercase tracking-wider text-slate-400">
                 <th className="py-2.5 px-6">Campaign</th>
                 <th className="py-2.5 px-4 text-right">Leads</th>
                 <th className="py-2.5 px-4 text-right">Verified</th>
@@ -373,14 +373,14 @@ export function ZenGtmAnalyticsView({
                 <th className="py-2.5 px-6 text-right">Bounce %</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
               {byCampaign.map((c) => (
-                <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30">
+                <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
                   <td className="py-3 px-6 font-medium text-slate-900 dark:text-white flex items-center gap-2">
                     <span>{c.icon}</span>
                     <span>{c.title}</span>
                   </td>
-                  <td className="py-3 px-4 text-right font-mono text-slate-600 dark:text-slate-300">{c.totalLeads}</td>
+                  <td className="py-3 px-4 text-right font-mono text-slate-600 dark:text-zinc-300">{c.totalLeads}</td>
                   <td className="py-3 px-4 text-right font-mono text-emerald-600">{c.verifiedReady}</td>
                   <td className="py-3 px-4 text-right font-mono text-rose-600">{c.broken}</td>
                   <td className="py-3 px-4 text-right font-mono font-medium text-slate-900 dark:text-white">{c.sent}</td>
@@ -397,23 +397,23 @@ export function ZenGtmAnalyticsView({
       </div>
 
       {/* OFFER LEADERBOARD + SENDER HEALTH SIDE BY SIDE */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-200/80 dark:divide-slate-800/80">
+      <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-200/80 dark:divide-zinc-800/80">
         <div>
-          <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800/80">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+          <div className="px-6 py-3 border-b border-slate-100 dark:border-zinc-800/80">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
               Offer Variant Leaderboard
             </h3>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800/80 text-[10px] uppercase text-slate-400">
+              <tr className="border-b border-slate-100 dark:border-zinc-800/80 text-[10px] uppercase text-slate-400">
                 <th className="py-2 px-6">Offer</th>
                 <th className="py-2 px-4 text-right">Sent</th>
                 <th className="py-2 px-4 text-right">Replies</th>
                 <th className="py-2 px-6 text-right">Reply %</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
               {byOffer.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="py-8 text-center text-slate-400">No offer dispatches yet.</td>
@@ -421,8 +421,8 @@ export function ZenGtmAnalyticsView({
               ) : (
                 byOffer.map((o, i) => (
                   <tr key={i}>
-                    <td className="py-2.5 px-6 font-medium text-slate-800 dark:text-slate-200">
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 mr-2">{o.variant}</span>
+                    <td className="py-2.5 px-6 font-medium text-slate-800 dark:text-zinc-200">
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 mr-2">{o.variant}</span>
                       {o.name}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono">{o.sent}</td>
@@ -436,21 +436,21 @@ export function ZenGtmAnalyticsView({
         </div>
 
         <div>
-          <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800/80">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+          <div className="px-6 py-3 border-b border-slate-100 dark:border-zinc-800/80">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
               Sender Inbox Deliverability Health
             </h3>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800/80 text-[10px] uppercase text-slate-400">
+              <tr className="border-b border-slate-100 dark:border-zinc-800/80 text-[10px] uppercase text-slate-400">
                 <th className="py-2 px-6">Inbox</th>
                 <th className="py-2 px-4 text-right">Today</th>
                 <th className="py-2 px-4 text-right">Bounce %</th>
                 <th className="py-2 px-6 text-right">State</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
               {senders.map((s) => (
                 <tr key={s.email}>
                   <td className="py-2.5 px-6">

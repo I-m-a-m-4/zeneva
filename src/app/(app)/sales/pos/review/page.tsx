@@ -98,10 +98,11 @@ function ReviewPageContent() {
         tax,
         discount,
         total,
-        paymentMethod: paymentMethod as 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice',
+        paymentMethod: paymentMethod as 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split',
+        splitPayments: paymentMethod === 'Split' ? splitPayments : undefined,
         status: (paymentMethod === 'Invoice' ? 'unpaid' : 'paid') as 'pending' | 'unpaid' | 'paid',
         createdAt: backdatedAt || getSynchronizedNow(), // Synchronized server-clock time
-    }), [stableReceiptNumber, business?.id, cart, selectedCustomer, subtotal, tax, discount, total, paymentMethod, backdatedAt]);
+    }), [stableReceiptNumber, business?.id, cart, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments, backdatedAt]);
 
     const isAutoPromptedRef = React.useRef(false);
     const [showUpgradeOverlay, setShowUpgradeOverlay] = React.useState(false);
@@ -287,7 +288,7 @@ function ReviewPageContent() {
             totalCost: secureTotalCost,
             profit,
             paymentMethod,
-            splitPayments: paymentMethod === 'Split' ? splitPayments : undefined,
+            ...(paymentMethod === 'Split' && splitPayments.length > 0 ? { splitPayments } : {}),
             status,
             createdAt: backdatedAt || getSynchronizedNow(),
             isBackdated: !!backdatedAt,
@@ -452,7 +453,13 @@ function ReviewPageContent() {
                     tax: money(secureTax),
                     discount: money(discount),
                     total: money(secureTotal),
-                    payment_method: paymentMethod,
+                    payment_method:
+                        paymentMethod === 'Split' && splitPayments.length > 0
+                            ? splitPayments
+                                  .filter(s => Number(s.amount) > 0)
+                                  .map(s => `${s.method} (${currencySymbol}${money(Number(s.amount))})`)
+                                  .join(' + ')
+                            : paymentMethod,
                     date: formatDateTime(receiptData.createdAt, locale)
                 }).catch(e => console.error("Email failed:", e?.text || e?.message || e));
             }

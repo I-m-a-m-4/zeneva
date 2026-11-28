@@ -28,12 +28,30 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
         const businessName = business?.name || 'Your Business';
         const businessAddress = business?.address || '';
         const custId = receipt.customerId || receipt.customer?.id;
-
-        // Admin Profit / COGS calculations
-        const totalCost = (receipt.items || []).reduce((sum, it) => sum + ((it.costPrice || 0) * it.quantity), 0);
-        const hasCostData = (receipt.items || []).some(it => typeof it.costPrice === 'number' && it.costPrice > 0);
-        const basketProfit = receipt.total - totalCost;
-        const marginPct = receipt.total > 0 && hasCostData ? Math.round((basketProfit / receipt.total) * 100) : null;
+        const activeSplits: { method: string; amount: number }[] = React.useMemo(() => {
+            const raw = (receipt as any).splitPayments;
+            if (Array.isArray(raw)) {
+                return raw
+                    .filter((s) => s && s.method && Number(s.amount) > 0)
+                    .map((s) => ({ method: String(s.method), amount: Number(s.amount) }));
+            }
+            if (raw && typeof raw === 'object') {
+                const labels: Record<string, string> = {
+                    cash: 'Cash',
+                    transfer: 'Bank Transfer',
+                    bankTransfer: 'Bank Transfer',
+                    card: 'Card',
+                };
+                return Object.entries(raw)
+                    .filter(([, amt]) => Number(amt) > 0)
+                    .map(([k, amt]) => ({ method: labels[k] || k, amount: Number(amt) }));
+            }
+            return [];
+        }, [receipt]);
+        const formattedPaymentMethod =
+            activeSplits.length > 0
+                ? activeSplits.map((s) => s.method).join(' + ')
+                : receipt.paymentMethod || 'N/A';
 
         // If it's an invoice, we use a slightly more structured layout but keep it simple as requested
         if (isInvoice) {
@@ -77,7 +95,7 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                             <div className="text-right">
                                 <h3 className="text-[9px] font-bold uppercase text-muted-foreground mb-1">Payment Status:</h3>
                                 <p className="font-semibold capitalize text-sm">{receipt.status || (receipt.paymentMethod === 'Invoice' ? 'unpaid' : 'paid')}</p>
-                                <p className="text-[11px] text-muted-foreground">Via {receipt.paymentMethod}</p>
+                                <p className="text-[11px] text-muted-foreground">Via {formattedPaymentMethod}</p>
                             </div>
                         </div>
 
@@ -105,11 +123,6 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                                 </Link>
                                             ) : (
                                                 <span>{item.name}</span>
-                                            )}
-                                            {showAdminDetails && typeof item.costPrice === 'number' && item.costPrice > 0 && (
-                                                <div className="text-[10px] text-emerald-600 font-normal mt-0.5 no-print">
-                                                    Cost: {currencySymbol}{item.costPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} • Margin: +{currencySymbol}{(item.price - item.costPrice).toLocaleString(undefined, { minimumFractionDigits: 2 })} ({Math.round(((item.price - item.costPrice) / item.price) * 100)}%)
-                                                </div>
                                             )}
                                             {showAdminDetails && item.priceOverridden && (
                                                 <span className="ml-2 text-[9px] text-orange-500 font-normal bg-orange-50 dark:bg-orange-500/10 px-1 py-0.5 rounded no-print">
@@ -160,13 +173,6 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                 </div>
                             </div>
                         </div>
-
-                        {showAdminDetails && hasCostData && (
-                            <div className="mb-8 p-3 bg-emerald-50/80 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs text-emerald-900 dark:text-emerald-300 flex justify-between items-center no-print">
-                                <span className="font-medium">Total Cost of Goods (COGS): {currencySymbol}{totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                                <span className="font-bold text-emerald-700 dark:text-emerald-400">Net Gross Profit: +{currencySymbol}{basketProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })} ({marginPct}% margin)</span>
-                            </div>
-                        )}
 
                         {(business?.settings?.paymentBankName || business?.settings?.paymentInstructions) && (
                             <div className="mt-8 pt-6 border-t border-dashed">
@@ -263,11 +269,6 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                                 </span>
                                             )}
                                         </p>
-                                        {showAdminDetails && typeof item.costPrice === 'number' && item.costPrice > 0 && (
-                                            <p className="text-emerald-700 text-[8px] font-normal mt-0.5 no-print leading-tight">
-                                                Cost: {currencySymbol}{item.costPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Margin: +{currencySymbol}{(item.price - item.costPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({Math.round(((item.price - item.costPrice) / item.price) * 100)}%)
-                                            </p>
-                                        )}
                                         {showAdminDetails && item.priceOverridden && item.priceOverrideNote && (
                                             <p className="text-gray-500 text-[8px] italic mt-0.5 no-print leading-tight">
                                                 Note: {item.priceOverrideNote}
@@ -311,10 +312,14 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                             <span>{currencySymbol}{receipt.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
 
-                        {showAdminDetails && hasCostData && (
-                            <div className="my-2 p-1.5 bg-emerald-50 border border-emerald-200 rounded text-[9px] text-emerald-800 flex justify-between items-center no-print">
-                                <span>Gross Profit (COGS {currencySymbol}{totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
-                                <span className="font-bold">+{currencySymbol}{basketProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({marginPct}%)</span>
+                        {activeSplits.length > 0 && (
+                            <div className="space-y-1 mt-3 pt-3 border-t border-dashed border-gray-300 text-[10px] font-medium text-gray-600">
+                                {activeSplits.map((split, idx) => (
+                                    <div key={`${split.method}-${idx}`} className="flex justify-between">
+                                        <span>{split.method}</span>
+                                        <span>{currencySymbol}{Number(split.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    </div>
+                                ))}
                             </div>
                         )}
 
@@ -334,7 +339,8 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                     </CardContent>
                     <div className="bg-gray-50/50 p-4 pt-2 text-center text-[9px] border-t border-dashed border-gray-200">
                         <p className="font-medium text-gray-600 mb-1">Thank you for your business!</p>
-                        <p className="text-gray-500">Method: <span className="font-semibold uppercase">{receipt.paymentMethod}</span></p>
+                        <p className="text-gray-500">Method: <span className="font-semibold uppercase">{formattedPaymentMethod}</span></p>
+                        <p className="text-[8px] text-gray-400 mt-1.5">Generated by Zeneva POS</p>
                     </div>
                 </Card>
             </div>

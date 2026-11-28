@@ -1,5 +1,6 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { getChatModel, google as sharedGoogle, getActiveAIProvider, isAIConfigured } from '@/ai/provider';
+import { getChatModelCandidates, google as sharedGoogle, getActiveAIProvider, isAIConfigured } from '@/ai/provider';
+import { selectActiveTools } from './tool-selection';
 import { streamText, convertToModelMessages, stepCountIs, type UIMessage } from 'ai';
 import { adminAuth, adminFirestore } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -308,9 +309,8 @@ export async function POST(req: Request) {
   }
 
   if (!isAIConfigured()) {
-    const provider = getActiveAIProvider();
     return new Response(JSON.stringify({
-      error: `AI service is awaiting configuration: please provide ${provider === 'groq' ? 'GROQ_API_KEY' : 'GEMINI_API_KEY'}.`,
+      error: 'AI service is awaiting configuration: please provide OPENROUTER_API_KEY or GROQ_API_KEY.',
     }), {
       status: 503, headers: { 'Content-Type': 'application/json' },
     });
@@ -406,11 +406,15 @@ export async function POST(req: Request) {
         : { ...m, parts: [{ type: 'text', text: typeof m?.content === 'string' ? m.content : '' }] },
     );
 
+  const chatCandidates = getChatModelCandidates();
+  const primaryCandidate = chatCandidates[0];
+  // OpenRouter & Gemini provide 128K-1M context with no 8K TPM wall (16 msgs = 8 turns).
+  // Even on Groq fallback, activeTools pruning lets us safely keep 8 messages.
+  const maxHistoryMessages = primaryCandidate?.provider === 'groq' ? 8 : 16;
+
   let modelMessages;
   try {
-    // Cap conversation memory to the last 4 turns (2 user queries + 2 assistant responses)
-    // to keep request payloads lightweight and stay safely within Groq's 8,000 TPM limit.
-    const recentNormalised = normalised.length > 4 ? normalised.slice(-4) : normalised;
+    const recentNormalised = normalised.length > maxHistoryMessages ? normalised.slice(-maxHistoryMessages) : normalised;
     modelMessages = await convertToModelMessages(slimHistory(recentNormalised) as UIMessage[]);
   } catch (e: any) {
     console.error('Failed to convert chat history:', e);
@@ -529,16 +533,22 @@ export async function POST(req: Request) {
   // Latency is measured around the whole stream, so it is what the owner
   // actually waited for rather than time-to-first-token.
   const startedAt = Date.now();
-  console.log(`[chat/route] Active AI Provider: ${getActiveAIProvider()} | Groq Key: ${Boolean(process.env.GROQ_API_KEY)} | Gemini Key: ${Boolean(process.env.GEMINI_API_KEY)}`);
+  const allTools = createZenTools({ db, businessId, currency, ratingEnabled });
+  const recentUserText = normalised.filter((m: any) => m?.role === 'user').slice(-3).map((m: any) => textOf(m)).join(' ');
+  const activeToolNames = selectActiveTools(promptText, recentUserText, pathname, Object.keys(allTools));
+  console.log(`[chat/route] Primary: ${primaryCandidate?.provider ?? getActiveAIProvider()}/${primaryCandidate?.modelId ?? 'default'} | Active tools: ${activeToolNames.length}/${Object.keys(allTools).length} | History msgs: ${modelMessages.length}`);
 
   const result = streamText({
-    // Uses Groq (e.g. llama-3.3-70b-versatile) by default, preserving google('gemini-3.6-flash')
-    model: getChatModel(),
+    // OpenRouter (1M context, zero TPM wall) primary with automatic free/Groq fallback
+    model: primaryCandidate?.model,
     system: `${SYSTEM_PROMPT.replace(
       RATING_SECTION_TOKEN,
       ratingEnabled ? RATING_SECTION_ON : RATING_SECTION_OFF,
     )}\n\n## Active Session Context\n- businessId: ${businessId}\n- userId: ${userId}${pathname ? `\n- Current Page: ${pathname}\n- Page Help: If the user asks for help about "this page", they mean the current page.` : ''}`,
     messages: modelMessages,
+    activeTools: activeToolNames as any,
+    maxOutputTokens: 2048,
+    maxRetries: 2,
     // Every tool call costs a step, and a real question ("how did last month
     // compare, and what should I reorder?") legitimately spends several before
     // the model has anything to say. At 10 the budget ran out mid-work and the
@@ -720,7 +730,7 @@ export async function POST(req: Request) {
           const firstUserMsg = messages.find((m: any) => m?.role === 'user');
           const title = (textOf(firstUserMsg).slice(0, 60) || promptText.slice(0, 60) || 'Zen AI Chat').trim();
 
-          const formattedMessages = messages.map((m: any) => ({
+          const formattedMessages: any[] = messages.map((m: any) => ({
             role: m?.role || 'user',
             content: textOf(m),
             createdAt: m?.createdAt || new Date().toISOString(),
@@ -770,7 +780,7 @@ export async function POST(req: Request) {
     },
 
     // The toolkit lives in ./tools.ts — it outgrew this file.
-    tools: createZenTools({ db, businessId, currency, ratingEnabled }),
+    tools: allTools,
   });
 
   // v5+ renamed this from `toDataStreamResponse`. `sendReasoning: false` keeps

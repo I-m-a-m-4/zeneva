@@ -274,7 +274,7 @@ export function ZenGtmLifecycleViews({
 
   const fm = data?.funnelMetrics;
   const funnelStrip = fm ? (
-    <div className="px-6 py-2 border-b border-slate-200/70 dark:border-slate-800/80 bg-white dark:bg-slate-950 flex items-center gap-4 overflow-x-auto text-[11px] shrink-0">
+    <div className="px-6 py-2 border-b border-slate-200/70 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] flex items-center gap-4 overflow-x-auto text-[11px] shrink-0">
       <div className="flex items-center gap-1.5 whitespace-nowrap">
         <span className="text-slate-400 font-semibold uppercase text-[10px]">Signup &rarr; Activated (30d):</span>
         <span className="font-mono font-extrabold text-slate-900 dark:text-white">
@@ -282,7 +282,7 @@ export function ZenGtmLifecycleViews({
         </span>
         <span className="text-slate-400 font-mono">({fm.activated30d}/{fm.signups30d})</span>
       </div>
-      <span className="text-slate-200 dark:text-slate-800">|</span>
+      <span className="text-slate-200 dark:text-zinc-800">|</span>
       <div className="flex items-center gap-1.5 whitespace-nowrap">
         <span className="text-slate-400 font-semibold uppercase text-[10px]">Activated &rarr; Paid:</span>
         <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
@@ -290,21 +290,21 @@ export function ZenGtmLifecycleViews({
         </span>
         <span className="text-slate-400 font-mono">({fm.paidMerchants} paid / {fm.totalBusinesses} stores)</span>
       </div>
-      <span className="text-slate-200 dark:text-slate-800">|</span>
+      <span className="text-slate-200 dark:text-zinc-800">|</span>
       <div className="flex items-center gap-1.5 whitespace-nowrap">
         <span className="text-slate-400 font-semibold uppercase text-[10px]">Median 1st Sale:</span>
         <span className="font-mono font-extrabold text-slate-900 dark:text-white">
           {fm.medianTimeToFirstSaleHrs !== null ? `${fm.medianTimeToFirstSaleHrs}h` : '—'}
         </span>
       </div>
-      <span className="text-slate-200 dark:text-slate-800">|</span>
+      <span className="text-slate-200 dark:text-zinc-800">|</span>
       <div className="flex items-center gap-1.5 whitespace-nowrap">
         <span className="text-slate-400 font-semibold uppercase text-[10px]">GTM Attributed:</span>
         <span className="font-mono font-bold text-orange-600 dark:text-orange-400">
           {fm.attributedSignups} signups &bull; {fm.attributedPaid} paid
         </span>
       </div>
-      <span className="text-slate-200 dark:text-slate-800">|</span>
+      <span className="text-slate-200 dark:text-zinc-800">|</span>
       <div className="flex items-center gap-1.5 whitespace-nowrap">
         <span className="text-slate-400 font-semibold uppercase text-[10px]">Payment Recovery:</span>
         <span className={`font-mono font-bold ${fm.failedPaymentsPending > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
@@ -320,9 +320,9 @@ export function ZenGtmLifecycleViews({
   if (stage === 'activate') {
     const rows = (data?.activation || []).filter((r) => (activationFilter === 'stalled' ? r.stalled : true));
     return (
-      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-slate-950">
+      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#09090b]">
         {funnelStrip}
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-slate-900/40 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-zinc-900/40 shrink-0">
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-orange-500" />
@@ -333,18 +333,18 @@ export function ZenGtmLifecycleViews({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <div className="inline-flex bg-slate-100 dark:bg-slate-900 p-0.5 rounded-lg text-xs">
+            <div className="inline-flex bg-slate-100 dark:bg-[#111113] p-0.5 rounded-lg text-xs">
               <button
                 type="button"
                 onClick={() => setActivationFilter('stalled')}
-                className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'stalled' ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500'}`}
+                className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'stalled' ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900' : 'text-slate-500'}`}
               >
                 Stalled ({data?.summary.stalledActivation || 0})
               </button>
               <button
                 type="button"
                 onClick={() => setActivationFilter('all')}
-                className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'all' ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500'}`}
+                className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'all' ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900' : 'text-slate-500'}`}
               >
                 All 30d ({data?.activation.length || 0})
               </button>
@@ -359,7 +359,7 @@ export function ZenGtmLifecycleViews({
         <div className="flex-1 overflow-y-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <th className="py-3 px-6">Store &amp; Owner</th>
                 <th className="py-3 px-6">Milestone</th>
                 <th className="py-3 px-6">Progress (SKUs / Sales)</th>
@@ -367,7 +367,7 @@ export function ZenGtmLifecycleViews({
                 <th className="py-3 px-6 text-right">Concierge Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-16 text-center text-slate-400">
@@ -376,7 +376,7 @@ export function ZenGtmLifecycleViews({
                 </tr>
               ) : (
                 rows.map((m) => (
-                  <tr key={m.businessId} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30">
+                  <tr key={m.businessId} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
                     <td className="py-3.5 px-6">
                       <p className="font-bold text-slate-900 dark:text-white">{m.businessName}</p>
                       <p className="text-[11px] text-slate-500">{m.ownerName} &bull; <span className="font-mono">{m.ownerEmail || 'No email'}</span></p>
@@ -397,11 +397,11 @@ export function ZenGtmLifecycleViews({
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-6 font-mono text-xs text-slate-700 dark:text-slate-300">
+                    <td className="py-3.5 px-6 font-mono text-xs text-slate-700 dark:text-zinc-300">
                       <strong>{m.productsCount}</strong> SKUs &bull; <strong>{m.salesCount}</strong> sales
                     </td>
                     <td className="py-3.5 px-6 max-w-sm">
-                      <p className="text-xs text-slate-600 dark:text-slate-300">{m.stallReason || 'Onboarding smoothly'}</p>
+                      <p className="text-xs text-slate-600 dark:text-zinc-300">{m.stallReason || 'Onboarding smoothly'}</p>
                       {m.attributionSource && (
                         <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 text-[10px] font-mono font-bold">
                           Source: {m.attributionSource}
@@ -461,9 +461,9 @@ export function ZenGtmLifecycleViews({
   if (stage === 'convert') {
     const rows = data?.conversion || [];
     return (
-      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-slate-950">
+      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#09090b]">
         {funnelStrip}
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFFBF7] dark:bg-orange-950/20 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFFBF7] dark:bg-zinc-900/80 shrink-0">
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <Flame className="w-4 h-4 text-orange-600" />
@@ -482,7 +482,7 @@ export function ZenGtmLifecycleViews({
         <div className="flex-1 overflow-y-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <th className="py-3 px-6">Store / Prospect</th>
                 <th className="py-3 px-6">Conversion Signal</th>
                 <th className="py-3 px-6">Real Usage / Context</th>
@@ -490,7 +490,7 @@ export function ZenGtmLifecycleViews({
                 <th className="py-3 px-6 text-right">Close Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-16 text-center text-slate-400">
@@ -503,7 +503,7 @@ export function ZenGtmLifecycleViews({
                   return (
                     <tr
                       key={c.id}
-                      className={`hover:bg-slate-50/70 dark:hover:bg-slate-900/30 ${isFailedPay ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''}`}
+                      className={`hover:bg-slate-50/70 dark:hover:bg-zinc-900/30 ${isFailedPay ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''}`}
                     >
                       <td className="py-3.5 px-6">
                         <p className="font-bold text-slate-900 dark:text-white">{c.name}</p>
@@ -512,7 +512,7 @@ export function ZenGtmLifecycleViews({
                           {c.plan} &bull; {formatAge(c.timestamp)}
                         </p>
                         {c.receivedInbox && (
-                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-semibold text-slate-600 dark:text-slate-300">
+                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[10px] font-mono font-semibold text-slate-600 dark:text-zinc-300">
                             <Mail className="w-2.5 h-2.5 text-orange-500" />
                             Inbox: {c.receivedInbox}
                           </span>
@@ -531,7 +531,7 @@ export function ZenGtmLifecycleViews({
                           {c.signalLabel}
                         </span>
                       </td>
-                      <td className="py-3.5 px-6 max-w-md text-slate-600 dark:text-slate-300">
+                      <td className="py-3.5 px-6 max-w-md text-slate-600 dark:text-zinc-300">
                         {c.detail}
                       </td>
                       <td className="py-3.5 px-6 text-center font-mono font-extrabold text-slate-900 dark:text-white">
@@ -543,7 +543,7 @@ export function ZenGtmLifecycleViews({
                             size="sm"
                             variant="outline"
                             onClick={() => openAccountBrief(c)}
-                            className="h-7 text-[11px] font-bold gap-1 border-slate-200 dark:border-slate-800"
+                            className="h-7 text-[11px] font-bold gap-1 border-slate-200 dark:border-zinc-800"
                             title="Generate 1-page AI Pre-Call Account Research Brief"
                           >
                             <FileText className="w-3 h-3 text-orange-500" />
@@ -565,7 +565,7 @@ export function ZenGtmLifecycleViews({
                             className={`h-7 text-[11px] font-bold gap-1 ${
                               isFailedPay
                                 ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                                : 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900'
+                                : 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900'
                             }`}
                           >
                             {isFailedPay ? <CreditCard className="w-3 h-3" /> : <Mail className="w-3 h-3" />}
@@ -602,7 +602,7 @@ export function ZenGtmLifecycleViews({
 
         {/* 1-PAGE PRE-CALL ACCOUNT RESEARCH BRIEF DIALOG */}
         <Dialog open={briefDialogOpen} onOpenChange={setBriefDialogOpen}>
-          <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto bg-white dark:bg-slate-950 font-zengtm zengtm-type tracking-[-0.015em]">
+          <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto bg-white dark:bg-[#09090b] font-zengtm zengtm-type tracking-[-0.015em]">
             <DialogHeader>
               <DialogTitle className="text-sm font-extrabold flex items-center gap-2">
                 <FileText className="w-4 h-4 text-orange-500" />
@@ -621,17 +621,17 @@ export function ZenGtmLifecycleViews({
             ) : activeBrief ? (
               <div className="space-y-4 text-xs py-1">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 space-y-1">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#111113] border border-slate-200/70 dark:border-zinc-800 space-y-1">
                     <p className="text-[10px] font-bold uppercase text-slate-400">Business Model</p>
-                    <p className="text-slate-800 dark:text-slate-200 leading-relaxed">{activeBrief.businessModel}</p>
+                    <p className="text-slate-800 dark:text-zinc-200 leading-relaxed">{activeBrief.businessModel}</p>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 space-y-1">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#111113] border border-slate-200/70 dark:border-zinc-800 space-y-1">
                     <p className="text-[10px] font-bold uppercase text-slate-400">Branch Footprint &amp; Stack</p>
-                    <p className="text-slate-800 dark:text-slate-200 leading-relaxed">{activeBrief.branchFootprint}</p>
+                    <p className="text-slate-800 dark:text-zinc-200 leading-relaxed">{activeBrief.branchFootprint}</p>
                     {activeBrief.techStack.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-1">
                         {activeBrief.techStack.map((t) => (
-                          <span key={t} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border text-[10px] font-mono font-bold">
+                          <span key={t} className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-800 border text-[10px] font-mono font-bold">
                             {t}
                           </span>
                         ))}
@@ -643,7 +643,7 @@ export function ZenGtmLifecycleViews({
                 {activeBrief.recentDevelopments.length > 0 && (
                   <div className="space-y-1">
                     <p className="text-[10px] font-bold uppercase text-slate-400">Recent Developments &amp; Hiring Signals</p>
-                    <ul className="list-disc pl-5 space-y-1 text-slate-700 dark:text-slate-300">
+                    <ul className="list-disc pl-5 space-y-1 text-slate-700 dark:text-zinc-300">
                       {activeBrief.recentDevelopments.map((d, i) => (
                         <li key={i}>{d}</li>
                       ))}
@@ -653,7 +653,7 @@ export function ZenGtmLifecycleViews({
 
                 <div className="space-y-1.5">
                   <p className="text-[10px] font-bold uppercase text-orange-600">Top Operational Pain Points</p>
-                  <ul className="list-disc pl-5 space-y-1 text-slate-800 dark:text-slate-200 font-medium">
+                  <ul className="list-disc pl-5 space-y-1 text-slate-800 dark:text-zinc-200 font-medium">
                     {activeBrief.topPainPoints.map((p, i) => (
                       <li key={i}>{p}</li>
                     ))}
@@ -663,23 +663,23 @@ export function ZenGtmLifecycleViews({
                 <div className="space-y-2">
                   <p className="text-[10px] font-bold uppercase text-slate-400">Likely Objections &amp; Founder Counters</p>
                   {activeBrief.likelyObjections.map((obj, i) => (
-                    <div key={i} className="p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 space-y-1">
+                    <div key={i} className="p-2.5 rounded-lg border border-slate-200/80 dark:border-zinc-800 space-y-1">
                       <p className="font-bold text-rose-700 dark:text-rose-400">Objection: &ldquo;{obj.objection}&rdquo;</p>
                       <p className="text-emerald-700 dark:text-emerald-400">Counter: {obj.counter}</p>
                     </div>
                   ))}
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/50 space-y-1.5">
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 dark:bg-zinc-900/80 border border-emerald-200/80 dark:border-emerald-900/50 space-y-1.5">
                   <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">Tailored 3-Minute Zeneva Demo Script</p>
-                  <ol className="list-decimal pl-5 space-y-1 text-slate-800 dark:text-slate-200">
+                  <ol className="list-decimal pl-5 space-y-1 text-slate-800 dark:text-zinc-200">
                     {activeBrief.demoScript3Min.map((step, i) => (
                       <li key={i}>{step}</li>
                     ))}
                   </ol>
                 </div>
 
-                <div className="p-3 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/70 space-y-1.5">
+                <div className="p-3 rounded-xl bg-orange-50/70 dark:bg-zinc-900/80 border border-orange-200/70 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <p className="text-[10px] font-bold uppercase text-orange-700">Recommended Call / WhatsApp Opening Line</p>
                     <button
@@ -711,9 +711,9 @@ export function ZenGtmLifecycleViews({
       retentionFilter === 'at_risk' ? r.riskLevel === 'critical' || r.riskLevel === 'slipping' : true,
     );
     return (
-      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-slate-950">
+      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#09090b]">
         {funnelStrip}
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFF8F8] dark:bg-rose-950/20 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFF8F8] dark:bg-rose-950/20 shrink-0">
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-rose-600" />
@@ -724,7 +724,7 @@ export function ZenGtmLifecycleViews({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <div className="inline-flex bg-slate-100 dark:bg-slate-900 p-0.5 rounded-lg text-xs">
+            <div className="inline-flex bg-slate-100 dark:bg-[#111113] p-0.5 rounded-lg text-xs">
               <button
                 type="button"
                 onClick={() => setRetentionFilter('at_risk')}
@@ -735,7 +735,7 @@ export function ZenGtmLifecycleViews({
               <button
                 type="button"
                 onClick={() => setRetentionFilter('all')}
-                className={`px-2.5 py-1 rounded-md font-bold ${retentionFilter === 'all' ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500'}`}
+                className={`px-2.5 py-1 rounded-md font-bold ${retentionFilter === 'all' ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900' : 'text-slate-500'}`}
               >
                 All Active ({data?.retention.length || 0})
               </button>
@@ -750,7 +750,7 @@ export function ZenGtmLifecycleViews({
         <div className="flex-1 overflow-y-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <th className="py-3 px-6">Merchant</th>
                 <th className="py-3 px-6">Health Risk</th>
                 <th className="py-3 px-6 text-right">3d Rate vs 14d Base</th>
@@ -758,7 +758,7 @@ export function ZenGtmLifecycleViews({
                 <th className="py-3 px-6 text-right">Rescue Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-16 text-center text-slate-400">
@@ -767,7 +767,7 @@ export function ZenGtmLifecycleViews({
                 </tr>
               ) : (
                 rows.map((r) => (
-                  <tr key={r.businessId} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30">
+                  <tr key={r.businessId} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
                     <td className="py-3.5 px-6">
                       <p className="font-bold text-slate-900 dark:text-white">{r.businessName}</p>
                       <p className="text-[11px] text-slate-500">{r.ownerName} &bull; <span className="font-mono">{r.plan}</span></p>
@@ -794,7 +794,7 @@ export function ZenGtmLifecycleViews({
                       </strong>
                       <span className="text-slate-400"> vs {r.dailyRateBaseline}/d</span>
                     </td>
-                    <td className="py-3.5 px-6 max-w-sm text-slate-600 dark:text-slate-300">
+                    <td className="py-3.5 px-6 max-w-sm text-slate-600 dark:text-zinc-300">
                       {r.riskReason}
                     </td>
                     <td className="py-3.5 px-6 text-right whitespace-nowrap">
@@ -849,9 +849,9 @@ export function ZenGtmLifecycleViews({
   // ───────────────────────────────────────────────────────────────────────────
   const rows = data?.expansion || [];
   return (
-    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-slate-950">
+    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#09090b]">
       {funnelStrip}
-      <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F4FBF7] dark:bg-emerald-950/20 shrink-0">
+      <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F4FBF7] dark:bg-zinc-900/80 shrink-0">
         <div>
           <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-emerald-600" />
@@ -870,7 +870,7 @@ export function ZenGtmLifecycleViews({
       <div className="flex-1 overflow-y-auto">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400">
               <th className="py-3 px-6">Champion Store</th>
               <th className="py-3 px-6">Opportunity</th>
               <th className="py-3 px-6 text-right">14d Volume &amp; Scale</th>
@@ -878,7 +878,7 @@ export function ZenGtmLifecycleViews({
               <th className="py-3 px-6 text-right">Expansion Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+          <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={5} className="py-16 text-center text-slate-400">
@@ -889,7 +889,7 @@ export function ZenGtmLifecycleViews({
               rows.map((e) => {
                 const statsSummary = `${e.receipts14d} receipts (${e.currencySymbol}${Math.round(e.revenue14d).toLocaleString()}) in 14d`;
                 return (
-                  <tr key={e.businessId} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30">
+                  <tr key={e.businessId} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
                     <td className="py-3.5 px-6">
                       <p className="font-bold text-slate-900 dark:text-white">{e.businessName}</p>
                       <p className="text-[11px] text-slate-500">{e.ownerName} &bull; <span className="font-mono">{e.plan}</span></p>
@@ -921,7 +921,7 @@ export function ZenGtmLifecycleViews({
                         {e.receipts14d} sales &bull; {e.productsCount} SKUs &bull; {e.staffCount} staff
                       </p>
                     </td>
-                    <td className="py-3.5 px-6 max-w-sm text-slate-600 dark:text-slate-300">
+                    <td className="py-3.5 px-6 max-w-sm text-slate-600 dark:text-zinc-300">
                       {e.reason}
                     </td>
                     <td className="py-3.5 px-6 text-right whitespace-nowrap">

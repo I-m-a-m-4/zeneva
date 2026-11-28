@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/table";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Eye, Inbox, MoreHorizontal, Trash2, Loader2, Search, Share2 } from "lucide-react";
+import { Eye, Inbox, MoreHorizontal, Trash2, Loader2, Search, Share2, Upload } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useFirestore } from '@/firebase';
 import { doc, runTransaction } from 'firebase/firestore';
@@ -28,6 +28,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
 import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { useRouter } from 'next/navigation';
+import NProgress from 'nprogress';
 import React from "react";
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -38,6 +39,8 @@ import { logAuditEvent } from '@/lib/audit';
 import { safeToDate } from '@/lib/utils';
 import { useI18n } from '@/context/i18n-context';
 import { Checkbox } from "@/components/ui/checkbox";
+import SalesImportDialog from "@/components/sales/smart-import/sales-import-dialog";
+import { isCoreFeatureBlocked } from "@/lib/plan";
 
 function ReceiptRowSkeleton() {
   return (
@@ -100,6 +103,8 @@ function ReceiptsContent() {
   const [selectedReceipts, setSelectedReceipts] = React.useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [isBulkVoidDialogOpen, setIsBulkVoidDialogOpen] = React.useState(false);
+  const [isImportDialogOpen, setIsImportDialogOpen] = React.useState(false);
+  const isReadOnlyStore = business ? isCoreFeatureBlocked(business) : false;
   const [isFetchingMore, setIsFetchingMore] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(receipts ? receipts.length >= 50 : true);
 
@@ -218,14 +223,17 @@ function ReceiptsContent() {
         }
 
         // 2. Perform all write operations
-        // 2a. Update product stock
-        productDocs.forEach((pDoc, index) => {
-          if (pDoc.exists()) {
-            const item = validItems[index];
-            const newStock = (pDoc.data().stock || 0) + item.quantity;
-            transaction.update(pDoc.ref, { stock: newStock });
-          }
-        });
+        // 2a. Update product stock (skip for imported historical sales that never deducted stock)
+        if (receiptData.stockDeducted !== false) {
+          productDocs.forEach((pDoc, index) => {
+            if (pDoc.exists()) {
+              const item = validItems[index];
+              const newStock = (pDoc.data().stock || 0) + item.quantity;
+              transaction.update(pDoc.ref, { stock: newStock });
+            }
+          });
+        }
+
 
         // 2b. Revert customer loyalty points
         if (customerDoc && customerDoc.exists()) {
@@ -313,14 +321,17 @@ function ReceiptsContent() {
             customerDoc = await transaction.get(customerRef);
           }
 
-          // Update stock
-          productDocs.forEach((pDoc, index) => {
-            if (pDoc.exists()) {
-              const item = validItems[index];
-              const newStock = (pDoc.data().stock || 0) + item.quantity;
-              transaction.update(pDoc.ref, { stock: newStock });
-            }
-          });
+          // Update stock (skip for imported historical sales that never deducted stock)
+          if (receiptData.stockDeducted !== false) {
+            productDocs.forEach((pDoc, index) => {
+              if (pDoc.exists()) {
+                const item = validItems[index];
+                const newStock = (pDoc.data().stock || 0) + item.quantity;
+                transaction.update(pDoc.ref, { stock: newStock });
+              }
+            });
+          }
+
 
           // Update loyalty points
           if (customerDoc && customerDoc.exists()) {
@@ -454,6 +465,16 @@ function ReceiptsContent() {
                   </Button>
                 )}
               </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isReadOnlyStore}
+                title={isReadOnlyStore ? "Plan expired (Read-only mode)" : "Import past sales or receipts from Excel, CSV, PDF, or photo"}
+                onClick={() => setIsImportDialogOpen(true)}
+              >
+                <Upload className="me-2 h-4 w-4" />
+                Import Sales
+              </Button>
               <RefreshButton />
             </div>
           </div>
@@ -508,7 +529,7 @@ function ReceiptsContent() {
                     <TableRow
                       key={receipt.id}
                       className={`cursor-pointer hover:bg-muted/50 transition-colors ${selectedReceipts.has(receipt.id) ? 'bg-muted/30' : ''}`}
-                      onClick={() => router.push(`/receipts/details?id=${receipt.id}`)}
+                      onClick={() => { NProgress.start(); router.push(`/receipts/details?id=${receipt.id}`); }}
                     >
                       {canVoid && (
                         <TableCell onClick={(e) => e.stopPropagation()}>
@@ -525,7 +546,11 @@ function ReceiptsContent() {
                       <TableCell>{receipt.customer?.name || t('receipts.walkIn')}</TableCell>
                       <TableCell className="whitespace-nowrap">{safeFormatDate(receipt.createdAt)}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">{safeFormatTime(receipt.createdAt)}</TableCell>
-                      <TableCell>{receipt.paymentMethod || 'N/A'}</TableCell>
+                      <TableCell>
+                        {receipt.paymentMethod === 'Split' && receipt.splitPayments && receipt.splitPayments.length > 0
+                          ? receipt.splitPayments.filter(s => Number(s.amount) > 0).map(s => s.method).join(' + ')
+                          : (receipt.paymentMethod || 'N/A')}
+                      </TableCell>
                       <TableCell className="text-end">{currencySymbol}{(receipt.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                       <TableCell className="text-end" onClick={(e) => e.stopPropagation()}>
                         <DropdownMenu modal={false}>
@@ -537,7 +562,7 @@ function ReceiptsContent() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
                             <DropdownMenuLabel>{t('common.actions')}</DropdownMenuLabel>
-                            <DropdownMenuItem className="cursor-pointer" onSelect={() => router.push(`/receipts/details?id=${receipt.id}`)}>
+                            <DropdownMenuItem className="cursor-pointer" onSelect={() => { NProgress.start(); router.push(`/receipts/details?id=${receipt.id}`); }}>
                               <Eye className="me-2 h-4 w-4" /> {t('receipts.view')}
                             </DropdownMenuItem>
                             <DropdownMenuItem className="cursor-pointer" onSelect={() => {
@@ -598,6 +623,12 @@ function ReceiptsContent() {
               <p className="text-muted-foreground mt-2 mb-4">
                 {searchTerm ? t('receipts.noneFoundSearch') : t('receipts.noneFoundHint')}
               </p>
+              {!searchTerm && (
+                <Button variant="outline" disabled={isReadOnlyStore} onClick={() => setIsImportDialogOpen(true)}>
+                  <Upload className="me-2 h-4 w-4" />
+                  Import Past Sales
+                </Button>
+              )}
             </div>
           )}
         </CardContent>
@@ -648,6 +679,13 @@ function ReceiptsContent() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SalesImportDialog
+        mode="sale"
+        isOpen={isImportDialogOpen}
+        onOpenChange={setIsImportDialogOpen}
+        onSuccess={triggerRefresh}
+      />
     </>
   );
 }

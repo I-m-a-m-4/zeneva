@@ -39,6 +39,7 @@ import {
   AlertTriangle,
   Square,
   Pencil,
+  Megaphone,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -68,7 +69,17 @@ import {
   type LookalikeSearchRecord,
   type LookalikeLead,
 } from '@/components/admin/zengtm-lookalike-view';
+import {
+  ZenGtmSocialMentionsView,
+  type SocialChannel,
+  type SocialLinkMode,
+  type SocialMentionItem,
+  type SocialMentionStatus,
+  type SocialPlaybookOption,
+  type SocialReplyTone,
+} from '@/components/admin/zengtm-social-mentions-view';
 import { ZenGtmCsvImportModal } from '@/components/admin/zengtm-csv-import-modal';
+import { apiBase } from '@/lib/platform';
 
 interface EmailVerification {
   canSend: boolean;
@@ -118,6 +129,13 @@ interface LeadItem {
   whatsappInvalidReason?: string | null;
   whatsappCheckedAt?: string | null;
   whatsappSentVia?: string | null;
+  whatsappPitchDirect?: string | null;
+  whatsappPitchTouch1?: string | null;
+  whatsappPitchTouch2?: string | null;
+  whatsappPitchEvidence?: string[];
+  whatsappPitchGap?: string | null;
+  whatsappPitchCraftedAt?: string | null;
+  whatsappLastSentMessage?: string | null;
   intentClicks?: number;
   lastIntentVisitAt?: string | null;
   bounced?: boolean;
@@ -538,7 +556,7 @@ function CompanyFavicon({
 
   return (
     <div
-      className={`${className} rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs`}
+      className={`${className} rounded-lg bg-white dark:bg-[#111113] border border-slate-200/80 dark:border-zinc-800 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs`}
     >
       <img
         src={imgSrc}
@@ -577,9 +595,15 @@ export default function ZenGtmDedicatedPage() {
   const [loadingLifecycle, setLoadingLifecycle] = useState(false);
 
   // Main view tabs (inside Stage 01 Acquire)
-  const [currentView, setCurrentView] = useState<'companies' | 'people' | 'whatsapp' | 'competitors' | 'lookalikes' | 'emails' | 'offers' | 'analytics' | 'usage'>('companies');
+  const [currentView, setCurrentView] = useState<'companies' | 'people' | 'whatsapp' | 'mentions' | 'competitors' | 'lookalikes' | 'emails' | 'offers' | 'analytics' | 'usage'>('companies');
   const [analyticsData, setAnalyticsData] = useState<ZenGtmAnalyticsData | null>(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+
+  // Social Mentions & Community Threads Radar state
+  const [socialMentions, setSocialMentions] = useState<SocialMentionItem[]>([]);
+  const [socialPlaybooks, setSocialPlaybooks] = useState<SocialPlaybookOption[] | undefined>(undefined);
+  const [loadingMentions, setLoadingMentions] = useState(false);
+  const [scanningMentions, setScanningMentions] = useState(false);
 
   // Instagram & Paying-Client Lookalike Finder state
   const [lookalikeRuns, setLookalikeRuns] = useState<LookalikeSearchRecord[]>([]);
@@ -608,7 +632,7 @@ export default function ZenGtmDedicatedPage() {
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [loadingLeads, setLoadingLeads] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [leadStatusFilter, setLeadStatusFilter] = useState<'all' | 'verified' | 'unverified' | 'broken' | 'sent' | 'no_email'>('all');
+  const [leadStatusFilter, setLeadStatusFilter] = useState<'all' | 'boss_ready' | 'verified' | 'unverified' | 'broken' | 'sent' | 'no_email'>('all');
 
   // Offers & A/B testing state (per campaign)
   const [offers, setOffers] = useState<CampaignOffer[]>([]);
@@ -631,9 +655,9 @@ export default function ZenGtmDedicatedPage() {
   const [emailsScope, setEmailsScope] = useState<'campaign' | 'all'>('campaign');
   const [syncingReplies, setSyncingReplies] = useState(false);
 
-  // Discovery Modal State (Global-first, Owner-Gmail Default!)
+  // Discovery Modal State (Core Nigeria/Africa/UAE First + Owner-Gmail Default!)
   const [isDiscoveryOpen, setIsDiscoveryOpen] = useState(false);
-  const [discoveryCity, setDiscoveryCity] = useState('Global');
+  const [discoveryCity, setDiscoveryCity] = useState('Lagos, Nigeria');
   const [discoveryVertical, setDiscoveryVertical] = useState(INITIAL_CANONICAL_CAMPAIGNS[0].title);
   const [discoveryEngine, setDiscoveryEngine] = useState<'owner_social_gmail' | 'keenable_exa' | 'hiring_signals' | 'moltseats'>('owner_social_gmail');
   const [isDiscovering, setIsDiscovering] = useState(false);
@@ -660,8 +684,13 @@ export default function ZenGtmDedicatedPage() {
   } | null>(null);
   const [checkingAdbPhone, setCheckingAdbPhone] = useState(false);
   const [usbWaMode, setUsbWaMode] = useState<'stage_on_phone' | 'auto_send' | 'browser'>('stage_on_phone');
+  const [usbPitchStyle, setUsbPitchStyle] = useState<'safeway_direct' | 'two_step_confirm'>('safeway_direct');
   const [usbWaPackage, setUsbWaPackage] = useState<'com.whatsapp.w4b' | 'com.whatsapp'>('com.whatsapp.w4b');
   const [usbBusyLeadId, setUsbBusyLeadId] = useState<string | null>(null);
+  const [craftingWaLeadId, setCraftingWaLeadId] = useState<string | null>(null);
+  const [bulkCraftingWa, setBulkCraftingWa] = useState(false);
+  const [expandedWaLeadId, setExpandedWaLeadId] = useState<string | null>(null);
+  const [waDraftEdits, setWaDraftEdits] = useState<Record<string, string>>({});
   const [usbBatchState, setUsbBatchState] = useState<{
     active: boolean;
     current: number;
@@ -701,8 +730,23 @@ export default function ZenGtmDedicatedPage() {
     blockedCount: number;
   } | null>(null);
 
-  // Fetch live campaign stats & real counts (served from Upstash Redis cache unless forceRefresh=true)
+  // Fetch live campaign stats & real counts (5-min browser sessionStorage + 2h Upstash gzip Redis -> 0 Firestore reads!)
   const fetchCampaigns = useCallback(async (forceRefresh = false) => {
+    const cacheKey = 'zengtm_ui_campaigns_v2';
+    if (!forceRefresh && typeof window !== 'undefined') {
+      try {
+        const raw = sessionStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.exp > Date.now() && Array.isArray(parsed.campaigns) && parsed.campaigns.length > 0) {
+            setCampaigns(parsed.campaigns);
+            if (parsed.engineState) setEngineState(parsed.engineState);
+            if (Array.isArray(parsed.activityLog)) setActivityLog(parsed.activityLog);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
     try {
       const res = await fetch('/api/admin/seo', {
         method: 'POST',
@@ -719,13 +763,39 @@ export default function ZenGtmDedicatedPage() {
       if (Array.isArray(data.activityLog)) {
         setActivityLog(data.activityLog);
       }
+      if (data.success && typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({
+              exp: Date.now() + 5 * 60 * 1000,
+              campaigns: data.campaigns,
+              engineState: data.engineState,
+              activityLog: data.activityLog,
+            }),
+          );
+        } catch (_) {}
+      }
     } catch (err) {
       console.warn('Failed to fetch live campaign stats:', err);
     }
   }, []);
 
-  // Fetch leads strictly for selected campaign (ZERO fake fallback!)
+  // Fetch leads strictly for selected campaign (5-min sessionStorage + 6h Upstash gzip Redis -> 0 Firestore reads!)
   const fetchLeads = useCallback(async (campaignId: string, forceRefresh = false) => {
+    const cacheKey = `zengtm_ui_leads_v2_${campaignId}`;
+    if (!forceRefresh && typeof window !== 'undefined') {
+      try {
+        const raw = sessionStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.exp > Date.now() && Array.isArray(parsed.leads)) {
+            setLeads(parsed.leads);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
     setLoadingLeads(true);
     try {
       const res = await fetch('/api/admin/seo', {
@@ -740,6 +810,11 @@ export default function ZenGtmDedicatedPage() {
           company: cleanCompanyName(l.company, l.domain),
         }));
         setLeads(formatted);
+        if (typeof window !== 'undefined') {
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ exp: Date.now() + 5 * 60 * 1000, leads: formatted }));
+          } catch (_) {}
+        }
       } else {
         setLeads([]);
       }
@@ -949,6 +1024,128 @@ export default function ZenGtmDedicatedPage() {
       }
     } catch (err: any) {
       toast({ title: 'Push Error', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  // Fetch Social Mentions & Community Threads Radar (lazy-loaded ONLY on Mentions tab; 2-hour cache)
+  const fetchSocialMentions = useCallback(async (forceRefresh = false) => {
+    setLoadingMentions(true);
+    try {
+      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'get_social_mentions', forceRefresh }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.items)) {
+        setSocialMentions(data.items);
+        if (Array.isArray(data.playbooks)) setSocialPlaybooks(data.playbooks);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch social mentions:', err);
+    } finally {
+      setLoadingMentions(false);
+    }
+  }, []);
+
+  const handleScanSocialMentions = async (params: {
+    playbookId: string;
+    customQuery: string;
+    channels: SocialChannel[];
+    region: 'africa' | 'global' | 'both';
+    linkMode: SocialLinkMode;
+    tone: SocialReplyTone;
+  }) => {
+    setScanningMentions(true);
+    toast({
+      title: 'Scanning Social Channels...',
+      description: `Searching ${params.channels.length} channels (X, Reddit, Nairaland, Quora, etc.) via Keenable, Exa & Tavily...`,
+    });
+    try {
+      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'scan_social_mentions', ...params }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.items)) {
+        setSocialMentions(data.items);
+        if (Array.isArray(data.playbooks)) setSocialPlaybooks(data.playbooks);
+        toast({
+          title: `Found ${data.newlyAddedCount ?? 0} New Mention Opportunities`,
+          description: `Scanned ${data.scannedCount ?? 0} live threads via ${(data.enginesUsed || []).join(', ') || 'search APIs'}.`,
+        });
+      } else {
+        toast({
+          title: 'Social Scan Failed',
+          description: data.error || 'Could not complete social scan.',
+          variant: 'destructive',
+        });
+      }
+    } catch (err: any) {
+      toast({ title: 'Social Scan Error', description: err.message, variant: 'destructive' });
+    } finally {
+      setScanningMentions(false);
+    }
+  };
+
+  const handleDraftSocialReply = async (params: {
+    id: string;
+    tone: SocialReplyTone;
+    linkMode: SocialLinkMode;
+  }): Promise<string | null> => {
+    try {
+      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'draft_social_reply', ...params }),
+      });
+      const data = await res.json();
+      if (data.success && data.reply) {
+        if (data.item) {
+          setSocialMentions((prev) => prev.map((it) => (it.id === data.item.id ? data.item : it)));
+        }
+        toast({
+          title: 'AI Reply Ready',
+          description: `Crafted via ${data.provider || 'AI'} — ready to copy & post.`,
+        });
+        return String(data.reply);
+      }
+      toast({
+        title: 'Reply Draft Failed',
+        description: data.error || 'Could not generate reply.',
+        variant: 'destructive',
+      });
+      return null;
+    } catch (err: any) {
+      toast({ title: 'Reply Draft Error', description: err.message, variant: 'destructive' });
+      return null;
+    }
+  };
+
+  const handleUpdateSocialMentionStatus = async (params: {
+    id: string;
+    status?: SocialMentionStatus;
+    suggestedReply?: string;
+  }) => {
+    try {
+      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update_social_mention_status', ...params }),
+      });
+      const data = await res.json();
+      if (data.success && data.item) {
+        setSocialMentions((prev) => prev.map((it) => (it.id === data.item.id ? data.item : it)));
+        if (params.status === 'replied') {
+          toast({
+            title: 'Marked as Mentioned',
+            description: 'Logged to ZenGTM activity & removed from To Mention queue.',
+          });
+        }
+      }
+    } catch (err: any) {
+      toast({ title: 'Update Error', description: err.message, variant: 'destructive' });
     }
   };
 
@@ -1665,23 +1862,149 @@ export default function ZenGtmDedicatedPage() {
     }
   };
 
-  // Anti-Ban Zero-Link Message #1 Generator (4 rotating conversational variations + Double-Tap copy when already emailed!)
-  const buildZeroLinkWhatsAppMessage = (lead: LeadItem): string => {
-    const greeting = lead.contactName ? lead.contactName.split(' ')[0] : `${lead.company} team`;
-    const isDoubleTap = lead.sentStatus === 'sent';
-    const hash = lead.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const noLinkVariations = isDoubleTap
-      ? [
-          `Hi ${greeting} — just sent a quick note to your email about stock & shift control at ${lead.company}, figured WhatsApp might be faster. Are you using a POS right now or tracking manually?`,
-          `Hi ${greeting}, Bello here — dropped a short email earlier regarding cashier variance & live stock for ${lead.company}. Worth a quick 90-second video here instead?`,
-        ]
-      : [
-          `Hi ${greeting}, quick question — how is ${lead.company} tracking daily stock and cashier shift totals right now? We built Zeneva specifically for busy stores to catch leaks automatically.`,
-          `Hi ${greeting}, Bello here (founder of Zeneva). Noticed ${lead.company} online — are you currently running a POS across your counter, or still reconciling stock manually at closing?`,
-          `Hi ${greeting} — quick one: do you get live daily profit and low-stock alerts for ${lead.company} straight on your phone right now, or do you wait for end-of-day reports?`,
-          `Hi ${greeting}, hope business is moving well at ${lead.company}. Quick question — are you sorted on inventory & cashier shift balancing, or open to seeing a 90-second preview of how we automate it?`,
-        ];
-    return noLinkVariations[hash % noLinkVariations.length];
+  // Safeway-Formula Zero-Link WhatsApp Message Resolver (Uses live-scraped AI pitch if crafted, else grounded vertical fallback)
+  const buildZeroLinkWhatsAppMessage = (
+    lead: LeadItem,
+    styleOverride?: 'safeway_direct' | 'two_step_confirm' | 'touch2_after_confirm',
+  ): string => {
+    const style = styleOverride || usbPitchStyle;
+    const editKey = `${lead.id}:${style}`;
+    if (waDraftEdits[editKey] !== undefined) return waDraftEdits[editKey];
+
+    if (style === 'two_step_confirm' && lead.whatsappPitchTouch1) {
+      return lead.whatsappPitchTouch1;
+    }
+    if (style === 'touch2_after_confirm' && lead.whatsappPitchTouch2) {
+      return lead.whatsappPitchTouch2;
+    }
+    if (style === 'safeway_direct' && lead.whatsappPitchDirect) {
+      return lead.whatsappPitchDirect;
+    }
+
+    const watHour = (new Date().getUTCHours() + 1) % 24;
+    const greeting = watHour < 12 ? 'Good morning' : watHour < 17 ? 'Good afternoon' : 'Good evening';
+    const firstName = lead.contactName ? lead.contactName.split(' ')[0] : '';
+    const salutation = firstName ? `${greeting} ${firstName}` : greeting;
+    const city = (lead.location || 'Nigeria').split(',')[0].trim();
+
+    if (style === 'two_step_confirm') {
+      return `${salutation}, is this the official WhatsApp line for ${lead.company}${city && city !== 'Global' && city !== 'Nigeria' ? ` in ${city}` : ''}?`;
+    }
+
+    const painHint = lead.primaryPainPoint || selectedCampaign.painPoint;
+    const stackNote = lead.detectedSoftware
+      ? ` — noticed you're currently on ${lead.detectedSoftware}`
+      : city && city !== 'Global'
+        ? ` in ${city}`
+        : '';
+
+    const core = `I looked at ${lead.company}${stackNote} and saw how much moves through your store daily, yet ${painHint.toLowerCase()}. I build Zeneva specifically for retail businesses like yours — offline-first POS that keeps printing thermal receipts even when internet drops, real-time stock tracking, and cashier anti-theft audit logs on your phone. I have a short 60-second demo video showing how a store like yours runs it — would you like to see it?`;
+
+    if (style === 'touch2_after_confirm') {
+      return `${greeting}, thank you for confirming. ${core}`;
+    }
+    return `${salutation}, Bello here. ${core}`;
+  };
+
+  // Live-research a lead's actual website & craft a Safeway-style hyper-compelling WhatsApp pitch
+  const handleCraftCompellingWaPitch = async (lead: LeadItem, silent = false) => {
+    setCraftingWaLeadId(lead.id);
+    try {
+      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'craft_whatsapp_pitch',
+          leadId: lead.id,
+          campaignId: selectedCampaign.id,
+          campaignTitle: selectedCampaign.title,
+          companyName: lead.company,
+          domain: lead.domain,
+          url: lead.url,
+          recipientName: lead.contactName,
+          location: lead.location,
+          description: lead.description,
+          detectedSoftware: lead.detectedSoftware,
+          detectedTechStack: lead.detectedTechStack,
+          buyingSignals: lead.buyingSignals,
+          primaryPainPoint: lead.primaryPainPoint,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.pitch) {
+        const nowIso = new Date().toISOString();
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === lead.id
+              ? {
+                  ...l,
+                  whatsappPitchDirect: data.pitch.directPitch || data.pitch.text,
+                  whatsappPitchTouch1: data.pitch.touch1Confirm,
+                  whatsappPitchTouch2: data.pitch.touch2AfterConfirm,
+                  whatsappPitchEvidence: data.pitch.evidenceSummary || [],
+                  whatsappPitchGap: data.pitch.observedGap || null,
+                  whatsappPitchCraftedAt: nowIso,
+                }
+              : l,
+          ),
+        );
+        // Clear stale inline draft edits for this lead so fresh AI pitch appears immediately
+        setWaDraftEdits((prev) => {
+          const next = { ...prev };
+          delete next[`${lead.id}:safeway_direct`];
+          delete next[`${lead.id}:two_step_confirm`];
+          delete next[`${lead.id}:touch2_after_confirm`];
+          return next;
+        });
+        if (!silent) {
+          setExpandedWaLeadId(lead.id);
+          toast({
+            title: `✨ Crafted Safeway Pitch for ${lead.company}`,
+            description: data.pitch.scrapedSite
+              ? `Live site inspected (${(data.pitch.evidenceSummary || []).slice(0, 2).join(' • ')})`
+              : `Grounded from lead profile via ${data.pitch.provider || 'AI'}`,
+          });
+        }
+        return data.pitch;
+      }
+      if (!silent) {
+        toast({ title: 'Craft Failed', description: data.error || 'Could not craft pitch.', variant: 'destructive' });
+      }
+      return null;
+    } catch (e: any) {
+      if (!silent) toast({ title: 'Craft Error', description: e.message, variant: 'destructive' });
+      return null;
+    } finally {
+      setCraftingWaLeadId(null);
+    }
+  };
+
+  // Pre-research & craft Safeway pitches for the top 5 unsent clean WhatsApp leads
+  const handleCraftTop5WaPitches = async (queueLeads: LeadItem[]) => {
+    const targets = queueLeads
+      .filter((l) => !l.whatsappSentAt && !l.whatsappInvalid && !l.whatsappPitchCraftedAt)
+      .slice(0, 5);
+    if (targets.length === 0) {
+      toast({
+        title: 'Top 5 Already Researched',
+        description: 'Every upcoming unsent lead already has a live-researched Safeway pitch ready!',
+      });
+      return;
+    }
+    setBulkCraftingWa(true);
+    let crafted = 0;
+    try {
+      for (const lead of targets) {
+        const res = await handleCraftCompellingWaPitch(lead, true);
+        if (res) crafted++;
+      }
+      toast({
+        title: `✨ Researched & Crafted ${crafted}/${targets.length} Safeway Pitches`,
+        description: 'Click any row to preview/tweak its live-scraped message before running your USB queue.',
+      });
+    } finally {
+      setBulkCraftingWa(false);
+    }
   };
 
   // Detect USB-connected Android Phone (USB Debugging) & WhatsApp Business package
@@ -1730,31 +2053,58 @@ export default function ZenGtmDedicatedPage() {
   const handleSendUsbWhatsApp = async (
     lead: LeadItem,
     explicitMode?: 'check_only' | 'stage_on_phone' | 'auto_send',
+    explicitStyle?: 'safeway_direct' | 'two_step_confirm' | 'touch2_after_confirm',
   ) => {
     const rawPhone = lead.whatsapp || lead.phone || '';
     if (!rawPhone) return null;
     const modeToUse = explicitMode || (usbWaMode === 'browser' ? 'stage_on_phone' : usbWaMode);
-    const msg = buildZeroLinkWhatsAppMessage(lead);
+    const styleToUse = explicitStyle || usbPitchStyle;
+    const hasCustomOrCrafted =
+      waDraftEdits[`${lead.id}:${styleToUse}`] !== undefined ||
+      Boolean(lead.whatsappPitchCraftedAt) ||
+      styleToUse === 'touch2_after_confirm';
+    const msg = buildZeroLinkWhatsAppMessage(lead, styleToUse);
 
     setUsbBusyLeadId(lead.id);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await fetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'send_usb_whatsapp',
           leadId: lead.id,
           campaignId: selectedCampaign.id,
+          campaignTitle: selectedCampaign.title,
           companyName: lead.company,
+          domain: lead.domain,
+          url: lead.url,
+          description: lead.description,
+          recipientName: lead.contactName,
+          buyingSignals: lead.buyingSignals,
+          detectedSoftware: lead.detectedSoftware,
+          detectedTechStack: lead.detectedTechStack,
+          primaryPainPoint: lead.primaryPainPoint,
           phone: rawPhone,
           message: msg,
           location: lead.location,
           mode: modeToUse,
+          pitchStyle: styleToUse === 'two_step_confirm' ? 'two_step_confirm' : 'safeway_direct',
+          autoCraft: modeToUse !== 'check_only' && !hasCustomOrCrafted,
           packageName: usbWaPackage,
         }),
       });
       const data = await res.json();
       const nowIso = new Date().toISOString();
+      const pitchPatch = data.pitch
+        ? {
+            whatsappPitchDirect: data.pitch.directPitch,
+            whatsappPitchTouch1: data.pitch.touch1Confirm,
+            whatsappPitchTouch2: data.pitch.touch2AfterConfirm,
+            whatsappPitchEvidence: data.pitch.evidenceSummary || [],
+            whatsappPitchGap: data.pitch.observedGap || null,
+            whatsappPitchCraftedAt: nowIso,
+          }
+        : {};
 
       if (data.status === 'not_on_whatsapp' || data.status === 'invalid_format') {
         setLeads((prev) =>
@@ -1762,6 +2112,7 @@ export default function ZenGtmDedicatedPage() {
             l.id === lead.id
               ? {
                   ...l,
+                  ...pitchPatch,
                   whatsapp: data.normalizedPhone || l.whatsapp,
                   whatsappInvalid: true,
                   whatsappVerified: false,
@@ -1782,18 +2133,22 @@ export default function ZenGtmDedicatedPage() {
             l.id === lead.id
               ? {
                   ...l,
+                  ...pitchPatch,
                   whatsapp: data.normalizedPhone || l.whatsapp,
                   whatsappInvalid: false,
                   whatsappVerified: true,
                   whatsappSentAt: nowIso,
                   whatsappSentVia: data.sentVia || usbWaPackage,
+                  whatsappLastSentMessage: data.dispatchedMessage || msg,
                 }
               : l,
           ),
         );
         toast({
           title: `📱 Sent via WhatsApp Business → ${lead.company}`,
-          description: data.reason,
+          description: data.pitch?.scrapedSite
+            ? `Auto-researched live site & sent Safeway pitch! ${data.reason}`
+            : data.reason,
         });
       } else if (data.status === 'staged_on_phone' || data.status === 'valid_on_whatsapp') {
         setLeads((prev) =>
@@ -1801,6 +2156,7 @@ export default function ZenGtmDedicatedPage() {
             l.id === lead.id
               ? {
                   ...l,
+                  ...pitchPatch,
                   whatsapp: data.normalizedPhone || l.whatsapp,
                   whatsappInvalid: false,
                   whatsappVerified: true,
@@ -1814,7 +2170,7 @@ export default function ZenGtmDedicatedPage() {
           title:
             data.status === 'valid_on_whatsapp'
               ? `✅ Valid WhatsApp: ${lead.company}`
-              : `📱 Opened on Your Phone: ${lead.company}`,
+              : `📱 Opened Safeway Pitch on Phone: ${lead.company}`,
           description: data.reason,
         });
       } else {
@@ -2019,8 +2375,23 @@ export default function ZenGtmDedicatedPage() {
     toast({ title: 'Export Complete', description: `${filteredLeads.length} leads exported to CSV.` });
   };
 
+  const GENERIC_ROLE_UI_RE =
+    /^(?:info|infos|sales|hello|hi|enquiries|enquiry|inquiries|inquiry|office|admin|care|contact|support|customercare|customerservice|customerservices|customersupport|clientcare|clientservice|reception|orders|store|pharmacy|help|general|mail|finance|accounts|hr|careers|reservations|admissions|governance|complaints|marketing|legal|team|service|services|branch)@|\.(?:branch|store|office|support)@/i;
+  const isBossOrOwnerEmail = (l: LeadItem) => {
+    const em = String(l.email || '').trim().toLowerCase();
+    return Boolean(em) && !GENERIC_ROLE_UI_RE.test(em);
+  };
+
   const brokenLeadsCount = leads.filter(
     (l) => l.bounced === true || l.verification?.status === 'invalid'
+  ).length;
+  const bossReadyLeadsCount = leads.filter(
+    (l) =>
+      !l.bounced &&
+      l.verification?.status === 'verified' &&
+      l.verification?.canSend &&
+      l.sentStatus !== 'sent' &&
+      isBossOrOwnerEmail(l)
   ).length;
   const verifiedLeadsCount = leads.filter(
     (l) =>
@@ -2042,7 +2413,9 @@ export default function ZenGtmDedicatedPage() {
 
   const filteredLeads = leads.filter((lead) => {
     const isBroken = lead.bounced === true || lead.verification?.status === 'invalid';
-    if (leadStatusFilter === 'verified') {
+    if (leadStatusFilter === 'boss_ready') {
+      if (isBroken || !(lead.verification?.status === 'verified' && lead.verification?.canSend && lead.sentStatus !== 'sent' && isBossOrOwnerEmail(lead))) return false;
+    } else if (leadStatusFilter === 'verified') {
       if (isBroken || !(lead.verification?.status === 'verified' && lead.verification?.canSend && lead.sentStatus !== 'sent')) return false;
     } else if (leadStatusFilter === 'unverified') {
       if (isBroken || !(Boolean(lead.email) && lead.verification?.status !== 'verified' && lead.sentStatus !== 'sent')) return false;
@@ -2080,11 +2453,11 @@ export default function ZenGtmDedicatedPage() {
   ).length;
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#FAFAFA] dark:bg-slate-950 text-slate-800 dark:text-slate-200 font-zengtm zengtm-type tracking-[-0.015em] antialiased">
+    <div className="flex h-screen w-full overflow-hidden bg-[#FAFAFA] dark:bg-[#09090b] text-slate-800 dark:text-zinc-200 font-zengtm zengtm-type tracking-[-0.015em] antialiased">
       {/* ========================================================= */}
       {/* LEFT SIDEBAR: LIVE CAMPAIGNS + REAL-TIME DAEMON FEED      */}
       {/* ========================================================= */}
-      <aside className="w-64 sm:w-72 border-r border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 flex flex-col justify-between shrink-0 h-full overflow-hidden select-none">
+      <aside className="w-64 sm:w-72 border-r border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] flex flex-col justify-between shrink-0 h-full overflow-hidden select-none">
         <div className="p-4 sm:p-5 space-y-5 overflow-y-auto flex-1">
           {/* 1. ZenGTM Logo Header */}
           <div className="flex items-center justify-between pt-1 pb-1">
@@ -2104,7 +2477,7 @@ export default function ZenGtmDedicatedPage() {
             <button
               type="button"
               onClick={() => fetchCampaigns()}
-              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors p-1"
+              className="text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors p-1"
               title="Refresh live counts & daemon feed"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -2128,8 +2501,8 @@ export default function ZenGtmDedicatedPage() {
                     onClick={() => setSelectedCampaignId(camp.id)}
                     className={`w-full px-3 py-2 rounded-xl text-left text-xs transition-all flex items-center justify-between gap-2 border ${
                       isSelected
-                        ? 'bg-white dark:bg-slate-900 border-slate-900 dark:border-white text-slate-900 dark:text-white font-bold shadow-xs'
-                        : 'bg-transparent border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-900'
+                        ? 'bg-white dark:bg-[#111113] border-slate-900 dark:border-white text-slate-900 dark:text-white font-bold shadow-xs'
+                        : 'bg-transparent border-transparent text-slate-600 dark:text-zinc-400 hover:bg-slate-100/70 dark:hover:bg-zinc-900'
                     }`}
                   >
                     <div className="flex items-center gap-2 truncate">
@@ -2161,7 +2534,7 @@ export default function ZenGtmDedicatedPage() {
           </div>
 
           {/* 3. Real-Time Daemon Activity Feed */}
-          <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-zinc-800/80">
             <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold uppercase tracking-wider px-1">
               <span className="flex items-center gap-1.5">
                 <span className={`w-1.5 h-1.5 rounded-full ${engineState.autopilotEnabled ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
@@ -2190,12 +2563,12 @@ export default function ZenGtmDedicatedPage() {
                   return (
                     <div
                       key={ev.id || idx}
-                      className="px-2.5 py-2 rounded-lg bg-slate-50/70 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800/70 space-y-0.5"
+                      className="px-2.5 py-2 rounded-lg bg-slate-50/70 dark:bg-zinc-900/60 border border-slate-100 dark:border-zinc-800/70 space-y-0.5"
                     >
                       <div className="flex items-start justify-between gap-1.5">
                         <div className="flex items-start gap-1.5 min-w-0">
                           <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
-                          <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug">
+                          <p className="text-[11px] font-semibold text-slate-700 dark:text-zinc-200 leading-snug">
                             {ev.summary}
                           </p>
                         </div>
@@ -2217,9 +2590,9 @@ export default function ZenGtmDedicatedPage() {
         </div>
 
         {/* Daily Daemon Heartbeat Footer */}
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5 bg-slate-50/50 dark:bg-slate-950 shrink-0">
+        <div className="p-4 border-t border-slate-100 dark:border-zinc-800/80 space-y-1.5 bg-slate-50/50 dark:bg-[#09090b] shrink-0">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+            <span className="font-semibold text-slate-700 dark:text-zinc-300 flex items-center gap-1.5">
               <Radio className={`w-3.5 h-3.5 ${engineState.autopilotEnabled ? 'text-emerald-500 animate-pulse' : 'text-amber-500'}`} />
               Gaussian Daily Quota
             </span>
@@ -2236,9 +2609,9 @@ export default function ZenGtmDedicatedPage() {
       {/* ========================================================= */}
       {/* RIGHT MAIN AREA: FULL WIDTH, 5-STAGE GTM LIFECYCLE OS     */}
       {/* ========================================================= */}
-      <main className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-slate-950">
+      <main className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-[#09090b]">
         {/* TOP 5-STAGE GTM LIFECYCLE SWITCHER BAR */}
-        <nav className="px-6 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-[#FBFBFA] dark:bg-slate-950 flex items-center justify-between gap-3 shrink-0 overflow-x-auto select-none">
+        <nav className="px-6 py-2 border-b border-slate-200/80 dark:border-zinc-800/80 bg-[#FBFBFA] dark:bg-[#09090b] flex items-center justify-between gap-3 shrink-0 overflow-x-auto select-none">
           <div className="flex items-center gap-1.5">
             {[
               {
@@ -2298,8 +2671,8 @@ export default function ZenGtmDedicatedPage() {
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap border ${
                     active
-                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white shadow-2xs'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:border-slate-400'
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-zinc-900 dark:border-white shadow-2xs'
+                      : 'bg-white dark:bg-[#111113] text-slate-600 dark:text-zinc-400 border-slate-200/80 dark:border-zinc-800 hover:border-slate-400'
                   }`}
                 >
                   <span className={`font-mono text-[10px] ${active ? 'text-orange-400 dark:text-orange-600' : 'text-slate-400'}`}>
@@ -2309,10 +2682,10 @@ export default function ZenGtmDedicatedPage() {
                   <span
                     className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
                       active
-                        ? 'bg-white/15 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                        ? 'bg-white/15 text-white dark:bg-zinc-900/15 dark:text-zinc-900'
                         : st.alert
                           ? 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300'
-                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                          : 'bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400'
                     }`}
                   >
                     {st.badge}
@@ -2365,13 +2738,13 @@ export default function ZenGtmDedicatedPage() {
         ) : (
           <>
         {/* TOP LIVE CLICKABLE PIPELINE STAGES & GAUSSIAN HEADER BAR */}
-        <header className="px-6 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+        <header className="px-6 py-3.5 border-b border-slate-200/80 dark:border-zinc-800/80 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 shrink-0 bg-white dark:bg-[#09090b]">
           {/* Interactive Live Pipeline Stages for Selected Campaign */}
           <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 text-xs">
             <button
               type="button"
               onClick={() => { setCurrentView('companies'); setLeadStatusFilter('all'); }}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 hover:border-slate-400 transition-colors flex items-center gap-1.5 shrink-0"
+              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#111113] hover:border-slate-400 transition-colors flex items-center gap-1.5 shrink-0"
             >
               <span className="text-[10px] font-bold uppercase text-slate-400">Storefronts</span>
               <span className="font-mono font-extrabold text-slate-900 dark:text-white">{leads.length}</span>
@@ -2390,7 +2763,7 @@ export default function ZenGtmDedicatedPage() {
             <button
               type="button"
               onClick={() => setCurrentView('emails')}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 transition-colors flex items-center gap-1.5 shrink-0"
+              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111113] hover:border-slate-400 transition-colors flex items-center gap-1.5 shrink-0"
             >
               <span className="text-[10px] font-bold uppercase text-slate-400">Sent</span>
               <span className="font-mono font-extrabold text-blue-600 dark:text-blue-400">{selectedCampaign.pitchedCount || sentLeadsCount}</span>
@@ -2399,7 +2772,7 @@ export default function ZenGtmDedicatedPage() {
             <button
               type="button"
               onClick={() => setCurrentView('offers')}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 transition-colors flex items-center gap-1.5 shrink-0"
+              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111113] hover:border-slate-400 transition-colors flex items-center gap-1.5 shrink-0"
             >
               <span className="text-[10px] font-bold uppercase text-slate-400">Replies</span>
               <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
@@ -2410,9 +2783,9 @@ export default function ZenGtmDedicatedPage() {
 
           {/* Live Daily Quota (200/day) + Gaussian Autopilot Toggle + Run Pass */}
           <div className="flex items-center gap-2 self-end xl:self-center shrink-0">
-            <div className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-600 dark:text-slate-400 flex items-center gap-2 shadow-2xs">
+            <div className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#111113] text-xs font-mono text-slate-600 dark:text-zinc-400 flex items-center gap-2 shadow-2xs" title="Amplemarket Precision Mode: Autopilot ONLY sends to verified named Bosses & Direct Owner emails in Nigeria, Africa & UAE (zero info@/sales@ waste!)">
               <span className={`w-2 h-2 rounded-full ${engineState.autopilotEnabled ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              <span>{engineState.sentToday}/{engineState.dailyCap || 200} today &bull; Port 25 ∞</span>
+              <span>{engineState.sentToday}/{engineState.dailyCap || 200} today &bull; 🎯 Boss-Only NG/AF/UAE</span>
             </div>
 
             <Button
@@ -2432,7 +2805,7 @@ export default function ZenGtmDedicatedPage() {
               size="sm"
               onClick={handleRunGaussianPassNow}
               disabled={runningGaussianPass}
-              className="h-8 text-xs font-bold gap-1.5 border-slate-200 dark:border-slate-800"
+              className="h-8 text-xs font-bold gap-1.5 border-slate-200 dark:border-zinc-800"
               title="Immediately scour new leads, verify Port 25, and send 1–2 Gaussian-paced emails for this campaign"
             >
               <Zap className={`w-3.5 h-3.5 text-orange-500 ${runningGaussianPass ? 'animate-spin' : ''}`} />
@@ -2444,7 +2817,7 @@ export default function ZenGtmDedicatedPage() {
               className={`font-bold text-xs px-4 py-2 h-8 rounded-lg shadow-sm transition-all gap-1.5 ${
                 engineState.autopilotEnabled
                   ? 'bg-[#059669] hover:bg-[#047857] text-white'
-                  : 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900'
               }`}
             >
               {engineState.autopilotEnabled ? (
@@ -2463,16 +2836,16 @@ export default function ZenGtmDedicatedPage() {
         </header>
 
         {/* SUBNAV PILLS & FILTER BAR */}
-        <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800/80 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 shrink-0 bg-[#FCFCFC] dark:bg-slate-950">
+        <div className="px-6 py-3 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 shrink-0 bg-[#FCFCFC] dark:bg-[#09090b]">
           {/* View Switcher Pills: Companies | People | Emails | Offers & A/B | API Usage */}
-          <div className="flex items-center gap-1 bg-slate-100/80 dark:bg-slate-900 p-1 rounded-xl w-fit overflow-x-auto">
+          <div className="flex items-center gap-1 bg-slate-100/80 dark:bg-[#111113] p-1 rounded-xl w-fit overflow-x-auto">
             <button
               type="button"
               onClick={() => setCurrentView('companies')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'companies'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900 shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <Building2 className="w-3.5 h-3.5" />
@@ -2485,8 +2858,8 @@ export default function ZenGtmDedicatedPage() {
               onClick={() => setCurrentView('people')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'people'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900 shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -2499,7 +2872,7 @@ export default function ZenGtmDedicatedPage() {
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'whatsapp'
                   ? 'bg-[#059669] text-white shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <WhatsAppIcon className="w-3.5 h-3.5" />
@@ -2512,13 +2885,34 @@ export default function ZenGtmDedicatedPage() {
             <button
               type="button"
               onClick={() => {
+                setCurrentView('mentions');
+                if (socialMentions.length === 0) fetchSocialMentions();
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                currentView === 'mentions'
+                  ? 'bg-[#F47125] text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
+              }`}
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>Mentions</span>
+              {socialMentions.filter((m) => m.status === 'new').length > 0 && (
+                <span className="text-[10px] opacity-85 font-mono">
+                  ({socialMentions.filter((m) => m.status === 'new').length})
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setCurrentView('competitors');
                 if (competitorsIntel.length === 0) fetchCompetitorIntel();
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'competitors'
                   ? 'bg-orange-600 text-white shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <Swords className="w-3.5 h-3.5" />
@@ -2535,7 +2929,7 @@ export default function ZenGtmDedicatedPage() {
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'lookalikes'
                   ? 'bg-orange-600 text-white shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 text-pink-500" />
@@ -2553,8 +2947,8 @@ export default function ZenGtmDedicatedPage() {
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'emails'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900 shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <Mail className="w-3.5 h-3.5" />
@@ -2570,8 +2964,8 @@ export default function ZenGtmDedicatedPage() {
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'offers'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900 shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <FlaskConical className="w-3.5 h-3.5" />
@@ -2587,8 +2981,8 @@ export default function ZenGtmDedicatedPage() {
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'analytics'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900 shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5 text-orange-500" />
@@ -2603,8 +2997,8 @@ export default function ZenGtmDedicatedPage() {
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 currentView === 'usage'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900 shadow-2xs'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900'
               }`}
             >
               <Cpu className="w-3.5 h-3.5" />
@@ -2621,7 +3015,7 @@ export default function ZenGtmDedicatedPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={`Filter ${selectedCampaign.title}...`}
-                className="pl-8 h-8 text-xs bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 rounded-lg"
+                className="pl-8 h-8 text-xs bg-white dark:bg-[#111113] border-slate-200 dark:border-zinc-800 rounded-lg"
               />
             </div>
 
@@ -2630,7 +3024,7 @@ export default function ZenGtmDedicatedPage() {
               size="sm"
               onClick={handleUpgradeBossEmails}
               disabled={upgradingBossEmails || leads.length === 0}
-              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 shadow-2xs whitespace-nowrap"
+              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-[#111113] text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 shadow-2xs whitespace-nowrap"
               title="Find LinkedIn Founders/MDs & upgrade generic info@ M365 stores to direct Boss emails at $0"
             >
               <Trophy className={`w-3 h-3 text-amber-500 ${upgradingBossEmails ? 'animate-spin' : ''}`} />
@@ -2642,7 +3036,7 @@ export default function ZenGtmDedicatedPage() {
               size="sm"
               onClick={handleVerifyAll}
               disabled={verifyingAll || leads.length === 0}
-              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 shadow-2xs"
+              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-[#111113] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 shadow-2xs"
             >
               <Zap className={`w-3 h-3 text-emerald-500 ${verifyingAll ? 'animate-spin' : ''}`} />
               <span>{verifyingAll ? 'Verifying...' : 'Verify All'}</span>
@@ -2652,7 +3046,7 @@ export default function ZenGtmDedicatedPage() {
               variant="outline"
               size="sm"
               onClick={() => setIsCsvImportOpen(true)}
-              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 shadow-2xs whitespace-nowrap"
+              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-[#111113] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 shadow-2xs whitespace-nowrap"
               title="Import Outscraper Google Maps, Apollo, Clay or Excel CSV leads"
             >
               <Upload className="w-3 h-3 text-blue-500" />
@@ -2663,7 +3057,7 @@ export default function ZenGtmDedicatedPage() {
               variant="outline"
               size="sm"
               onClick={() => setIsDiscoveryOpen(true)}
-              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 shadow-2xs whitespace-nowrap"
+              className="h-8 text-xs font-semibold gap-1.5 bg-white dark:bg-[#111113] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 shadow-2xs whitespace-nowrap"
             >
               <Sparkles className="w-3 h-3 text-orange-500" />
               <span>Live Scour</span>
@@ -2673,7 +3067,7 @@ export default function ZenGtmDedicatedPage() {
               variant="ghost"
               size="sm"
               onClick={handleExportLeads}
-              className="h-8 text-xs font-semibold gap-1 text-slate-600 dark:text-slate-400"
+              className="h-8 text-xs font-semibold gap-1 text-slate-600 dark:text-zinc-400"
               title="Export current campaign leads to CSV"
             >
               <Download className="w-3.5 h-3.5" />
@@ -2683,7 +3077,7 @@ export default function ZenGtmDedicatedPage() {
 
         {/* LIVE REAL-TIME VERIFICATION PROGRESS BANNER */}
         {verificationProgress && (
-          <div className="px-6 py-3 bg-[#F4FBF7] dark:bg-emerald-950/20 border-b border-emerald-200/80 dark:border-emerald-900/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+          <div className="px-6 py-3 bg-[#F4FBF7] dark:bg-zinc-900/80 border-b border-emerald-200/80 dark:border-emerald-900/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-3 w-full sm:w-auto">
               <span className={`w-2.5 h-2.5 rounded-full ${verificationProgress.active ? 'bg-emerald-500 animate-ping' : 'bg-emerald-600'}`} />
               <div className="space-y-0.5">
@@ -2693,10 +3087,10 @@ export default function ZenGtmDedicatedPage() {
                   <span className="text-[11px] text-slate-400 font-mono">({verificationProgress.current}/{verificationProgress.total})</span>
                 </p>
                 {verificationProgress.active ? (
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 font-mono flex items-center gap-1.5 truncate max-w-lg">
+                  <p className="text-[11px] text-slate-600 dark:text-zinc-400 font-mono flex items-center gap-1.5 truncate max-w-lg">
                     <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                     <span>Probing:</span>
-                    <strong className="text-slate-900 dark:text-slate-100 truncate">{verificationProgress.currentEmail}</strong>
+                    <strong className="text-slate-900 dark:text-zinc-100 truncate">{verificationProgress.currentEmail}</strong>
                   </p>
                 ) : (
                   <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
@@ -2735,12 +3129,13 @@ export default function ZenGtmDedicatedPage() {
         <div className="flex-1 overflow-y-auto">
           {/* VERIFIED / UNVERIFIED / BROKEN / SENT / NEEDS CRAWL FILTER BAR */}
           {(currentView === 'companies' || currentView === 'people') && (
-            <div className="px-6 py-2.5 border-b border-slate-100 dark:border-slate-800/80 bg-white dark:bg-slate-950 flex items-center justify-between gap-3 flex-wrap">
+            <div className="px-6 py-2.5 border-b border-slate-100 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-1.5 flex-wrap text-xs">
                 {[
                   { id: 'all' as const, label: 'All Leads', count: leads.length, dot: 'bg-slate-400' },
-                  { id: 'verified' as const, label: 'Verified Ready', count: verifiedLeadsCount, dot: 'bg-emerald-500' },
-                  { id: 'unverified' as const, label: 'Unverified Email', count: unverifiedLeadsCount, dot: 'bg-amber-500' },
+                  { id: 'boss_ready' as const, label: '👑 Boss / Owner Ready', count: bossReadyLeadsCount, dot: 'bg-amber-500' },
+                  { id: 'verified' as const, label: 'All Verified', count: verifiedLeadsCount, dot: 'bg-emerald-500' },
+                  { id: 'unverified' as const, label: 'Unverified Email', count: unverifiedLeadsCount, dot: 'bg-amber-400' },
                   { id: 'broken' as const, label: 'Broken Email', count: brokenLeadsCount, dot: 'bg-rose-500' },
                   { id: 'sent' as const, label: 'Sent', count: sentLeadsCount, dot: 'bg-blue-500' },
                   { id: 'no_email' as const, label: 'Needs Crawl', count: noEmailLeadsCount, dot: 'bg-slate-300' },
@@ -2753,8 +3148,8 @@ export default function ZenGtmDedicatedPage() {
                       onClick={() => setLeadStatusFilter(pill.id)}
                       className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all flex items-center gap-1.5 border ${
                         active
-                          ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
-                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-400'
+                          ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-zinc-900 dark:border-white'
+                          : 'bg-white dark:bg-[#111113] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800 hover:border-slate-400'
                       }`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />
@@ -2774,7 +3169,7 @@ export default function ZenGtmDedicatedPage() {
           {currentView === 'companies' && (
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-[#FBFBFA] dark:bg-slate-900/60 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-[#FBFBFA] dark:bg-zinc-900/60 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                   <th className="py-3 px-6 font-bold">Company</th>
                   <th className="py-3 px-6 font-bold">Buying Signal &amp; Context</th>
                   <th className="py-3 px-6 font-bold whitespace-nowrap">Email Status</th>
@@ -2783,7 +3178,7 @@ export default function ZenGtmDedicatedPage() {
                   <th className="py-3 px-6 font-bold text-center w-12">+</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                 {loadingLeads ? (
                   <tr>
                     <td colSpan={6} className="py-16 text-center text-slate-400">
@@ -2793,7 +3188,7 @@ export default function ZenGtmDedicatedPage() {
                 ) : filteredLeads.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-16 text-center space-y-3">
-                      <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                      <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">
                         No leads discovered yet for {selectedCampaign.title}
                       </p>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
@@ -2817,7 +3212,7 @@ export default function ZenGtmDedicatedPage() {
                       <tr
                         key={lead.id}
                         onClick={() => handleOpenPitchModal(lead)}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition-colors cursor-pointer group"
+                        className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/40 transition-colors cursor-pointer group"
                       >
                         {/* Company & Domain */}
                         <td className="py-3.5 px-6">
@@ -2841,7 +3236,7 @@ export default function ZenGtmDedicatedPage() {
                               {lead.buyingSignals[0]}
                             </p>
                           )}
-                          <p className="text-slate-500 dark:text-slate-400 text-xs leading-relaxed line-clamp-1">
+                          <p className="text-slate-500 dark:text-zinc-400 text-xs leading-relaxed line-clamp-1">
                             {lead.description}
                           </p>
                         </td>
@@ -2885,10 +3280,20 @@ export default function ZenGtmDedicatedPage() {
                             ) : (
                               <span className="text-[11px] text-slate-400">Needs crawl</span>
                             )}
+                            {lead.contactName && (
+                              <p className="text-[10px] font-bold text-amber-700 dark:text-amber-400 truncate max-w-[220px]">
+                                👑 {lead.contactName}{lead.contactRole ? ` • ${lead.contactRole}` : ''}
+                              </p>
+                            )}
                             {lead.email && (
-                              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate max-w-[210px]">
+                              <p className="text-[11px] font-mono text-slate-600 dark:text-zinc-300 truncate max-w-[210px]">
                                 {lead.email}
                               </p>
+                            )}
+                            {isVerified && lead.email && !isBossOrOwnerEmail(lead) && lead.sentStatus !== 'sent' && (
+                              <span className="inline-block text-[9px] font-semibold text-amber-600 dark:text-amber-400/90">
+                                Held by Boss-Only Guard (role inbox)
+                              </span>
                             )}
                           </div>
                         </td>
@@ -2899,7 +3304,7 @@ export default function ZenGtmDedicatedPage() {
                         </td>
 
                         {/* Fit Score */}
-                        <td className="py-3.5 px-6 text-center whitespace-nowrap font-mono font-bold text-slate-800 dark:text-slate-200">
+                        <td className="py-3.5 px-6 text-center whitespace-nowrap font-mono font-bold text-slate-800 dark:text-zinc-200">
                           {lead.fitScore || 85}%
                         </td>
 
@@ -2911,7 +3316,7 @@ export default function ZenGtmDedicatedPage() {
                               e.stopPropagation();
                               handleOpenPitchModal(lead);
                             }}
-                            className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-900 hover:text-white dark:bg-slate-800 dark:hover:bg-white dark:hover:text-slate-900 text-slate-600 font-bold flex items-center justify-center transition-all shadow-2xs"
+                            className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-900 hover:text-white dark:bg-zinc-800 dark:hover:bg-white dark:hover:text-zinc-900 text-slate-600 font-bold flex items-center justify-center transition-all shadow-2xs"
                             title="Inspect Buying Signal, Verification & Target Cold Email"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -2929,7 +3334,7 @@ export default function ZenGtmDedicatedPage() {
           {currentView === 'people' && (
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-[#FBFBFA] dark:bg-slate-900/60 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-[#FBFBFA] dark:bg-zinc-900/60 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                   <th className="py-3 px-6 font-bold">Decision Maker</th>
                   <th className="py-3 px-6 font-bold">Company</th>
                   <th className="py-3 px-6 font-bold">Direct Channels</th>
@@ -2938,7 +3343,7 @@ export default function ZenGtmDedicatedPage() {
                   <th className="py-3 px-6 font-bold text-right">Inspect</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                 {filteredLeads.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-16 text-center text-slate-400">
@@ -2950,7 +3355,7 @@ export default function ZenGtmDedicatedPage() {
                     <tr
                       key={lead.id}
                       onClick={() => handleOpenPitchModal(lead)}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition-colors cursor-pointer"
+                      className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/40 transition-colors cursor-pointer"
                     >
                       <td className="py-3.5 px-6">
                         <div className="flex items-center gap-2.5">
@@ -2972,7 +3377,7 @@ export default function ZenGtmDedicatedPage() {
                         <div className="flex items-center gap-2">
                           <CompanyFavicon domain={lead.domain} company={lead.company} className="w-5 h-5 p-0.5 rounded-xs" />
                           <div>
-                            <p className="font-semibold text-slate-800 dark:text-slate-200">{lead.company}</p>
+                            <p className="font-semibold text-slate-800 dark:text-zinc-200">{lead.company}</p>
                             <p className="text-[11px] text-slate-400 font-mono">{lead.domain}</p>
                           </div>
                         </div>
@@ -2980,7 +3385,7 @@ export default function ZenGtmDedicatedPage() {
 
                       <td className="py-3.5 px-6">
                         <div className="space-y-0.5">
-                          <p className="font-mono text-slate-600 dark:text-slate-300 text-[11px]">{lead.email || '—'}</p>
+                          <p className="font-mono text-slate-600 dark:text-zinc-300 text-[11px]">{lead.email || '—'}</p>
                           {(lead.whatsapp || lead.phone) && (
                             <p className="text-emerald-600 font-mono text-[11px] flex items-center gap-1">
                               <WhatsAppIcon className="w-3 h-3" />
@@ -3024,7 +3429,7 @@ export default function ZenGtmDedicatedPage() {
                             e.stopPropagation();
                             handleOpenPitchModal(lead);
                           }}
-                          className="h-7 text-[11px] font-bold text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800"
+                          className="h-7 text-[11px] font-bold text-slate-700 dark:text-zinc-200 border-slate-200 dark:border-zinc-800"
                         >
                           Signal &amp; Email
                         </Button>
@@ -3064,8 +3469,8 @@ export default function ZenGtmDedicatedPage() {
             ).sort((a, b) => (b.intentClicks || 0) - (a.intentClicks || 0) || (b.fitScore || 0) - (a.fitScore || 0));
 
             return (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                <div className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#F4FBF7] dark:bg-emerald-950/20">
+              <div className="divide-y divide-slate-100 dark:divide-zinc-800/80">
+                <div className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#F4FBF7] dark:bg-zinc-900/80">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                       <WhatsAppIcon className="w-4 h-4 text-[#25D366]" />
@@ -3077,7 +3482,7 @@ export default function ZenGtmDedicatedPage() {
                       }`}>
                         {waSentToday} / 20 safe daily pace
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white dark:bg-slate-900 text-slate-600 border border-slate-200 dark:border-slate-800">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white dark:bg-[#111113] text-slate-600 border border-slate-200 dark:border-zinc-800">
                         Zero-Link Msg #1 • Auto Invalid-Number Guard
                       </span>
                     </h2>
@@ -3106,7 +3511,7 @@ export default function ZenGtmDedicatedPage() {
                             ? f.id === 'invalid'
                               ? 'bg-rose-600 text-white border-rose-600'
                               : 'bg-emerald-700 text-white border-emerald-700'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-emerald-300'
+                            : 'bg-white dark:bg-[#111113] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-emerald-300'
                         }`}
                       >
                         {f.label}
@@ -3116,7 +3521,7 @@ export default function ZenGtmDedicatedPage() {
                 </div>
 
                 {/* USB ANDROID PHONE (ADB) WHATSAPP BUSINESS BRIDGE BAR */}
-                <div className="px-6 py-3 bg-white dark:bg-slate-950 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                <div className="px-6 py-3 bg-white dark:bg-[#09090b] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
@@ -3124,7 +3529,7 @@ export default function ZenGtmDedicatedPage() {
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
                           : adbPhone?.unauthorized
                             ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 dark:bg-[#111113] dark:text-zinc-300 dark:border-zinc-800'
                       }`}
                     >
                       <Smartphone className="w-3.5 h-3.5" />
@@ -3161,9 +3566,34 @@ export default function ZenGtmDedicatedPage() {
                     )}
                   </div>
 
-                  {/* Mode Selector + Safe Batch Runner */}
+                  {/* Mode Selector + Safeway Pitch Style + Safe Batch Runner */}
                   <div className="flex items-center gap-2 flex-wrap">
-                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-900 text-[11px]">
+                    <div
+                      className="inline-flex rounded-lg border border-orange-200 dark:border-orange-900/50 p-0.5 bg-orange-50/70 dark:bg-orange-950/30 text-[11px]"
+                      title="Safeway Direct sends the full live-researched proof + gap + 60s demo video question in 1 message. 2-Step Confirm asks 'Is this the official WhatsApp?' first, then you send the 'Thank you for confirming...' pitch once they reply!"
+                    >
+                      {(
+                        [
+                          { id: 'safeway_direct', label: '🎯 Safeway Direct' },
+                          { id: 'two_step_confirm', label: '💬 2-Step Confirm' },
+                        ] as const
+                      ).map((ps) => (
+                        <button
+                          key={ps.id}
+                          type="button"
+                          onClick={() => setUsbPitchStyle(ps.id)}
+                          className={`px-2 py-1 rounded-md font-bold transition-colors ${
+                            usbPitchStyle === ps.id
+                              ? 'bg-[#F47125] text-white shadow-2xs'
+                              : 'text-orange-800 dark:text-orange-300 hover:bg-orange-100/70'
+                          }`}
+                        >
+                          {ps.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-800 p-0.5 bg-slate-50 dark:bg-[#111113] text-[11px]">
                       {(
                         [
                           { id: 'stage_on_phone', label: '👁️ Open on Phone' },
@@ -3179,7 +3609,7 @@ export default function ZenGtmDedicatedPage() {
                             usbWaMode === m.id
                               ? m.id === 'auto_send'
                                 ? 'bg-emerald-600 text-white shadow-2xs'
-                                : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                                : 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-2xs'
                               : 'text-slate-500 hover:text-slate-800'
                           }`}
                         >
@@ -3192,12 +3622,28 @@ export default function ZenGtmDedicatedPage() {
                       <select
                         value={usbWaPackage}
                         onChange={(e) => setUsbWaPackage(e.target.value as 'com.whatsapp.w4b' | 'com.whatsapp')}
-                        className="h-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                        className="h-7 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111113] px-2 text-[11px] font-semibold text-slate-700 dark:text-zinc-300"
                       >
                         <option value="com.whatsapp.w4b">WhatsApp Business</option>
                         <option value="com.whatsapp">Personal WhatsApp</option>
                       </select>
                     )}
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={bulkCraftingWa || Boolean(usbBatchState?.active) || waFilter === 'invalid'}
+                      onClick={() => handleCraftTop5WaPitches(visibleWaLeads)}
+                      className="h-7 text-[11px] font-bold gap-1.5 border-orange-200 text-orange-700 hover:bg-orange-50 dark:border-orange-900/60 dark:text-orange-300"
+                      title="Live-inspects the next 5 unsent businesses' websites & crafts Safeway-style pitches with real products/prices/gaps before you hit Send!"
+                    >
+                      {bulkCraftingWa ? (
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span>{bulkCraftingWa ? 'Researching 5 Sites...' : 'Craft Top 5'}</span>
+                    </Button>
 
                     {usbBatchState?.active ? (
                       <Button
@@ -3219,8 +3665,8 @@ export default function ZenGtmDedicatedPage() {
                         size="sm"
                         disabled={!adbPhone?.connected || usbWaMode === 'browser' || remainingDailyQuota <= 0 || waFilter === 'invalid'}
                         onClick={() => handleRunUsbBatchQueue(visibleWaLeads, 5, remainingDailyQuota)}
-                        className="h-7 text-[11px] font-bold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900"
-                        title="Steps through 5 unsent stores on your USB-connected WhatsApp Business with 35–55s anti-ban pacing & auto-skips wrong numbers!"
+                        className="h-7 text-[11px] font-bold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900"
+                        title="Auto-researches each store's site & steps through 5 unsent stores on USB WhatsApp Business with 35–55s anti-ban pacing & auto-skips wrong numbers!"
                       >
                         <Play className="w-3 h-3" />
                         <span>Run Safe USB Queue (5)</span>
@@ -3237,7 +3683,7 @@ export default function ZenGtmDedicatedPage() {
                       <span>
                         {usbBatchState.cooldownSec > 0
                           ? `Anti-Ban Human Cooldown: waiting ${usbBatchState.cooldownSec}s before next WhatsApp message...`
-                          : `Dispatching on Phone (${usbBatchState.current}/${usbBatchState.total}): ${usbBatchState.currentCompany}`}
+                          : `Researching & Dispatching (${usbBatchState.current}/${usbBatchState.total}): ${usbBatchState.currentCompany}`}
                       </span>
                     </div>
                     <div className="flex items-center gap-3 font-mono text-[11px]">
@@ -3249,15 +3695,15 @@ export default function ZenGtmDedicatedPage() {
 
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                    <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                       <th className="py-3 px-6 font-bold">Storefront</th>
                       <th className="py-3 px-6 font-bold">WhatsApp / Phone</th>
-                      <th className="py-3 px-6 font-bold">Signal &amp; Source</th>
+                      <th className="py-3 px-6 font-bold">Safeway Pitch &amp; Observed Proof</th>
                       <th className="py-3 px-6 font-bold text-center">Fit</th>
                       <th className="py-3 px-6 font-bold text-right">USB / Anti-Ban Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                     {visibleWaLeads.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-16 text-center text-slate-400">
@@ -3269,14 +3715,24 @@ export default function ZenGtmDedicatedPage() {
                     ) : (
                       visibleWaLeads.map((lead) => {
                         const isBusy = usbBusyLeadId === lead.id;
+                        const isCrafting = craftingWaLeadId === lead.id;
+                        const isExpanded = expandedWaLeadId === lead.id;
+                        const activePreviewMsg = buildZeroLinkWhatsAppMessage(lead, usbPitchStyle);
+                        const touch2Msg = buildZeroLinkWhatsAppMessage(lead, 'touch2_after_confirm');
                         return (
-                          <tr key={lead.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30 transition-colors">
+                          <React.Fragment key={lead.id}>
+                          <tr className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30 transition-colors">
                             <td className="py-3.5 px-6">
                               <div className="flex items-center gap-2.5">
                                 <CompanyFavicon domain={lead.domain} company={lead.company} className="w-7 h-7 p-0.5" />
                                 <div>
                                   <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                                     <span>{lead.company}</span>
+                                    {lead.whatsappPitchCraftedAt && (
+                                      <span className="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 text-[9px] font-bold">
+                                        ✨ Researched
+                                      </span>
+                                    )}
                                     {lead.sentStatus === 'sent' && (
                                       <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold">
                                         ⚡ Double-Tap
@@ -3324,26 +3780,58 @@ export default function ZenGtmDedicatedPage() {
                               </div>
                             </td>
                             <td className="py-3.5 px-6 max-w-md">
-                              <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                                {lead.whatsappInvalid && lead.whatsappInvalidReason
-                                  ? lead.whatsappInvalidReason
-                                  : lead.buyingSignals?.[0] || lead.primaryPainPoint || selectedCampaign.painPoint}
-                              </p>
-                              {lead.detectedTechStack && lead.detectedTechStack.length > 0 && (
-                                <div className="flex items-center gap-1 mt-1 flex-wrap">
-                                  {lead.detectedTechStack.map((t) => (
-                                    <span key={t} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[9px] font-mono font-bold text-slate-600 dark:text-slate-300">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedWaLeadId(isExpanded ? null : lead.id)}
+                                className="text-left w-full group space-y-1"
+                                title="Click to preview & edit the exact WhatsApp message before sending"
+                              >
+                                <p className="text-[11px] text-slate-700 dark:text-zinc-200 line-clamp-2 group-hover:text-orange-700 dark:group-hover:text-orange-400 transition-colors leading-snug">
+                                  {lead.whatsappInvalid && lead.whatsappInvalidReason
+                                    ? lead.whatsappInvalidReason
+                                    : activePreviewMsg}
+                                </p>
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {(lead.whatsappPitchEvidence || []).slice(0, 3).map((ev) => (
+                                    <span
+                                      key={ev}
+                                      className="px-1.5 py-0.5 rounded bg-orange-50/80 dark:bg-orange-950/30 border border-orange-200/70 dark:border-orange-900/40 text-[9px] font-semibold text-orange-800 dark:text-orange-300"
+                                    >
+                                      {ev}
+                                    </span>
+                                  ))}
+                                  {lead.detectedTechStack && lead.detectedTechStack.length > 0 && lead.detectedTechStack.slice(0, 2).map((t) => (
+                                    <span key={t} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[9px] font-mono font-bold text-slate-600 dark:text-zinc-300">
                                       {t}
                                     </span>
                                   ))}
+                                  <span className="text-[9px] font-bold text-slate-400 group-hover:text-orange-600">
+                                    {isExpanded ? '▲ Hide pitch editor' : '▼ Preview / Edit pitch'}
+                                  </span>
                                 </div>
-                              )}
+                              </button>
                             </td>
                             <td className="py-3.5 px-6 text-center font-mono font-bold text-slate-900 dark:text-white">
                               {lead.fitScore || 85}%
                             </td>
                             <td className="py-3.5 px-6 text-right">
-                              <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isCrafting || isBusy || Boolean(usbBatchState?.active)}
+                                  onClick={() => handleCraftCompellingWaPitch(lead)}
+                                  className="h-7 px-2 text-[11px] font-bold border-orange-200 text-orange-700 hover:bg-orange-50 dark:border-orange-900/50 dark:text-orange-300 gap-1"
+                                  title="Scrape their live website & craft a Safeway-style pitch naming their real products/prices/gap"
+                                >
+                                  {isCrafting ? (
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="w-3 h-3" />
+                                  )}
+                                  <span>{lead.whatsappPitchCraftedAt ? 'Recraft' : 'Craft'}</span>
+                                </Button>
+
                                 {adbPhone?.connected && !lead.whatsappSentAt && (
                                   <Button
                                     size="sm"
@@ -3358,11 +3846,11 @@ export default function ZenGtmDedicatedPage() {
                                 )}
                                 <Button
                                   size="sm"
-                                  disabled={isBusy || Boolean(usbBatchState?.active)}
+                                  disabled={isBusy || isCrafting || Boolean(usbBatchState?.active)}
                                   onClick={() => handleLaunchWhatsAppQueueItem(lead)}
                                   className={`h-7 text-[11px] font-bold gap-1.5 ${
                                     lead.whatsappSentAt
-                                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300'
                                       : adbPhone?.connected && usbWaMode === 'auto_send'
                                         ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
                                         : 'bg-[#25D366] hover:bg-[#1EBE5D] text-white'
@@ -3375,31 +3863,192 @@ export default function ZenGtmDedicatedPage() {
                                   )}
                                   <span>
                                     {isBusy
-                                      ? 'Phone...'
+                                      ? 'Researching & Sending...'
                                       : lead.whatsappSentAt
                                         ? `Sent ${formatRelativeTime(lead.whatsappSentAt)}`
                                         : adbPhone?.connected && usbWaMode === 'auto_send'
-                                          ? 'USB Auto-Send'
+                                          ? usbPitchStyle === 'two_step_confirm'
+                                            ? 'Auto-Send Touch #1'
+                                            : 'USB Auto-Send'
                                           : adbPhone?.connected && usbWaMode === 'stage_on_phone'
                                             ? 'Open on Phone'
-                                            : 'Msg #1 (No Link)'}
+                                            : 'Open in WhatsApp'}
                                   </span>
                                 </Button>
                                 {lead.whatsappSentAt && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => handleCopyWhatsAppStep2Link(lead)}
-                                    className="h-7 text-[11px] font-semibold gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                                    title="Copy Step-2 Demo Video Link (only send AFTER they reply!)"
-                                  >
-                                    <Copy className="w-3 h-3" />
-                                    <span>Step-2 Link</span>
-                                  </Button>
+                                  <>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        if (adbPhone?.connected && usbWaMode !== 'browser') {
+                                          void handleSendUsbWhatsApp(lead, usbWaMode === 'auto_send' ? 'auto_send' : 'stage_on_phone', 'touch2_after_confirm');
+                                        } else {
+                                          navigator.clipboard?.writeText(touch2Msg);
+                                          toast({
+                                            title: `Copied "Thank you for confirming" Pitch for ${lead.company}`,
+                                            description: 'Paste in WhatsApp right after they confirm!',
+                                          });
+                                        }
+                                      }}
+                                      className="h-7 text-[11px] font-bold gap-1 border-orange-200 text-orange-700 hover:bg-orange-50"
+                                      title="Send or copy the Safeway 'Thank you for confirming. I looked at...' pitch after they reply Yes"
+                                    >
+                                      <Send className="w-3 h-3" />
+                                      <span>Touch #2 Pitch</span>
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => handleCopyWhatsAppStep2Link(lead)}
+                                      className="h-7 text-[11px] font-semibold gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                      title="Copy Demo Video Link (only send AFTER they say Yes to seeing the video!)"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                      <span>Demo Link</span>
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             </td>
                           </tr>
+
+                          {/* INLINE EXPANDABLE SAFEWAY PITCH EDITOR */}
+                          {isExpanded && (
+                            <tr className="bg-[#FFFBF7] dark:bg-zinc-900/60">
+                              <td colSpan={5} className="px-6 py-4 border-t border-orange-100 dark:border-zinc-800">
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                                  {/* Left: Direct 1-Msg Safeway Pitch (or Touch 1 Confirm) */}
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[11px] font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                        <Sparkles className="w-3.5 h-3.5 text-orange-600" />
+                                        {usbPitchStyle === 'two_step_confirm'
+                                          ? 'Touch #1 — Warm Confirmation Check (Zero Ban Risk)'
+                                          : 'Safeway Direct Pitch (Observed Proof → Gap → 60s Video Ask)'}
+                                      </span>
+                                      <span className="text-[10px] font-mono text-slate-400">
+                                        Zero links • Editable before send
+                                      </span>
+                                    </div>
+                                    <Textarea
+                                      value={activePreviewMsg}
+                                      onChange={(e) =>
+                                        setWaDraftEdits((prev) => ({
+                                          ...prev,
+                                          [`${lead.id}:${usbPitchStyle}`]: e.target.value,
+                                        }))
+                                      }
+                                      rows={4}
+                                      className="text-xs bg-white dark:bg-zinc-950 border-orange-200/80 dark:border-zinc-800 rounded-xl leading-relaxed"
+                                    />
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <Button
+                                        size="sm"
+                                        disabled={isBusy}
+                                        onClick={() => handleLaunchWhatsAppQueueItem(lead)}
+                                        className="h-7 text-[11px] font-bold bg-[#F47125] hover:bg-[#e06016] text-white gap-1.5"
+                                      >
+                                        <Send className="w-3 h-3" />
+                                        <span>
+                                          {adbPhone?.connected && usbWaMode === 'auto_send'
+                                            ? 'Send This via USB Now'
+                                            : adbPhone?.connected && usbWaMode === 'stage_on_phone'
+                                              ? 'Open This on Phone'
+                                              : 'Open in WhatsApp'}
+                                        </span>
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                          navigator.clipboard?.writeText(activePreviewMsg);
+                                          toast({ title: 'Copied pitch to clipboard' });
+                                        }}
+                                        className="h-7 text-[11px] font-semibold gap-1"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                        <span>Copy</span>
+                                      </Button>
+                                    </div>
+                                  </div>
+
+                                  {/* Right: Touch #2 ("Thank you for confirming. I looked at...") */}
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[11px] font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                        <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                                        Touch #2 — After They Confirm (&ldquo;Thank you for confirming...&rdquo;)
+                                      </span>
+                                      {lead.whatsappPitchGap && (
+                                        <span className="text-[10px] font-semibold text-orange-700 truncate max-w-[220px]" title={lead.whatsappPitchGap}>
+                                          Gap: {lead.whatsappPitchGap}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <Textarea
+                                      value={touch2Msg}
+                                      onChange={(e) =>
+                                        setWaDraftEdits((prev) => ({
+                                          ...prev,
+                                          [`${lead.id}:touch2_after_confirm`]: e.target.value,
+                                        }))
+                                      }
+                                      rows={4}
+                                      className="text-xs bg-white dark:bg-zinc-950 border-emerald-200/80 dark:border-zinc-800 rounded-xl leading-relaxed"
+                                    />
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <Button
+                                        size="sm"
+                                        disabled={isBusy}
+                                        onClick={() => {
+                                          if (adbPhone?.connected && usbWaMode !== 'browser') {
+                                            void handleSendUsbWhatsApp(
+                                              lead,
+                                              usbWaMode === 'auto_send' ? 'auto_send' : 'stage_on_phone',
+                                              'touch2_after_confirm',
+                                            );
+                                          } else {
+                                            const digits = getCleanWhatsAppDigits(lead.whatsapp || lead.phone || '');
+                                            if (digits) {
+                                              window.open(`https://wa.me/${digits}?text=${encodeURIComponent(touch2Msg)}`, '_blank', 'noopener,noreferrer');
+                                            }
+                                          }
+                                        }}
+                                        className="h-7 text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5"
+                                      >
+                                        <Smartphone className="w-3 h-3" />
+                                        <span>Send Touch #2 via USB</span>
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                          navigator.clipboard?.writeText(touch2Msg);
+                                          toast({ title: 'Copied Touch #2 Safeway Pitch' });
+                                        }}
+                                        className="h-7 text-[11px] font-semibold gap-1"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                        <span>Copy Touch #2</span>
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => handleCopyWhatsAppStep2Link(lead)}
+                                        className="h-7 text-[11px] font-semibold text-emerald-700 gap-1"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                        <span>Copy Step-3 Demo Link</span>
+                                      </Button>
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                          </React.Fragment>
                         );
                       })
                     )}
@@ -3411,8 +4060,8 @@ export default function ZenGtmDedicatedPage() {
 
           {/* 2.6 COMPETITOR CUSTOMER, NEGATIVE-REVIEW & PRICING INTELLIGENCE ENGINE (#1, #2, #13) */}
           {currentView === 'competitors' && (
-            <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
-              <div className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#FFFBF7] dark:bg-orange-950/20">
+            <div className="divide-y divide-slate-200/80 dark:divide-zinc-800/80">
+              <div className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#FFFBF7] dark:bg-zinc-900/80">
                 <div>
                   <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                     <Swords className="w-4 h-4 text-orange-600" />
@@ -3427,7 +4076,7 @@ export default function ZenGtmDedicatedPage() {
                     value={customCompetitorInput}
                     onChange={(e) => setCustomCompetitorInput(e.target.value)}
                     placeholder="Scan any competitor (e.g. Vend, Kudi)..."
-                    className="h-8 w-56 text-xs bg-white dark:bg-slate-900"
+                    className="h-8 w-56 text-xs bg-white dark:bg-[#111113]"
                   />
                   <Button
                     size="sm"
@@ -3449,11 +4098,11 @@ export default function ZenGtmDedicatedPage() {
                   Loading tracked competitors...
                 </div>
               ) : (
-                <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+                <div className="divide-y divide-slate-200/80 dark:divide-zinc-800/80">
                   {competitorsIntel.map((comp) => {
                     const isScanning = scanningCompetitorId === comp.id || scanningCompetitorId === comp.name;
                     return (
-                      <div key={comp.id} className="p-6 space-y-4 bg-white dark:bg-slate-950">
+                      <div key={comp.id} className="p-6 space-y-4 bg-white dark:bg-[#09090b]">
                         {/* Header Row */}
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
@@ -3463,7 +4112,7 @@ export default function ZenGtmDedicatedPage() {
                                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">{comp.name}</h3>
                                 <span className="text-[11px] font-mono text-slate-400">{comp.domain}</span>
                                 {comp.lastScannedAt && (
-                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-500">
                                     Scanned {formatRelativeTime(comp.lastScannedAt)}
                                   </span>
                                 )}
@@ -3476,7 +4125,7 @@ export default function ZenGtmDedicatedPage() {
                             size="sm"
                             onClick={() => handleScanCompetitor(comp.id)}
                             disabled={Boolean(scanningCompetitorId)}
-                            className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900 gap-1.5 shrink-0"
+                            className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900 gap-1.5 shrink-0"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
                             <span>{isScanning ? 'Mining Live Web...' : comp.lastScannedAt ? 'Re-Scan Intel' : 'Scan Complaints & Customers'}</span>
@@ -3491,7 +4140,7 @@ export default function ZenGtmDedicatedPage() {
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
                                   💸 Their Pricing Trap
                                 </span>
-                                <p className="text-slate-800 dark:text-slate-200 font-medium leading-snug">
+                                <p className="text-slate-800 dark:text-zinc-200 font-medium leading-snug">
                                   {comp.battlecard.pricingTrap}
                                 </p>
                               </div>
@@ -3499,26 +4148,26 @@ export default function ZenGtmDedicatedPage() {
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
                                   🔥 #1 Customer Complaint
                                 </span>
-                                <p className="text-slate-800 dark:text-slate-200 font-medium leading-snug">
+                                <p className="text-slate-800 dark:text-zinc-200 font-medium leading-snug">
                                   {comp.battlecard.topRealPain}
                                 </p>
                               </div>
-                              <div className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/40 space-y-1">
+                              <div className="p-3 rounded-xl bg-emerald-50/50 dark:bg-zinc-900/80 border border-emerald-200/70 dark:border-emerald-900/40 space-y-1">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                                   ⚡ Why Zeneva Wins
                                 </span>
-                                <p className="text-slate-800 dark:text-slate-200 font-medium leading-snug">
+                                <p className="text-slate-800 dark:text-zinc-200 font-medium leading-snug">
                                   {comp.battlecard.zenevaEdge}
                                 </p>
                               </div>
                             </div>
 
-                            <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                            <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#111113] border border-slate-200/80 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                               <div className="min-w-0">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600 block">
                                   Ready-to-Send WhatsApp / Email Poach Line
                                 </span>
-                                <p className="text-slate-800 dark:text-slate-200 italic mt-0.5 leading-snug">
+                                <p className="text-slate-800 dark:text-zinc-200 italic mt-0.5 leading-snug">
                                   &ldquo;{comp.battlecard.displacementOpener}&rdquo;
                                 </p>
                               </div>
@@ -3564,7 +4213,7 @@ export default function ZenGtmDedicatedPage() {
                                     href={comp.pricingUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-orange-600"
+                                    className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:text-orange-600"
                                   >
                                     Pricing Page <ArrowUpRight className="w-3 h-3" />
                                   </a>
@@ -3577,7 +4226,7 @@ export default function ZenGtmDedicatedPage() {
                                 <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                                   Verified {comp.name} Customers Found via Testimonials &amp; Storefronts ({comp.discoveredCustomers.length})
                                 </p>
-                                <div className="border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/70">
+                                <div className="border border-slate-200/80 dark:border-zinc-800 rounded-xl overflow-hidden divide-y divide-slate-100 dark:divide-zinc-800/70">
                                   {comp.discoveredCustomers.map((cust) => {
                                     const waDigits = getCleanWhatsAppDigits(cust.whatsapp || cust.phone || '');
                                     const waPitch = comp.battlecard?.displacementOpener
@@ -3586,7 +4235,7 @@ export default function ZenGtmDedicatedPage() {
                                     return (
                                       <div
                                         key={`${cust.company}_${cust.domain}`}
-                                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70 dark:hover:bg-slate-900/30 text-xs"
+                                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70 dark:hover:bg-zinc-900/30 text-xs"
                                       >
                                         <div className="min-w-0 space-y-0.5">
                                           <div className="flex items-center gap-2 flex-wrap">
@@ -3649,7 +4298,7 @@ export default function ZenGtmDedicatedPage() {
                                             size="sm"
                                             disabled={pushingCustomerDomain === cust.domain}
                                             onClick={() => handlePushCompetitorCustomer(cust)}
-                                            className="h-7 text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900 shrink-0 gap-1"
+                                            className="h-7 text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900 shrink-0 gap-1"
                                           >
                                             <Plus className="w-3 h-3" />
                                             <span>
@@ -3678,14 +4327,14 @@ export default function ZenGtmDedicatedPage() {
           {/* 3. EMAILS TAB (WITH OFFER ATTRIBUTION, REPLY SENTIMENT & BOUNCE HEALTH) */}
           {currentView === 'emails' && (
             <div>
-              <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-3 bg-white dark:bg-slate-950">
+              <div className="px-6 py-3 border-b border-slate-100 dark:border-zinc-800/80 flex items-center justify-between gap-3 bg-white dark:bg-[#09090b]">
                 <div className="flex items-center gap-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setEmailsScope('campaign')}
                     className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
                       emailsScope === 'campaign'
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900'
                         : 'text-slate-500 hover:text-slate-900'
                     }`}
                   >
@@ -3696,7 +4345,7 @@ export default function ZenGtmDedicatedPage() {
                     onClick={() => setEmailsScope('all')}
                     className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
                       emailsScope === 'all'
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900'
                         : 'text-slate-500 hover:text-slate-900'
                     }`}
                   >
@@ -3718,7 +4367,7 @@ export default function ZenGtmDedicatedPage() {
 
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-[#FBFBFA] dark:bg-slate-900/60 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                  <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-[#FBFBFA] dark:bg-zinc-900/60 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                     <th className="py-3 px-6 font-bold">Recipient</th>
                     <th className="py-3 px-6 font-bold">Company</th>
                     <th className="py-3 px-6 font-bold">Offer Tested</th>
@@ -3727,7 +4376,7 @@ export default function ZenGtmDedicatedPage() {
                     <th className="py-3 px-6 font-bold text-right">Sent</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                   {visibleSentRecords.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-16 text-center text-slate-400">
@@ -3736,11 +4385,11 @@ export default function ZenGtmDedicatedPage() {
                     </tr>
                   ) : (
                     visibleSentRecords.map((r, idx) => (
-                      <tr key={r.id || idx} className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition-colors">
+                      <tr key={r.id || idx} className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/40 transition-colors">
                         <td className="py-3.5 px-6 font-mono text-slate-900 dark:text-white font-medium">
                           {r.leadEmail}
                         </td>
-                        <td className="py-3.5 px-6 font-semibold text-slate-700 dark:text-slate-300">
+                        <td className="py-3.5 px-6 font-semibold text-slate-700 dark:text-zinc-300">
                           {r.companyName}
                         </td>
                         <td className="py-3.5 px-6 whitespace-nowrap">
@@ -3750,7 +4399,7 @@ export default function ZenGtmDedicatedPage() {
                                 FU #{r.followUpStep}
                               </span>
                             ) : (
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300">
                                 Day 0
                               </span>
                             )}
@@ -3784,7 +4433,7 @@ export default function ZenGtmDedicatedPage() {
                                       : r.replySentiment === 'unsubscribe'
                                         ? 'bg-rose-100 text-rose-800 border-rose-200'
                                         : 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300'
-                                    : 'bg-white dark:bg-slate-900 text-slate-500 border-slate-200 dark:border-slate-800 hover:border-emerald-400 hover:text-emerald-700'
+                                    : 'bg-white dark:bg-[#111113] text-slate-500 border-slate-200 dark:border-zinc-800 hover:border-emerald-400 hover:text-emerald-700'
                                 }`}
                               >
                                 {r.replied
@@ -3815,14 +4464,14 @@ export default function ZenGtmDedicatedPage() {
 
           {/* 4. OFFERS & A/B REPLY-RATE TESTING TAB */}
           {currentView === 'offers' && (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-slate-100 dark:divide-zinc-800/80">
               {/* Minimalist Offer Test Header Strip */}
-              <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-slate-900/40">
+              <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-zinc-900/40">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                     <span>{selectedCampaign.icon}</span>
                     <span>{selectedCampaign.title} &mdash; Offer A/B Testing</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
                       {offers.filter((o) => o.active).every((o) => o.sentCount >= 20) && offers.some((o) => o.isWinner && o.repliedCount > 0)
                         ? 'Auto-Winner Bandit (70% Winner / 30% Test)'
                         : 'Exploring Phase (Equal Split until 20 sends/offer)'}
@@ -3850,7 +4499,7 @@ export default function ZenGtmDedicatedPage() {
                       setNewOfferVariant(nextChar);
                       setIsNewOfferOpen(true);
                     }}
-                    className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900 gap-1"
+                    className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900 gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>New Offer</span>
@@ -3861,7 +4510,7 @@ export default function ZenGtmDedicatedPage() {
               {/* Clean Flat Offers Table */}
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                  <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                     <th className="py-3 px-6 font-bold w-24">Variant</th>
                     <th className="py-3 px-6 font-bold">Offer Angle &amp; CTA</th>
                     <th className="py-3 px-6 font-bold text-right">Sent</th>
@@ -3870,7 +4519,7 @@ export default function ZenGtmDedicatedPage() {
                     <th className="py-3 px-6 font-bold text-right">Rotation</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                   {loadingOffers ? (
                     <tr>
                       <td colSpan={6} className="py-12 text-center text-slate-400">
@@ -3879,10 +4528,10 @@ export default function ZenGtmDedicatedPage() {
                     </tr>
                   ) : (
                     offers.map((offer) => (
-                      <tr key={offer.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30 transition-colors">
+                      <tr key={offer.id} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30 transition-colors">
                         <td className="py-4 px-6 align-top">
                           <div className="flex flex-col gap-1">
-                            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-mono font-extrabold text-xs">
+                            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-zinc-900 font-mono font-extrabold text-xs">
                               {offer.variant}
                             </span>
                             {offer.isWinner && (
@@ -3894,13 +4543,13 @@ export default function ZenGtmDedicatedPage() {
                         </td>
                         <td className="py-4 px-6 max-w-xl space-y-1">
                           <p className="font-bold text-slate-900 dark:text-white text-xs">{offer.name}</p>
-                          <p className="text-slate-600 dark:text-slate-300 text-xs">{offer.angle}</p>
+                          <p className="text-slate-600 dark:text-zinc-300 text-xs">{offer.angle}</p>
                           <p className="text-slate-400 text-[11px] leading-relaxed">{offer.hook}</p>
                           <p className="text-[11px] font-medium text-orange-600 dark:text-orange-400 pt-0.5">
                             CTA: &ldquo;{offer.cta}&rdquo;
                           </p>
                         </td>
-                        <td className="py-4 px-6 text-right font-mono font-bold text-slate-800 dark:text-slate-200 align-top">
+                        <td className="py-4 px-6 text-right font-mono font-bold text-slate-800 dark:text-zinc-200 align-top">
                           {offer.sentCount}
                         </td>
                         <td className="py-4 px-6 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 align-top">
@@ -3918,7 +4567,7 @@ export default function ZenGtmDedicatedPage() {
                             className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors ${
                               offer.active
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900'
-                                : 'bg-slate-50 text-slate-400 border-slate-200 dark:bg-slate-900 dark:border-slate-800'
+                                : 'bg-slate-50 text-slate-400 border-slate-200 dark:bg-[#111113] dark:border-zinc-800'
                             }`}
                           >
                             {offer.active ? 'Active' : 'Paused'}
@@ -3929,6 +4578,23 @@ export default function ZenGtmDedicatedPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {/* 4.4 SOCIAL MENTIONS & COMMUNITY THREADS RADAR TAB */}
+          {currentView === 'mentions' && (
+            <div className="p-4 sm:p-5">
+              <ZenGtmSocialMentionsView
+                items={socialMentions}
+                playbooks={socialPlaybooks}
+                loading={loadingMentions}
+                scanning={scanningMentions}
+                searchQuery={searchQuery}
+                onScan={handleScanSocialMentions}
+                onDraftReply={handleDraftSocialReply}
+                onUpdateStatus={handleUpdateSocialMentionStatus}
+                onRefresh={() => fetchSocialMentions(true)}
+              />
             </div>
           )}
 
@@ -3961,10 +4627,10 @@ export default function ZenGtmDedicatedPage() {
 
           {/* 5. MINIMALIST SENDERS POOL (FREE GMAILS + WORK SMTP) & PER-CAMPAIGN API USAGE TAB */}
           {currentView === 'usage' && (
-            <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+            <div className="divide-y divide-slate-200/80 dark:divide-zinc-800/80">
               {/* SECTION A: $0 MULTI-INBOX SENDER POOL */}
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-slate-900/40">
+              <div className="divide-y divide-slate-100 dark:divide-zinc-800/80">
+                <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-zinc-900/40">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                       <Mail className="w-4 h-4 text-emerald-600" />
@@ -3977,7 +4643,7 @@ export default function ZenGtmDedicatedPage() {
                   <Button
                     size="sm"
                     onClick={() => setIsAddSenderOpen(true)}
-                    className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900 gap-1 shrink-0"
+                    className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900 gap-1 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Free Gmail / Work Inbox</span>
@@ -3986,7 +4652,7 @@ export default function ZenGtmDedicatedPage() {
 
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                    <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                       <th className="py-3 px-6 font-bold">Sender Inbox</th>
                       <th className="py-3 px-6 font-bold">Provider / SMTP</th>
                       <th className="py-3 px-6 font-bold text-right">Today / Cap</th>
@@ -3994,9 +4660,9 @@ export default function ZenGtmDedicatedPage() {
                       <th className="py-3 px-6 font-bold text-right">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                     {senderPool.map((sender) => (
-                      <tr key={sender.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30">
+                      <tr key={sender.id} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
                         <td className="py-3.5 px-6">
                           <p className="font-mono font-bold text-slate-900 dark:text-white">{sender.email}</p>
                           {sender.pausedReason && (
@@ -4046,15 +4712,15 @@ export default function ZenGtmDedicatedPage() {
               </div>
 
               {/* SECTION B: PER-CAMPAIGN API USAGE */}
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                <div className="px-6 py-4 flex items-center justify-between bg-[#FBFBFA] dark:bg-slate-900/40">
+              <div className="divide-y divide-slate-100 dark:divide-zinc-800/80">
+                <div className="px-6 py-4 flex items-center justify-between bg-[#FBFBFA] dark:bg-zinc-900/40">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                       <span>{selectedCampaign.icon}</span>
                       <span>{selectedCampaign.title} &mdash; API Usage</span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Real-time metered calls strictly for this campaign &bull; <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{totalApiCalls} total calls</span>
+                      Real-time metered calls strictly for this campaign &bull; <span className="font-mono font-semibold text-slate-700 dark:text-zinc-300">{totalApiCalls} total calls</span>
                     </p>
                   </div>
                   <Button
@@ -4071,7 +4737,7 @@ export default function ZenGtmDedicatedPage() {
 
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                    <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400 select-none">
                       <th className="py-3 px-6 font-bold">API Engine</th>
                       <th className="py-3 px-6 font-bold">Pipeline Role</th>
                       <th className="py-3 px-6 font-bold text-right">Campaign Calls</th>
@@ -4079,9 +4745,9 @@ export default function ZenGtmDedicatedPage() {
                       <th className="py-3 px-6 font-bold text-right">Last Called</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
                     {apiUsage.map((item) => (
-                      <tr key={item.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30 transition-colors">
+                      <tr key={item.key} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30 transition-colors">
                         <td className="py-3.5 px-6 font-bold text-slate-900 dark:text-white">
                           {item.label}
                         </td>
@@ -4113,7 +4779,7 @@ export default function ZenGtmDedicatedPage() {
       {/* ROW-CLICK MODAL: BUYING SIGNAL + VERIFICATION + COLD EMAIL*/}
       {/* ========================================================= */}
       <Dialog open={isPitchModalOpen} onOpenChange={setIsPitchModalOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-950 font-zengtm zengtm-type tracking-[-0.015em]">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-[#09090b] font-zengtm zengtm-type tracking-[-0.015em]">
           <DialogHeader>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -4136,12 +4802,12 @@ export default function ZenGtmDedicatedPage() {
                 </div>
               </div>
 
-              <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-xs font-semibold shrink-0">
+              <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-[#111113] text-xs font-semibold shrink-0">
                 <button
                   type="button"
                   onClick={() => setPitchChannelTab('email')}
                   className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 ${
-                    pitchChannelTab === 'email' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs font-bold' : 'text-slate-500'
+                    pitchChannelTab === 'email' ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-2xs font-bold' : 'text-slate-500'
                   }`}
                 >
                   <Mail className="w-3.5 h-3.5 text-blue-500" />
@@ -4151,7 +4817,7 @@ export default function ZenGtmDedicatedPage() {
                   type="button"
                   onClick={() => setPitchChannelTab('whatsapp')}
                   className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 ${
-                    pitchChannelTab === 'whatsapp' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs font-bold' : 'text-slate-500'
+                    pitchChannelTab === 'whatsapp' ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-2xs font-bold' : 'text-slate-500'
                   }`}
                 >
                   <WhatsAppIcon className="w-3.5 h-3.5" />
@@ -4166,7 +4832,7 @@ export default function ZenGtmDedicatedPage() {
                     }
                   }}
                   className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 ${
-                    pitchChannelTab === 'brief' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs font-bold' : 'text-slate-500'
+                    pitchChannelTab === 'brief' ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-2xs font-bold' : 'text-slate-500'
                   }`}
                 >
                   <FileText className="w-3.5 h-3.5 text-orange-500" />
@@ -4178,7 +4844,7 @@ export default function ZenGtmDedicatedPage() {
 
           <div className="space-y-4 py-1 text-xs">
             {/* 1. BUYING SIGNAL INTELLIGENCE */}
-            <div className="p-3.5 rounded-xl bg-[#FFFBF7] dark:bg-orange-950/20 border border-orange-200/70 dark:border-orange-900/40 space-y-2">
+            <div className="p-3.5 rounded-xl bg-[#FFFBF7] dark:bg-zinc-900/80 border border-orange-200/70 dark:border-orange-900/40 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-400">
                   Detected Buying Signals
@@ -4193,12 +4859,12 @@ export default function ZenGtmDedicatedPage() {
               <div className="space-y-1.5">
                 {selectedLeadForPitch?.buyingSignals && selectedLeadForPitch.buyingSignals.length > 0 ? (
                   selectedLeadForPitch.buyingSignals.map((sig, idx) => (
-                    <div key={idx} className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-snug">
+                    <div key={idx} className="text-xs font-medium text-slate-800 dark:text-zinc-200 leading-snug">
                       {sig}
                     </div>
                   ))
                 ) : (
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                  <p className="text-xs text-slate-600 dark:text-zinc-300">
                     {selectedLeadForPitch?.primaryPainPoint || selectedCampaign.painPoint}
                   </p>
                 )}
@@ -4208,7 +4874,7 @@ export default function ZenGtmDedicatedPage() {
                 <div className="flex items-center gap-1.5 flex-wrap pt-1">
                   <span className="text-[10px] font-bold uppercase text-slate-400">Live Stack:</span>
                   {selectedLeadForPitch.detectedTechStack.map((t) => (
-                    <span key={t} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-orange-200/70 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300">
+                    <span key={t} className="px-1.5 py-0.5 rounded bg-white dark:bg-[#111113] border border-orange-200/70 text-[10px] font-mono font-bold text-slate-700 dark:text-zinc-300">
                       {t}
                     </span>
                   ))}
@@ -4218,7 +4884,7 @@ export default function ZenGtmDedicatedPage() {
               {selectedLeadForPitch && (
                 <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-orange-200/50 dark:border-orange-900/40">
                   <span className="text-[11px] text-slate-500 truncate">
-                    Audit Link: <span className="font-mono text-slate-700 dark:text-slate-300">/for/{selectedLeadForPitch.id}</span>
+                    Audit Link: <span className="font-mono text-slate-700 dark:text-zinc-300">/for/{selectedLeadForPitch.id}</span>
                   </span>
                   <button
                     type="button"
@@ -4242,7 +4908,7 @@ export default function ZenGtmDedicatedPage() {
             </div>
 
             {/* 2. EMAIL VERIFICATION STATUS (PORT 25 DIRECT SOCKET) */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#111113] border border-slate-200/80 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="space-y-0.5 min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Port 25 Email Verification
@@ -4306,8 +4972,8 @@ export default function ZenGtmDedicatedPage() {
                           }}
                           className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors ${
                             selectedOfferForLead?.id === offer.id
-                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
-                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-400'
+                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-zinc-900'
+                              : 'bg-white dark:bg-[#111113] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800 hover:border-slate-400'
                           }`}
                         >
                           {offer.variant}: {offer.name.slice(0, 20)}
@@ -4337,7 +5003,7 @@ export default function ZenGtmDedicatedPage() {
                   </div>
 
                   {craftingPitch ? (
-                    <div className="py-10 text-center text-slate-400 text-xs rounded-xl border border-slate-200 dark:border-slate-800">
+                    <div className="py-10 text-center text-slate-400 text-xs rounded-xl border border-slate-200 dark:border-zinc-800">
                       <Bot className="w-6 h-6 animate-spin mx-auto mb-2 text-orange-500" />
                       Crafting cold email from buying signals + Offer {selectedOfferForLead?.variant || 'A'}...
                     </div>
@@ -4348,7 +5014,7 @@ export default function ZenGtmDedicatedPage() {
                         <Input
                           value={customSubject}
                           onChange={(e) => setCustomSubject(e.target.value)}
-                          className="font-semibold text-xs bg-slate-50 dark:bg-slate-900"
+                          className="font-semibold text-xs bg-slate-50 dark:bg-[#111113]"
                         />
                       </div>
 
@@ -4356,7 +5022,7 @@ export default function ZenGtmDedicatedPage() {
                         <label className="text-[11px] font-semibold text-slate-500">Target Cold Email</label>
                         {emailPreviewMode === 'preview' ? (
                           <div
-                            className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 leading-relaxed prose prose-xs max-w-none [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-2.5"
+                            className="p-4 rounded-xl bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-800 text-xs text-slate-800 dark:text-zinc-200 leading-relaxed prose prose-xs max-w-none [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-2.5"
                             dangerouslySetInnerHTML={{ __html: customHtml || '<p>Click Regenerate to craft email.</p>' }}
                           />
                         ) : (
@@ -4364,12 +5030,12 @@ export default function ZenGtmDedicatedPage() {
                             value={customHtml}
                             onChange={(e) => setCustomHtml(e.target.value)}
                             rows={9}
-                            className="font-mono text-xs bg-slate-50 dark:bg-slate-900 leading-relaxed"
+                            className="font-mono text-xs bg-slate-50 dark:bg-[#111113] leading-relaxed"
                           />
                         )}
                       </div>
 
-                      <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                      <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#111113] border border-slate-200/80 dark:border-zinc-800 text-[11px] text-slate-600 dark:text-zinc-300 flex items-center justify-between gap-2">
                         <span>
                           <strong className="text-slate-900 dark:text-white">Auto Follow-Up Sequence Armed:</strong> Day-3 human bump + Day-7 alternate-offer pivot.
                         </span>
@@ -4382,7 +5048,7 @@ export default function ZenGtmDedicatedPage() {
             ) : pitchChannelTab === 'whatsapp' ? (
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label className="font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                  <label className="font-semibold text-slate-700 dark:text-zinc-300 flex items-center justify-between">
                     <span>WhatsApp Outreach Text</span>
                     <span className="text-[10px] text-slate-400">Conversational &bull; Anti-ban Safe</span>
                   </label>
@@ -4390,7 +5056,7 @@ export default function ZenGtmDedicatedPage() {
                     value={customWhatsAppText}
                     onChange={(e) => setCustomWhatsAppText(e.target.value)}
                     rows={6}
-                    className="font-zengtm zengtm-type text-xs bg-slate-50 dark:bg-slate-900 leading-relaxed"
+                    className="font-zengtm zengtm-type text-xs bg-slate-50 dark:bg-[#111113] leading-relaxed"
                   />
                 </div>
                 <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/40 text-emerald-900 dark:text-emerald-200">
@@ -4419,27 +5085,27 @@ export default function ZenGtmDedicatedPage() {
                 </div>
 
                 {generatingBrief && !leadBrief ? (
-                  <div className="py-10 text-center text-slate-400 text-xs rounded-xl border border-slate-200 dark:border-slate-800">
+                  <div className="py-10 text-center text-slate-400 text-xs rounded-xl border border-slate-200 dark:border-zinc-800">
                     <Bot className="w-6 h-6 animate-spin mx-auto mb-2 text-orange-500" />
                     Crawling {selectedLeadForPitch?.domain}, recent news &amp; hiring signals to build pre-call dossier...
                   </div>
                 ) : leadBrief ? (
                   <div className="space-y-3 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 space-y-1">
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#111113] border border-slate-200/70 dark:border-zinc-800 space-y-1">
                         <p className="text-[10px] font-bold uppercase text-slate-400">Business Model</p>
-                        <p className="text-slate-800 dark:text-slate-200 leading-relaxed">{leadBrief.businessModel}</p>
+                        <p className="text-slate-800 dark:text-zinc-200 leading-relaxed">{leadBrief.businessModel}</p>
                       </div>
-                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 space-y-1">
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#111113] border border-slate-200/70 dark:border-zinc-800 space-y-1">
                         <p className="text-[10px] font-bold uppercase text-slate-400">Branch Footprint &amp; Stack</p>
-                        <p className="text-slate-800 dark:text-slate-200 leading-relaxed">{leadBrief.branchFootprint}</p>
+                        <p className="text-slate-800 dark:text-zinc-200 leading-relaxed">{leadBrief.branchFootprint}</p>
                       </div>
                     </div>
 
                     {leadBrief.recentDevelopments.length > 0 && (
                       <div className="space-y-1">
                         <p className="text-[10px] font-bold uppercase text-slate-400">Recent Developments &amp; Hiring</p>
-                        <ul className="list-disc pl-5 space-y-0.5 text-slate-700 dark:text-slate-300">
+                        <ul className="list-disc pl-5 space-y-0.5 text-slate-700 dark:text-zinc-300">
                           {leadBrief.recentDevelopments.map((d, i) => (
                             <li key={i}>{d}</li>
                           ))}
@@ -4450,23 +5116,23 @@ export default function ZenGtmDedicatedPage() {
                     <div className="space-y-1">
                       <p className="text-[10px] font-bold uppercase text-orange-600">Likely Objections &amp; Counters</p>
                       {leadBrief.likelyObjections.map((obj, i) => (
-                        <div key={i} className="p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 space-y-0.5">
+                        <div key={i} className="p-2.5 rounded-lg border border-slate-200/80 dark:border-zinc-800 space-y-0.5">
                           <p className="font-bold text-rose-700 dark:text-rose-400">&ldquo;{obj.objection}&rdquo;</p>
                           <p className="text-emerald-700 dark:text-emerald-400">{obj.counter}</p>
                         </div>
                       ))}
                     </div>
 
-                    <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/80 space-y-1">
+                    <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-zinc-900/80 border border-emerald-200/80 space-y-1">
                       <p className="text-[10px] font-bold uppercase text-emerald-700">3-Minute Zeneva Demo Script</p>
-                      <ol className="list-decimal pl-5 space-y-0.5 text-slate-800 dark:text-slate-200">
+                      <ol className="list-decimal pl-5 space-y-0.5 text-slate-800 dark:text-zinc-200">
                         {leadBrief.demoScript3Min.map((step, i) => (
                           <li key={i}>{step}</li>
                         ))}
                       </ol>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/70 space-y-1">
+                    <div className="p-3 rounded-xl bg-orange-50/70 dark:bg-zinc-900/80 border border-orange-200/70 space-y-1">
                       <div className="flex items-center justify-between">
                         <p className="text-[10px] font-bold uppercase text-orange-700">Recommended Opening Line</p>
                         <button
@@ -4484,7 +5150,7 @@ export default function ZenGtmDedicatedPage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="py-8 text-center text-slate-400 text-xs rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+                  <div className="py-8 text-center text-slate-400 text-xs rounded-xl border border-dashed border-slate-200 dark:border-zinc-800">
                     Click &ldquo;Generate Brief&rdquo; to crawl {selectedLeadForPitch?.domain} and assemble a tailored pre-call dossier.
                   </div>
                 )}
@@ -4532,7 +5198,7 @@ export default function ZenGtmDedicatedPage() {
                 size="sm"
                 onClick={() => selectedLeadForPitch && handleGenerateLeadBrief(selectedLeadForPitch)}
                 disabled={generatingBrief || !selectedLeadForPitch}
-                className="bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900 font-bold text-xs gap-1.5"
+                className="bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900 font-bold text-xs gap-1.5"
               >
                 <FileText className={`w-3.5 h-3.5 ${generatingBrief ? 'animate-spin' : ''}`} />
                 <span>{generatingBrief ? 'Building Dossier...' : 'Refresh Account Brief'}</span>
@@ -4546,7 +5212,7 @@ export default function ZenGtmDedicatedPage() {
       {/* ADD SENDER INBOX MODAL ($0 FREE GMAIL OR WORK SMTP)       */}
       {/* ========================================================= */}
       <Dialog open={isAddSenderOpen} onOpenChange={setIsAddSenderOpen}>
-        <DialogContent className="max-w-md bg-white dark:bg-slate-950 font-zengtm zengtm-type tracking-[-0.015em]">
+        <DialogContent className="max-w-md bg-white dark:bg-[#09090b] font-zengtm zengtm-type tracking-[-0.015em]">
           <DialogHeader>
             <DialogTitle className="text-sm font-extrabold">Add Sender Inbox to Rotation Pool</DialogTitle>
             <DialogDescription className="text-xs">
@@ -4603,7 +5269,7 @@ export default function ZenGtmDedicatedPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setIsAddSenderOpen(false)}>Cancel</Button>
-            <Button size="sm" onClick={handleSaveSenderInbox} disabled={savingSender} className="bg-slate-900 text-white dark:bg-white dark:text-slate-900 font-bold text-xs">
+            <Button size="sm" onClick={handleSaveSenderInbox} disabled={savingSender} className="bg-slate-900 text-white dark:bg-white dark:text-zinc-900 font-bold text-xs">
               {savingSender ? 'Saving...' : 'Add to Rotation Pool'}
             </Button>
           </DialogFooter>
@@ -4614,7 +5280,7 @@ export default function ZenGtmDedicatedPage() {
       {/* NEW OFFER VARIANT MODAL                                   */}
       {/* ========================================================= */}
       <Dialog open={isNewOfferOpen} onOpenChange={setIsNewOfferOpen}>
-        <DialogContent className="max-w-md bg-white dark:bg-slate-950 font-zengtm zengtm-type tracking-[-0.015em]">
+        <DialogContent className="max-w-md bg-white dark:bg-[#09090b] font-zengtm zengtm-type tracking-[-0.015em]">
           <DialogHeader>
             <DialogTitle className="text-sm font-extrabold">Add Offer Variant &bull; {selectedCampaign.title}</DialogTitle>
             <DialogDescription className="text-xs">
@@ -4647,7 +5313,7 @@ export default function ZenGtmDedicatedPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setIsNewOfferOpen(false)}>Cancel</Button>
-            <Button size="sm" onClick={handleSaveNewOffer} disabled={savingOffer} className="bg-slate-900 text-white dark:bg-white dark:text-slate-900 font-bold text-xs">
+            <Button size="sm" onClick={handleSaveNewOffer} disabled={savingOffer} className="bg-slate-900 text-white dark:bg-white dark:text-zinc-900 font-bold text-xs">
               {savingOffer ? 'Saving...' : 'Save & Activate Offer'}
             </Button>
           </DialogFooter>
@@ -4676,7 +5342,7 @@ export default function ZenGtmDedicatedPage() {
       {/* LIVE DISCOVERY MODAL                                      */}
       {/* ========================================================= */}
       <Dialog open={isDiscoveryOpen} onOpenChange={setIsDiscoveryOpen}>
-        <DialogContent className="max-w-md bg-white dark:bg-slate-950 font-zengtm zengtm-type tracking-[-0.015em]">
+        <DialogContent className="max-w-md bg-white dark:bg-[#09090b] font-zengtm zengtm-type tracking-[-0.015em]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-sm font-extrabold">
               <Sparkles className="w-4 h-4 text-orange-500" />
@@ -4689,7 +5355,7 @@ export default function ZenGtmDedicatedPage() {
 
           <div className="space-y-3.5 text-xs py-2">
             <div className="space-y-1.5">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">Discovery Engine</label>
+              <label className="font-semibold text-slate-700 dark:text-zinc-300">Discovery Engine</label>
               <div className="space-y-1.5">
                 <button
                   type="button"
@@ -4697,7 +5363,7 @@ export default function ZenGtmDedicatedPage() {
                   className={`w-full p-2.5 rounded-lg border text-left text-xs transition-all flex items-start gap-2.5 ${
                     discoveryEngine === 'owner_social_gmail'
                       ? 'border-pink-500 bg-pink-50/70 dark:bg-pink-950/30 text-slate-900 dark:text-white font-bold'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                      : 'border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400'
                   }`}
                 >
                   <Trophy className="w-4 h-4 text-pink-600 shrink-0 mt-0.5" />
@@ -4715,7 +5381,7 @@ export default function ZenGtmDedicatedPage() {
                   className={`w-full p-2.5 rounded-lg border text-left text-xs transition-all flex items-start gap-2.5 ${
                     discoveryEngine === 'keenable_exa'
                       ? 'border-orange-500 bg-orange-50/60 dark:bg-orange-950/30 text-slate-900 dark:text-white font-bold'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                      : 'border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400'
                   }`}
                 >
                   <Sparkles className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
@@ -4733,7 +5399,7 @@ export default function ZenGtmDedicatedPage() {
                   className={`w-full p-2.5 rounded-lg border text-left text-xs transition-all flex items-start gap-2.5 ${
                     discoveryEngine === 'hiring_signals'
                       ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 text-slate-900 dark:text-white font-bold'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                      : 'border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400'
                   }`}
                 >
                   <Briefcase className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -4751,7 +5417,7 @@ export default function ZenGtmDedicatedPage() {
                   className={`w-full p-2.5 rounded-lg border text-left text-xs transition-all flex items-start gap-2.5 ${
                     discoveryEngine === 'moltseats'
                       ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/30 text-slate-900 dark:text-white font-bold'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                      : 'border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400'
                   }`}
                 >
                   <Users className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
@@ -4766,7 +5432,7 @@ export default function ZenGtmDedicatedPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">Target Global Market / City</label>
+              <label className="font-semibold text-slate-700 dark:text-zinc-300">Target Global Market / City</label>
               <Input
                 value={discoveryCity}
                 onChange={(e) => setDiscoveryCity(e.target.value)}
@@ -4781,8 +5447,8 @@ export default function ZenGtmDedicatedPage() {
                     onClick={() => setDiscoveryCity(hub)}
                     className={`px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
                       discoveryCity === hub
-                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
-                        : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-400'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-zinc-900'
+                        : 'bg-slate-50 dark:bg-[#111113] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800 hover:border-slate-400'
                     }`}
                   >
                     {hub}
@@ -4792,7 +5458,7 @@ export default function ZenGtmDedicatedPage() {
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">Vertical Query</label>
+              <label className="font-semibold text-slate-700 dark:text-zinc-300">Vertical Query</label>
               <Input
                 value={discoveryVertical}
                 onChange={(e) => setDiscoveryVertical(e.target.value)}

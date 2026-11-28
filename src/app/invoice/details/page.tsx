@@ -17,6 +17,7 @@ import { logAuditEvent } from "@/lib/audit";
 import { safeToDate } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import Link from 'next/link';
+import NProgress from 'nprogress';
 
 function InvoiceContent() {
     const { toast } = useToast();
@@ -91,10 +92,6 @@ function InvoiceContent() {
     const handleDownload = async () => {
         if (receiptContentRef.current) {
             toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
-            
-            // Dynamic imports to prevent SSR/Build errors
-            const html2canvas = (await import('html2canvas')).default;
-            const { jsPDF } = await import('jspdf');
 
             const scroller = receiptScrollerRef.current;
             const prevCss = scroller ? scroller.style.cssText : null;
@@ -105,6 +102,9 @@ function InvoiceContent() {
                 scroller.style.overflow = 'visible';
             }
             try {
+                // Dynamic imports to prevent SSR/Build errors
+                const html2canvas = (await import('html2canvas')).default;
+                const { jsPDF } = await import('jspdf');
                 const canvas = await html2canvas(receiptContentRef.current, {
                     scale: 2,
                     useCORS: true,
@@ -120,6 +120,13 @@ function InvoiceContent() {
                 pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
                 pdf.save(`invoice-${invoice.id.substring(0, 8)}.pdf`);
                 toast({ title: "Download Started", description: "Invoice has been generated.", variant: 'success' });
+            } catch (err) {
+                console.error('Invoice PDF generation failed:', err);
+                toast({
+                    title: "Download Failed",
+                    description: "Could not generate the invoice PDF right now. Please refresh or use Print.",
+                    variant: 'destructive'
+                });
             } finally {
                 if (scroller && prevCss !== null) scroller.style.cssText = prevCss;
             }
@@ -201,14 +208,16 @@ function InvoiceContent() {
                     customerDoc = await transaction.get(customerRef);
                 }
 
-                // 2. Restore product stock
-                productDocs.forEach((pDoc, index) => {
-                    if (pDoc.exists()) {
-                        const item = validItems[index];
-                        const newStock = (pDoc.data().stock || 0) + (item.quantity || 0);
-                        transaction.update(pDoc.ref, { stock: newStock });
-                    }
-                });
+                // 2. Restore product stock (skip for migrated invoices that never deducted stock)
+                if (receiptData.stockDeducted !== false) {
+                    productDocs.forEach((pDoc, index) => {
+                        if (pDoc.exists()) {
+                            const item = validItems[index];
+                            const newStock = (pDoc.data().stock || 0) + (item.quantity || 0);
+                            transaction.update(pDoc.ref, { stock: newStock });
+                        }
+                    });
+                }
 
                 // 3. Revert loyalty points
                 if (customerDoc && customerDoc.exists()) {
@@ -245,6 +254,7 @@ function InvoiceContent() {
             });
 
             await voidReceipt(invoice.id);
+            NProgress.start();
             router.push('/invoices');
         } catch (e: any) {
             console.error("Failed to void invoice:", e);
@@ -254,6 +264,7 @@ function InvoiceContent() {
                 description: "Invoice was removed locally and will sync once back online.",
                 variant: 'default'
             });
+            NProgress.start();
             router.push('/invoices');
         } finally {
             setIsVoiding(false);
@@ -269,6 +280,7 @@ function InvoiceContent() {
                         variant="ghost"
                         size="sm"
                         onClick={() => {
+                            NProgress.start();
                             if (typeof window !== 'undefined' && window.history.length > 1) {
                                 router.back();
                             } else {
@@ -354,26 +366,6 @@ function InvoiceContent() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
-
-            {/* Subtle Footer CTA for visitors */}
-            <footer className="w-full max-w-2xl mt-auto pt-6 pb-4 border-t text-center no-print">
-                <div className="flex flex-col items-center gap-1 px-4">
-                    <p className="text-xs font-semibold text-foreground">
-                        Create Professional Invoices Like This
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                        Manage your sales, inventory, and invoices with Zeneva POS.
-                    </p>
-                    <Link 
-                        href="https://zeneva.space" 
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        className="text-xs font-bold text-primary hover:underline mt-1.5"
-                    >
-                        Get Started Free
-                    </Link>
-                </div>
-            </footer>
         </div>
     );
 }

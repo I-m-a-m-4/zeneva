@@ -19,6 +19,11 @@ const cases = [
   { name: 'multi-branch-isolation', suite: 'storage' },
   { name: 'batch-power-cut', suite: 'storage' },
   { name: 'updater-snapshot', suite: 'storage' },
+  { name: 'poison-queue-recovery', suite: 'storage' },
+  { name: 'scale-wal-pressure', suite: 'storage' },
+  { name: 'offline-idempotency-storm', suite: 'storage' },
+  { name: 'financial-math-fuzz', suite: 'storage' },
+  { name: 'security-and-build-invariants', suite: 'storage' },
   { name: 'client-rules-guard', suite: 'emulator' },
   { name: 'split-tender-balance', suite: 'emulator' },
   { name: 'stock-deduction-50', suite: 'emulator' },
@@ -27,7 +32,16 @@ const cases = [
 ];
 
 function sourceHashes() {
-  const files = ['src/lib/sqlite-sync.ts', 'src/context/pos-context.tsx', 'src/lib/product-catalog-state.ts', 'src/lib/utils.ts'];
+  const files = [
+    'firestore.rules',
+    'src/lib/sqlite-sync.ts',
+    'src/context/pos-context.tsx',
+    'src/lib/product-catalog-state.ts',
+    'src/lib/forensics.ts',
+    'src/lib/business-rating.ts',
+    'src/lib/import/normalize.ts',
+    'src/lib/utils.ts',
+  ];
   function walk(path: string) {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
       const full = join(path, entry.name);
@@ -88,7 +102,7 @@ async function main() {
   writeFileSync(path, JSON.stringify(report, null, 2));
   if (!unchanged) console.error('Source changed during this run; rerun before trusting these results.');
   console.log(`${results.filter(result => result.status === 'passed').length}/${results.length} passed. Report: ${path}`);
-  if (!passed) process.exitCode = 1;
+  process.exit(passed ? 0 : 1);
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main().catch(error => { console.error(error); process.exit(1); });

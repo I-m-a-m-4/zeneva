@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { projectRoot } from '../session';
+import type { LabContext } from '../sqlite-harness';
+
+function walkFiles(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === '.next') continue;
+      walkFiles(full, out);
+    } else {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract the text body of a `match <pattern> { ... }` block in `firestore.rules`
+ * using brace counting so nested subcollections are respected accurately.
+ * When `targetDepth` is supplied (e.g. `2` for top-level collections inside
+ * `service cloud.firestore { match /databases/{database}/documents { ... } }`),
+ * only blocks opening at that exact brace nesting depth are returned.
+ */
+function findMatchBlocks(
+  rules: string,
+  headerPattern: RegExp,
+  targetDepth?: number,
+): Array<{ header: string; body: string }> {
+  const blocks: Array<{ header: string; body: string }> = [];
+  const regex = new RegExp(headerPattern.source, 'gm');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(rules)) !== null) {
+    if (targetDepth !== undefined) {
+      // Compute brace depth immediately before this match header
+      const prefix = rules.slice(0, match.index).replace(/\/\/.*$/gm, '');
+      let preDepth = 0;
+      for (const ch of prefix) {
+        if (ch === '{') preDepth++;
+        else if (ch === '}') preDepth--;
+      }
+      if (preDepth !== targetDepth) continue;
+    }
+    const openBrace = match.index + match[0].lastIndexOf('{');
+    if (openBrace < match.index) continue;
+    let depth = 1;
+    let cursor = openBrace + 1;
+    while (cursor < rules.length && depth > 0) {
+      if (rules[cursor] === '{') depth++;
+      else if (rules[cursor] === '}') depth--;
+      cursor++;
+    }
+    blocks.push({
+      header: match[0].trim(),
+      body: rules.slice(openBrace + 1, cursor - 1),
+    });
+  }
+  return blocks;
+}
+
+/**
+ * Pre-Release Security, Tenancy & Native Build Structural Invariant Gate
+ *
+ * Catches high-impact regressions BEFORE a build ever reaches Vercel or Tauri CI:
+ *   1. Firestore Rules structural invariants:
+ *      - No `allow create` on `match /{path=**}/auditLogs/{logId}` (cross-tenant forgery hole).
+ *      - No duplicate top-level `match /<collection>/{id}` blocks (Firestore OR-combines duplicates!).
+ *      - `entitlementFieldsLocked`, `identityFieldsLocked`, `isNotSuspended`, `isSuperAdmin` present.
+ *      - `fieldsUnchanged(['businessId'].toSet())` enforced on tenant collection updates.
+ *      - `inventory_transactions` update restricted to `isSuperAdmin()` (append-only stock ledger).
+ *   2. Zen AI Law 3 Server-Write Prohibition:
+ *      - `src/app/api/chat/tools.ts` must NEVER write to merchant Firestore collections.
+ *   3. Tauri Native Build Contract (`prepare-tauri.mjs` safety):
+ *      - Zero stray `*.bak.tsx` / `*.bak.ts` files inside `src/app/`.
+ *      - Zero `'use client'` modules performing runtime value imports from `@/lib/server/` or
+ *        `@/firebase/admin` (which `prepare-tauri.mjs` deletes during native desktop/Android builds).
+ */
+export async function run(_context: LabContext) {
+  // ── 1. Firestore Rules Structural Audit ────────────────────────────────────
+  const rulesPath = join(projectRoot, 'firestore.rules');
+  const rules = readFileSync(rulesPath, 'utf8');
+
+  for (const helper of ['isSuperAdmin()', 'isNotSuspended()', 'isRequestingUserMemberOf(', 'entitlementFieldsLocked()', 'identityFieldsLocked()', 'fieldsUnchanged(']) {
+    assert.ok(rules.includes(helper), `firestore.rules missing critical security helper: ${helper}`);
+  }
+
+  // 1a. Collection-group auditLogs must NEVER allow non-super-admin create
+  const auditGroupBlocks = findMatchBlocks(rules, /match\s+\/\{path=\*\*\}\/auditLogs\/\{[^}]+\}\s*\{/);
+  for (const block of auditGroupBlocks) {
+    assert.equal(
+      /\ballow\s+[^;]*\bcreate\b/.test(block.body),
+      false,
+      'SECURITY REGRESSION: match /{path=**}/auditLogs must NEVER contain `allow create` (OR-overrides tenant isolation!).',
+    );
+  }
+
+  // 1b. Detect duplicate top-level `match /<collection>/{docId}` blocks (depth-1 inside /databases/{database}/documents)
+  const topLevelCounts = new Map<string, number>();
+  const lines = rules.split(/\r?\n/);
+  let braceDepth = 0;
+  for (const line of lines) {
+    const clean = line.replace(/\/\/.*$/, '');
+    // Inside service cloud.firestore (depth 1) -> match /databases/{database}/documents (depth 2)
+    if (braceDepth === 2) {
+      const m = clean.match(/^\s*match\s+(\/[a-zA-Z0-9_]+\/\{[^}]+\})\s*\{/);
+      if (m) {
+        const normalized = m[1].replace(/\{[^}]+\}/g, '{id}');
+        topLevelCounts.set(normalized, (topLevelCounts.get(normalized) || 0) + 1);
+      }
+    }
+    for (const ch of clean) {
+      if (ch === '{') braceDepth++;
+      else if (ch === '}') braceDepth--;
+    }
+  }
+  const duplicates = [...topLevelCounts.entries()].filter(([, count]) => count > 1);
+  assert.deepEqual(
+    duplicates,
+    [],
+    `SECURITY REGRESSION: Duplicate top-level match blocks in firestore.rules (Firestore OR-combines them!): ${JSON.stringify(duplicates)}`,
+  );
+
+  // 1c. Verify `fieldsUnchanged(['businessId'].toSet())` on top-level tenant collection updates
+  for (const col of ['branches', 'products', 'customers', 'expenses', 'suppliers', 'supplier_purchases']) {
+    const blocks = findMatchBlocks(rules, new RegExp(`match\\s+\\/${col}\\/\\{[^}]+\\}\\s*\\{`), 2);
+    assert.equal(blocks.length, 1, `Expected exactly 1 top-level match block for /${col}`);
+    assert.ok(
+      blocks[0].body.includes("fieldsUnchanged(['businessId'].toSet())"),
+      `SECURITY REGRESSION: /${col} update rule must enforce fieldsUnchanged(['businessId'].toSet()) to prevent cross-tenant re-parenting`,
+    );
+  }
+
+  // 1d. Verify `inventory_transactions` is append-only for non-super-admins
+  const ledgerBlocks = findMatchBlocks(rules, /match\s+\/inventory_transactions\/\{[^}]+\}\s*\{/, 2);
+  assert.equal(ledgerBlocks.length, 1);
+  assert.match(
+    ledgerBlocks[0].body,
+    /allow\s+update\s*:\s*if\s+isSuperAdmin\(\)\s*;/,
+    'SECURITY REGRESSION: inventory_transactions update must stay restricted to isSuperAdmin() (append-only stock ledger).',
+  );
+
+  // ── 2. Zen AI Law 3 Server-Write Prohibition Audit ─────────────────────────
+  const toolsPath = join(projectRoot, 'src/app/api/chat/tools.ts');
+  const toolsSrc = readFileSync(toolsPath, 'utf8');
+  const dbWriteMatches = [...toolsSrc.matchAll(/\bdb\.(?:collection|doc)\s*\(\s*['"]([^'"]+)['"]\s*\)[^;]{0,180}?\.(?:set|update|delete|add)\s*\(/g)];
+  const forbiddenWrites = dbWriteMatches
+    .map(m => m[1])
+    .filter(col => col !== 'ai_unanswered_queries');
+  assert.deepEqual(
+    forbiddenWrites,
+    [],
+    `LAW 3 VIOLATION: Zen AI tools.ts must never mutate merchant Firestore collections on the server; found writes to: ${forbiddenWrites.join(', ')}`,
+  );
+  assert.equal(
+    /\bdb\.batch\s*\(/.test(toolsSrc) || /\brunTransaction\s*\(/.test(toolsSrc),
+    false,
+    'LAW 3 VIOLATION: Zen AI tools.ts must never open a Firestore writeBatch or transaction.',
+  );
+
+  // ── 3. Tauri Native Build Contract & Hygiene Audit ─────────────────────────
+  const appFiles = walkFiles(join(projectRoot, 'src/app'));
+  const bakFiles = appFiles
+    .filter(f => /\.bak\.(tsx?|jsx?)$/i.test(f))
+    .map(f => relative(projectRoot, f).replaceAll('\\', '/'));
+  assert.deepEqual(
+    bakFiles,
+    [],
+    `HYGIENE FAILURE: Stray backup source file(s) found inside src/app/: ${bakFiles.join(', ')}`,
+  );
+
+  const srcFiles = walkFiles(join(projectRoot, 'src')).filter(f => /\.(ts|tsx)$/.test(f));
+  const illegalClientServerImports: string[] = [];
+  for (const file of srcFiles) {
+    const rel = relative(projectRoot, file).replaceAll('\\', '/');
+    if (rel.startsWith('src/app/api/') || rel.startsWith('src/lib/server/') || rel.startsWith('src/actions/')) continue;
+    const content = readFileSync(file, 'utf8');
+    const isClientModule = /^\s*['"]use client['"]\s*;?/.test(content);
+    if (!isClientModule) continue;
+    // Match statement-by-statement (never crossing `;`) so an earlier import cannot
+    // swallow a later `import type`. Catch ALL runtime value imports from server-only
+    // directories that `prepare-tauri.mjs` deletes during native desktop/Android builds.
+    const runtimeImports = [
+      ...content.matchAll(
+        /^\s*import\s+(?!type\b)[^;]*?\bfrom\s+['"](@\/lib\/server\/[^'"]+|@\/firebase\/admin)['"]/gm,
+      ),
+    ];
+    if (runtimeImports.length > 0) {
+      illegalClientServerImports.push(`${rel} -> ${runtimeImports.map(m => m[1]).join(', ')}`);
+    }
+  }
+  assert.deepEqual(
+    illegalClientServerImports,
+    [],
+    `TAURI BUILD FAILURE: Client module(s) have runtime imports of server-only modules stripped by prepare-tauri.mjs: ${illegalClientServerImports.join('; ')}`,
+  );
+}
+

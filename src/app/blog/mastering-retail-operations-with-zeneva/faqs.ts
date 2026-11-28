@@ -45,3 +45,4 @@ export const MASTERING_RETAIL_FAQS: MasteringRetailFaq[] = [
       'No. By architectural rule, Zen AI never writes directly to your database on the server. When it identifies dead stock, reorder needs, or pricing gaps, it generates a proposal card that you review and approve before any change is committed.',
   },
 ];
+

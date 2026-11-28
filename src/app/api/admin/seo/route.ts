@@ -24,6 +24,11 @@ import {
   getCampaignOffersWithStats,
   pickNextActiveOffer,
   upsertCampaignOffer,
+  loadCampaignLeadsCached,
+  loadSentOutreachCached,
+  isGenericRoleInboxEmail,
+  isCoreTargetMarket,
+  isAmplemarketDecisionMakerLead,
   type CampaignOffer,
 } from '@/lib/server/zengtm-campaigns';
 import { syncImapReplies } from '@/lib/server/imap-replies';
@@ -50,16 +55,30 @@ import {
   discoverFounderNameForCompany,
 } from '@/lib/server/gtm-intelligence';
 import {
+  SOCIAL_PLAYBOOKS,
+  getSavedSocialMentions,
+  scanSocialMentions,
+  generateAiSocialReply,
+  updateSocialMentionItem,
+} from '@/lib/server/social-mentions';
+import {
+  craftCompellingWhatsAppPitch,
+  type WhatsAppPitchStyle,
+} from '@/lib/server/whatsapp-pitch-engine';
+import {
   getZenGtmAnalytics,
   getConfiguredQevKeys,
 } from '@/lib/server/gtm-analytics';
 import {
   ZENGTM_CACHE_KEYS,
+  ZENGTM_TTL,
   zengtmCacheGet,
   zengtmCacheSet,
   zengtmCacheWrap,
   zengtmCacheInvalidate,
+  zengtmUpsertLeadsInCache,
   zengtmGetApiUsage,
+  getZenGtmCacheStats,
 } from '@/lib/server/zengtm-cache';
 import { allBlogPosts } from '@/lib/blog-data';
 import { SEO_HUBS } from '@/lib/seo-hubs';
@@ -807,7 +826,7 @@ async function searchDomainContactsWithKeenableAndExa(domain: string, company: s
 }
 
 const IGNORED_EMAIL_PATTERN =
-  /(?:wix|wordpress|sentry|example|schema|github|cloudflare|google|privacy|terms|domain|noreply|no-reply|donotreply|webmaster|mailer-daemon|postmaster|^(?:customerservices?|customercare|clientcare|complaints|governance|dpo|legal|abuse|reservations?|bookings?|admissions?|helpdesk|hr|careers|jobs|recruitment|press|media|marketing|unsubscribe)@|\.(?:png|jpg|jpeg|gif|svg|webp|css|js)$)/i;
+  /(?:wix|wordpress|sentry|example|schema|github|cloudflare|google|privacy|terms|domain|noreply|no-reply|donotreply|webmaster|mailer-daemon|postmaster|^(?:customerservices?|customercare|customersupport|clientcare|clientservice|complaints|governance|dpo|legal|abuse|reservations?|bookings?|admissions?|helpdesk|hr|careers|jobs|recruitment|press|media|marketing|unsubscribe|infos)@|\.(?:png|jpg|jpeg|gif|svg|webp|css|js)$)/i;
 
 const NON_ICP_COMPANY_OR_DOMAIN_RE =
   /(?:ecobank|accessbank|gtbank|zenithbank|uba|firstbank|standardchartered|hsbc|barclays|citibank|hotel|resort|suites|galleria|shopping\s*mall|airline|airport|ministry\s+of|government|complaints\s+policy|privacy\s+policy|terms\s+of|cookie\s+policy|careers\s+at|wikipedia|linkedin|facebook)/i;
@@ -835,7 +854,7 @@ async function verifyLeadIsRealIcpTarget(lead: {
   try {
     const llm = await fastJsonCompletion<{ isIcp?: boolean; reason?: string }>({
       system:
-        'You are a strict B2B ICP gatekeeper for Zeneva Retail OS (POS + inventory software for 1–60 branch pharmacies, supermarkets, wholesalers, electronics shops, fashion boutiques, and private schools). REJECT banks, hotels, shopping malls, huge public PLCs (>200 branches), hospitals/clinics without retail pharmacy focus, news/blogs, policy pages, or non-commercial orgs. Output JSON only: {"isIcp":true|false,"reason":"max 12 words"}',
+        'You are an Amplemarket-grade strict B2B ICP gatekeeper for Zeneva Retail OS (POS, inventory & shift-control software for 1–50 branch commercial pharmacies, supermarkets, wholesalers, electronics shops, fashion boutiques, and private fee-paying schools in Nigeria, Africa, and UAE). REJECT: UK/AU/US public or hospital schools (.org.uk, .ac.uk, NHS), charities/NGOs, banks, hotels, malls, agribusiness conglomerates, huge >150-branch PLCs, news/policy pages, or broken page-title company names like "Our Branches". Output JSON only: {"isIcp":true|false,"reason":"max 12 words"}',
       user: `Campaign: ${lead.campaign || 'Retail'}\nCompany: ${lead.company}\nDomain: ${lead.domain || ''}\nEmail: ${lead.email || ''}\nDescription: ${(lead.description || '').slice(0, 260)}`,
       temperature: 0.1,
       maxTokens: 90,
@@ -1976,7 +1995,7 @@ function cleanOutreachPlaceholders(text: string, companyName: string, recipientN
 }
 
 const GENERIC_PAGE_TITLES =
-  /^(?:home|homepage|front\s*page|index|welcome(?:\s+to)?|official\s+website(?:\s+of)?|about(?:\s+us)?|contact(?:\s+us)?|reach\s+us|get\s+in\s+touch|enquiries|inquiries|support|customer\s+(?:care|service)|shop|store|products?|services?|branches|locations?|faq|careers?|blog|news|buy|online|best|top|official|privacy\s+policy|terms)$/i;
+  /^(?:home|homepage|front\s*page|index|welcome(?:\s+to)?|official\s+website(?:\s+of)?|about(?:\s+us)?|contact(?:\s+us)?|reach\s+us|get\s+in\s+touch|enquiries|inquiries|support|customer\s+(?:care|service)|shop|store|products?|services?|branches|our\s+branches|locations?|our\s+locations|store\s+locator|faq|careers?|blog|news|buy|online|best|top|official|privacy\s+policy|terms)$/i;
 
 const GENERIC_PERSON_NAMES =
   /^(?:contact|info|admin|support|sales|care|team|hello|enquiries|inquiries|office|store|shop|help|orders?|billing|accounts?|manager|owner|user|customer)$/i;
@@ -2020,6 +2039,11 @@ function cleanCompanyName(rawTitle: string, domain?: string): string {
     } else if (meaningful.length > 0) {
       name = meaningful[0];
     }
+  }
+
+  // If scraped name is a raw URL path (e.g. "agakhanschools.org/Content/downloads/..."), discard and fallback to domain
+  if (/\/[a-z0-9_-]+\//i.test(name) || /\.(?:pdf|docx?|xlsx?|html?)$/i.test(name)) {
+    name = '';
   }
 
   // Fallback to domain root if name is missing, too short, or still a generic page word
@@ -2146,7 +2170,7 @@ Return valid JSON with keys:
 
     if (llm.ok && llm.parsed && llm.parsed.subject && (llm.parsed.html || llm.parsed.plainText)) {
       const parsed = llm.parsed;
-      const cleanSub = cleanOutreachPlaceholders(parsed.subject, companyName, recipientName, targetLoc);
+      const cleanSub = cleanOutreachPlaceholders(parsed.subject || '', companyName, recipientName, targetLoc);
       // Strip any accidental raw URLs from Email #1 to guarantee Primary inbox placement
       const stripUrl = (s: string) => s.replace(/https?:\/\/[^\s)<]+/gi, '').replace(/\(\s*\)/g, '').replace(/ {2,}/g, ' ').trim();
       const cleanPlain = stripUrl(cleanOutreachPlaceholders(parsed.plainText || '', companyName, recipientName, targetLoc));
@@ -2766,11 +2790,12 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 6.5 GET OR GENERATE ICP CAMPAIGNS (AI AUTOGTM ENGINE — 100% LIVE FIRESTORE COUNTS)
+    // 6.5 GET OR GENERATE ICP CAMPAIGNS (UPSTASH GZIP-CACHED — 0 FULL-COLLECTION FIRESTORE READS!)
     if (action === 'get_icp_campaigns' || action === 'get_all_campaigns_stats') {
+      const forceRefresh = Boolean(body.forceRefresh);
       const payload = await zengtmCacheWrap(
         ZENGTM_CACHE_KEYS.campaigns,
-        300,
+        ZENGTM_TTL.campaigns,
         async () => {
           const canonicalMap = new Map<string, any>();
           for (const c of CANONICAL_CAMPAIGNS) {
@@ -2819,7 +2844,7 @@ export async function POST(req: NextRequest) {
 
           const allCampaigns = Array.from(canonicalMap.values());
 
-          // Load sent emails + leads once per 5-min Redis cache window
+          // Reuse Upstash-cached per-campaign lead lists + sent history (0 full-collection Firestore reads!)
           const sentByCampaign = new Map<string, number>();
           const repliedByCampaign = new Map<string, number>();
           let sentToday = 0;
@@ -2831,43 +2856,38 @@ export async function POST(req: NextRequest) {
             { total: number; verified: number; unverified: number; broken: number; sent: number; highFit: number; followUpDue: number }
           >();
 
-          if (adminFirestore) {
-            try {
-              const [emailsSnap, allLeadsSnap] = await Promise.all([
-                adminFirestore.collection('admin_outreach_emails').select('campaignId', 'replied', 'sentAt').get(),
-                adminFirestore
-                  .collection('admin_autogtm_leads')
-                  .select('campaignId', 'archivedReason', 'domain', 'url', 'company', 'email', 'bounced', 'verification', 'sentStatus', 'sentAt', 'followUpStep', 'replied', 'fitBand', 'fitScore')
-                  .get(),
-              ]);
+          try {
+            const [sentRecords, perCampaignLeads] = await Promise.all([
+              loadSentOutreachCached(forceRefresh),
+              Promise.all(CANONICAL_CAMPAIGNS.map((c) => loadCampaignLeadsCached(c.id, forceRefresh))),
+            ]);
 
-              emailsSnap.forEach((doc: any) => {
-                const d = doc.data();
-                const cId = d.campaignId || '';
-                if (cId) {
-                  sentByCampaign.set(cId, (sentByCampaign.get(cId) || 0) + 1);
-                  if (d.replied === true) {
-                    repliedByCampaign.set(cId, (repliedByCampaign.get(cId) || 0) + 1);
-                  }
+            for (const d of sentRecords) {
+              const cId = d.campaignId || '';
+              if (cId) {
+                sentByCampaign.set(cId, (sentByCampaign.get(cId) || 0) + 1);
+                if (d.replied === true) {
+                  repliedByCampaign.set(cId, (repliedByCampaign.get(cId) || 0) + 1);
                 }
-                if (typeof d.sentAt === 'string' && d.sentAt >= todayPrefix) {
-                  sentToday++;
-                }
-              });
+              }
+              if (typeof d.sentAt === 'string' && d.sentAt >= todayPrefix) {
+                sentToday++;
+              }
+            }
 
-              allLeadsSnap.forEach((doc: any) => {
-                const d = doc.data();
-                const cId = d.campaignId || '';
-                if (!cId || d.archivedReason || isBlockedDirectoryOrNewsDomain(d.domain, d.url, d.company)) return;
-                const cur = leadStatsByCampaign.get(cId) || {
-                  total: 0,
-                  verified: 0,
-                  unverified: 0,
-                  broken: 0,
-                  sent: 0,
-                  highFit: 0,
-                  followUpDue: 0,
-                };
+            CANONICAL_CAMPAIGNS.forEach((camp, idx) => {
+              const list = perCampaignLeads[idx] || [];
+              const cur = {
+                total: 0,
+                verified: 0,
+                unverified: 0,
+                broken: 0,
+                sent: 0,
+                highFit: 0,
+                followUpDue: 0,
+              };
+              for (const d of list) {
+                if (d.archivedReason || isBlockedDirectoryOrNewsDomain(d.domain, d.url, d.company)) continue;
                 cur.total++;
                 const isBroken = d.bounced === true || d.verification?.status === 'invalid';
                 const isTrulyVerified =
@@ -2894,11 +2914,11 @@ export async function POST(req: NextRequest) {
                   }
                 }
                 if (d.fitBand === 'A' || (d.fitScore || 0) >= 85) cur.highFit++;
-                leadStatsByCampaign.set(cId, cur);
-              });
-            } catch (err) {
-              console.warn('[AutoGTM] Failed to aggregate lead stats:', err);
-            }
+              }
+              leadStatsByCampaign.set(camp.id, cur);
+            });
+          } catch (err) {
+            console.warn('[AutoGTM] Failed to aggregate lead stats:', err);
           }
 
           const enrichedCampaigns = allCampaigns.map((camp) => {
@@ -2965,64 +2985,32 @@ export async function POST(req: NextRequest) {
 
           const canonicalIds = new Set(CANONICAL_CAMPAIGNS.map((c) => c.id));
           const cleanCampaigns = enrichedCampaigns.filter((camp) => canonicalIds.has(camp.id));
-          const activityLog = await getRecentZenGtmActivity(18);
+          const activityLog = await getRecentZenGtmActivity(18, forceRefresh);
           return { success: true, campaigns: cleanCampaigns, engineState, activityLog };
         },
-        Boolean(body.forceRefresh),
+        forceRefresh,
       );
 
-      return NextResponse.json(payload);
+      return NextResponse.json({ ...payload, cacheStats: getZenGtmCacheStats() });
     }
 
-    // 6.6 GET LEADS FOR A SPECIFIC CAMPAIGN (EXCLUDING NEWS/DIRECTORIES — 3-MIN REDIS CACHE)
+    // 6.6 GET LEADS FOR A SPECIFIC CAMPAIGN (6-HOUR GZIP-COMPRESSED UPSTASH REDIS CACHE!)
     if (action === 'get_campaign_leads') {
       const { campaignId } = body;
-      const campaignLeads = campaignId
-        ? await zengtmCacheWrap(
-            ZENGTM_CACHE_KEYS.leads(String(campaignId)),
-            180,
-            async () => {
-              if (!adminFirestore) return [];
-              try {
-                const snap = await adminFirestore
-                  .collection('admin_autogtm_leads')
-                  .where('campaignId', '==', campaignId)
-                  .get();
-                if (snap.empty) return [];
-                return snap.docs
-                  .map((d: any) => {
-                    const data = d.data();
-                    const verification =
-                      data.verification?.subStatus === 'mx_confirmed'
-                        ? {
-                            ...data.verification,
-                            canSend: false,
-                            status: 'unverified',
-                            reason: 'MX-only check downgraded — requires real mailbox verification (Port 25 / ZeroBounce) before sending.',
-                          }
-                        : data.verification;
-                    return {
-                      id: d.id,
-                      ...data,
-                      description: String(data.description || '').replace(/#{1,6}\s*/g, '').replace(/\*{1,3}([^*]+)\*{1,3}/g, '$1').replace(/\s+/g, ' ').trim(),
-                      verification,
-                      company: cleanCompanyName(data.company || '', data.domain),
-                    };
-                  })
-                  .filter(
-                    (l: any) =>
-                      !l.archivedReason && !isBlockedDirectoryOrNewsDomain(l.domain, l.url, l.company),
-                  );
-              } catch (err) {
-                console.warn('[AutoGTM] Failed to fetch campaign leads:', err);
-                return [];
-              }
-            },
-            Boolean(body.forceRefresh),
-          )
+      const rawLeads = campaignId
+        ? await loadCampaignLeadsCached(String(campaignId), Boolean(body.forceRefresh))
         : [];
+      const campaignLeads = rawLeads.map((l: any) => ({
+        ...l,
+        company: cleanCompanyName(l.company || '', l.domain),
+      }));
 
-      return NextResponse.json({ success: true, campaignId, leads: campaignLeads });
+      return NextResponse.json({
+        success: true,
+        campaignId,
+        leads: campaignLeads,
+        cacheStats: getZenGtmCacheStats(),
+      });
     }
 
     if (action === 'generate_icp_campaigns') {
@@ -3167,11 +3155,9 @@ Return ONLY valid JSON matching this exact structure:
           detail: `${campaignTitle || campaignId} (${city || 'Global'})`,
         });
 
-        await zengtmCacheInvalidate(
-          ZENGTM_CACHE_KEYS.campaigns,
-          ZENGTM_CACHE_KEYS.leads(String(campaignId || 'pharmacy_chains')),
-          ZENGTM_CACHE_KEYS.analytics,
-        );
+        if (campaignId && enriched.length > 0) {
+          await zengtmUpsertLeadsInCache(String(campaignId), enriched);
+        }
 
         return NextResponse.json({ success: true, leads: enriched });
       }
@@ -3600,11 +3586,12 @@ Return ONLY valid JSON matching this exact structure:
         } catch (_) {}
       }
 
-      await zengtmCacheInvalidate(
-        ZENGTM_CACHE_KEYS.campaigns,
-        campaignId ? ZENGTM_CACHE_KEYS.leads(String(campaignId)) : 'zengtm:v1:leads:*',
-        ZENGTM_CACHE_KEYS.analytics,
-      );
+      if (campaignId && leadId) {
+        const docId = leadId.includes('_') ? leadId : `${campaignId}_${leadId}`;
+        await zengtmUpsertLeadsInCache(String(campaignId), [{ id: docId, verification, updatedAt: new Date().toISOString() }]);
+      } else {
+        await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.campaigns, ZENGTM_CACHE_KEYS.analytics);
+      }
 
       return NextResponse.json({ success: true, verification });
     }
@@ -3729,85 +3716,19 @@ Return ONLY valid JSON matching this exact structure:
     if (action === 'check_email_history') {
       const target = String(body.email || '').toLowerCase().trim();
 
-      // FAST PATH: When UI requests full sent outreach list (target === ''), NEVER full-scan admin_autogtm_leads, leads, or users!
-      // Serves from 5-min Upstash Redis cache + lean .select() projection (~98% fewer Firestore reads!).
+      // FAST PATH: Serves from 2-hour gzip-compressed Upstash Redis cache shared across ZenGTM (0 Firestore reads!).
       if (!target) {
-        const cachedPayload = await zengtmCacheWrap(
-          ZENGTM_CACHE_KEYS.sentHistory,
-          300,
-          async () => {
-            const allSentRecords: any[] = [];
-            if (adminFirestore) {
-              try {
-                const allOutreachSnap = await adminFirestore
-                  .collection('admin_outreach_emails')
-                  .select(
-                    'leadEmail',
-                    'to',
-                    'companyName',
-                    'campaign',
-                    'campaignId',
-                    'offerId',
-                    'offerVariant',
-                    'offerName',
-                    'subject',
-                    'senderEmail',
-                    'sentAt',
-                    'provider',
-                    'status',
-                    'followUpStep',
-                    'replied',
-                    'repliedAt',
-                    'replySentiment',
-                    'replySnippet',
-                    'bounced',
-                    'messageId',
-                  )
-                  .get();
-                allOutreachSnap.forEach((doc: any) => {
-                  const data = doc.data();
-                  allSentRecords.push({
-                    id: doc.id,
-                    leadEmail: data.leadEmail || data.to,
-                    companyName: data.companyName,
-                    campaign: data.campaign,
-                    campaignId: data.campaignId || null,
-                    offerId: data.offerId || null,
-                    offerVariant: data.offerVariant || null,
-                    offerName: data.offerName || null,
-                    subject: data.subject || null,
-                    senderEmail: data.senderEmail || null,
-                    sentAt: data.sentAt,
-                    provider: data.provider,
-                    status: data.status,
-                    followUpStep: Number(data.followUpStep || 0),
-                    replied: data.replied === true,
-                    repliedAt: data.repliedAt || null,
-                    replySentiment: data.replySentiment || null,
-                    replySnippet: data.replySnippet || null,
-                    bounced: data.bounced === true,
-                    messageId: data.messageId,
-                  });
-                });
-                allSentRecords.sort((a, b) => (b.sentAt || '').localeCompare(a.sentAt || ''));
-              } catch (err) {
-                console.warn('[Check Email History] Fast-path failed:', err);
-              }
-            }
-            return {
-              success: true,
-              target: '',
-              sentOutreach: [],
-              autoGtmLeads: [],
-              crmLeads: [],
-              totalSentInDb: allSentRecords.length,
-              recentSentEmails: allSentRecords.slice(0, 15),
-              allSentRecords,
-            };
-          },
-          Boolean(body.forceRefresh),
-        );
-        return NextResponse.json(cachedPayload);
+        const allSentRecords = await loadSentOutreachCached(Boolean(body.forceRefresh));
+        return NextResponse.json({
+          success: true,
+          target: '',
+          sentOutreach: [],
+          autoGtmLeads: [],
+          crmLeads: [],
+          totalSentInDb: allSentRecords.length,
+          recentSentEmails: allSentRecords.slice(0, 15),
+          allSentRecords,
+        });
       }
 
       const results: {
@@ -4313,27 +4234,11 @@ Return ONLY valid JSON matching this exact structure:
         }
       }
 
-      // Fetch campaign leads strictly scoped to this campaign & auto-archive any legacy news/directory domains
-      let campaignLeads: any[] = [];
-      if (adminFirestore) {
-        try {
-          const queryRef = (!campaignId || campaignId === 'all')
-            ? adminFirestore.collection('admin_autogtm_leads')
-            : adminFirestore.collection('admin_autogtm_leads').where('campaignId', '==', campaignId);
-          const snap = await queryRef.get();
-          if (!snap.empty) {
-            for (const d of snap.docs) {
-              const data = { id: d.id, ...d.data() } as any;
-              if (data.archivedReason) continue;
-              if (isBlockedDirectoryOrNewsDomain(data.domain, data.url, data.company)) {
-                d.ref.set({ archivedReason: 'directory_or_news' }, { merge: true }).catch(() => {});
-                continue;
-              }
-              campaignLeads.push(data);
-            }
-          }
-        } catch (_) {}
-      }
+      // Load campaign leads from 6-hour Upstash gzip cache (eliminates ~600 Firestore reads on EVERY daemon tick!)
+      const campaignLeads: any[] =
+        campaignId && campaignId !== 'all'
+          ? [...(await loadCampaignLeadsCached(String(campaignId), false))]
+          : (await Promise.all(CANONICAL_CAMPAIGNS.map((c) => loadCampaignLeadsCached(c.id, false)))).flat();
 
       const canonicalCamp = CANONICAL_CAMPAIGNS.find((c) => c.id === campaignId);
       const existingDomains = new Set<string>(campaignLeads.map((l) => String(l.domain || '').toLowerCase()));
@@ -4512,8 +4417,8 @@ Return ONLY valid JSON matching this exact structure:
             }).catch(() => {});
           }
 
-          // AUTO OWNER-GMAIL MIXER: On ~40% of background passes (or manual bursts), ALSO mine direct Owner @gmail.com + WhatsApp from IG/FB/Bumpa!
-          if (isManualBurst || Math.random() < 0.4) {
+          // AUTO OWNER-GMAIL MIXER: On 65% of background passes (or manual bursts), mine direct Owner @gmail.com + WhatsApp from IG/FB/Bumpa!
+          if (isManualBurst || Math.random() < 0.65) {
             try {
               const socialOwners = await huntOwnerGmailsFromSocial({
                 campaignId: canonicalCamp.id,
@@ -4607,9 +4512,7 @@ Return ONLY valid JSON matching this exact structure:
         }),
       );
 
-      // $0 M365 FOUNDER-EMAIL UPGRADER: Upgrade up to 2 generic `info@` M365 stores per pass into named Boss emails (`first@domain`)!
-      const GENERIC_M365_PREFIX_RE =
-        /^(?:info|sales|hello|enquiries|enquiry|office|admin|care|contact|support|customercare|customerservice|customerservices|reception|orders|store|pharmacy|help|frontdesk|general|mail)@/i;
+      // AMPLEMARKET $0 M365 BOSS-EMAIL UPGRADER: Upgrade up to 5 generic `info@` M365 stores in Core Markets IN PARALLEL per pass!
       const genericM365Candidates = campaignLeads
         .filter(
           (l) =>
@@ -4617,88 +4520,105 @@ Return ONLY valid JSON matching this exact structure:
             !l.bounced &&
             !l.founderUpgradeAttemptedAt &&
             Boolean(l.email) &&
-            GENERIC_M365_PREFIX_RE.test(String(l.email)) &&
+            isGenericRoleInboxEmail(l.email) &&
             /protection\.outlook\.com/i.test(String(l.verification?.mxHost || '')),
         )
-        .sort((a, b) => Number(b.fitScore || 0) - Number(a.fitScore || 0))
-        .slice(0, 2);
+        .sort(
+          (a, b) =>
+            (isCoreTargetMarket(b.location, b.domain) ? 1 : 0) - (isCoreTargetMarket(a.location, a.domain) ? 1 : 0) ||
+            Number(b.fitScore || 0) - Number(a.fitScore || 0),
+        )
+        .slice(0, 5);
 
-      for (const mLead of genericM365Candidates) {
-        try {
-          const nowIso = new Date().toISOString();
-          mLead.founderUpgradeAttemptedAt = nowIso;
-          const dom = String(mLead.email).split('@')[1]?.toLowerCase();
-          const mxHost = String(mLead.verification?.mxHost || '');
-          if (dom && mxHost) {
-            const boss = await discoverFounderNameForCompany(mLead.company, dom, campaignId);
-            if (boss) {
-              const f = boss.firstName.toLowerCase().replace(/[^a-z]/g, '');
-              const l = boss.lastName.toLowerCase().replace(/[^a-z]/g, '');
-              const patterns = [...new Set([`${f}@${dom}`, `${f}.${l}@${dom}`, `${f[0]}${l}@${dom}`, `${f}_${l}@${dom}`])];
-              let matchedEmail: string | null = null;
-              let matchedVer: EmailVerificationDetail | null = null;
-              for (const cand of patterns) {
-                const v = await verifyMicrosoft365Https(cand, mxHost).catch(() => null);
-                if (v && v.canSend && v.status === 'verified') {
-                  matchedEmail = cand;
-                  matchedVer = {
-                    ...v,
-                    subStatus: 'm365_founder_verified',
-                    reason: `Direct Boss Inbox Verified ($0 M365 HTTPS): ${boss.fullName} (${boss.role}).`,
-                  };
-                  break;
+      await Promise.all(
+        genericM365Candidates.map(async (mLead) => {
+          try {
+            const nowIso = new Date().toISOString();
+            mLead.founderUpgradeAttemptedAt = nowIso;
+            const dom = String(mLead.email).split('@')[1]?.toLowerCase();
+            const mxHost = String(mLead.verification?.mxHost || '');
+            if (dom && mxHost) {
+              const boss = await discoverFounderNameForCompany(mLead.company, dom, campaignId);
+              if (boss) {
+                const f = boss.firstName.toLowerCase().replace(/[^a-z]/g, '');
+                const l = boss.lastName.toLowerCase().replace(/[^a-z]/g, '');
+                const patterns = [
+                  ...new Set([
+                    `${f}@${dom}`,
+                    `${f}.${l}@${dom}`,
+                    `${f[0]}${l}@${dom}`,
+                    `${f}_${l}@${dom}`,
+                    `${f[0]}.${l}@${dom}`,
+                    `${f}${l[0]}@${dom}`,
+                    `${l}@${dom}`,
+                  ]),
+                ].filter((p) => p.length >= 6);
+                let matchedEmail: string | null = null;
+                let matchedVer: EmailVerificationDetail | null = null;
+                for (const cand of patterns) {
+                  const v = await verifyMicrosoft365Https(cand, mxHost).catch(() => null);
+                  if (v && v.canSend && v.status === 'verified') {
+                    matchedEmail = cand;
+                    matchedVer = {
+                      ...v,
+                      subStatus: 'm365_founder_verified',
+                      reason: `Direct Boss Inbox Verified ($0 M365 HTTPS): ${boss.fullName} (${boss.role}).`,
+                    };
+                    break;
+                  }
                 }
-              }
-              if (matchedEmail && matchedVer) {
-                mLead.email = matchedEmail;
-                mLead.contactName = boss.fullName;
-                mLead.contactRole = boss.role;
-                mLead.verification = matchedVer;
-                mLead.fitScore = Math.min(99, Math.max(95, Number(mLead.fitScore || 90) + 6));
-                mLead.fitBand = 'A';
-                if (adminFirestore) {
-                  await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
-                    {
-                      email: matchedEmail,
-                      contactName: boss.fullName,
-                      contactRole: boss.role,
-                      verification: matchedVer,
-                      fitScore: mLead.fitScore,
-                      fitBand: 'A',
-                      founderUpgradeAttemptedAt: nowIso,
-                      updatedAt: nowIso,
-                    },
-                    { merge: true },
-                  ).catch(() => {});
+                if (matchedEmail && matchedVer) {
+                  mLead.email = matchedEmail;
+                  mLead.contactName = boss.fullName;
+                  mLead.contactRole = boss.role;
+                  mLead.verification = matchedVer;
+                  mLead.fitScore = Math.min(99, Math.max(96, Number(mLead.fitScore || 90) + 6));
+                  mLead.fitBand = 'A';
+                  if (adminFirestore) {
+                    await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
+                      {
+                        email: matchedEmail,
+                        contactName: boss.fullName,
+                        contactRole: boss.role,
+                        verification: matchedVer,
+                        fitScore: mLead.fitScore,
+                        fitBand: 'A',
+                        founderUpgradeAttemptedAt: nowIso,
+                        updatedAt: nowIso,
+                      },
+                      { merge: true },
+                    ).catch(() => {});
+                  }
+                  logZenGtmActivity({
+                    type: 'moltseats',
+                    campaignId,
+                    summary: `👑 Upgraded ${mLead.company} → Boss ${boss.fullName} (${matchedEmail})`,
+                    detail: '$0 M365 Executive Pattern Finder',
+                  }).catch(() => {});
+                  return;
                 }
-                logZenGtmActivity({
-                  type: 'moltseats',
-                  campaignId,
-                  summary: `👑 Upgraded ${mLead.company} → Boss ${boss.fullName} (${matchedEmail})`,
-                  detail: '$0 M365 Founder Pattern Finder',
-                }).catch(() => {});
-                continue;
               }
             }
-          }
-          if (adminFirestore) {
-            await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
-              { founderUpgradeAttemptedAt: nowIso },
-              { merge: true },
-            ).catch(() => {});
-          }
-        } catch (_) {}
-      }
+            if (adminFirestore) {
+              await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
+                { founderUpgradeAttemptedAt: nowIso },
+                { merge: true },
+              ).catch(() => {});
+            }
+          } catch (_) {}
+        }),
+      );
 
-      // Surgical Executive Enrichment (Prospeo 100 free credits first on Grade-A 92%+ stores, then Moltseats fallback)
+      // Surgical Executive Enrichment (Prospeo 100 free credits reserved STRICTLY for Core-Market Grade-A 90%+ stores!)
       const highFitGenericLead = campaignLeads.find(
         (l) =>
-          (l.fitScore || 0) >= 92 &&
+          (l.fitScore || 0) >= 90 &&
+          isCoreTargetMarket(l.location, l.domain) &&
           l.sentStatus !== 'sent' &&
           !l.prospeoEnrichedAt &&
           !l.moltseatsEnrichedAt &&
           Boolean(l.domain) &&
-          (!l.contactName || !l.email || /^(?:info|sales|hello|support|enquiries|admin)@/i.test(String(l.email))),
+          (!l.contactName || !l.email || isGenericRoleInboxEmail(l.email)),
       );
       if (highFitGenericLead) {
         const nowIso = new Date().toISOString();
@@ -4884,24 +4804,48 @@ Return ONLY valid JSON matching this exact structure:
         } catch (_) {}
       }
 
-      const readyLeads = campaignLeads.filter((l) => {
-        const em = String(l.email || '').toLowerCase().trim();
-        const compLower = String(l.company || '').toLowerCase();
-        return (
+      // AMPLEMARKET PRECISION SENDING QUEUE:
+      // STRICTLY blocks generic role inboxes (info@, sales@, finance@, *.branch@) and non-target UK/AU/US entities!
+      // Only verified Named Decision-Makers & Direct Owner Emails in Core Markets (Nigeria / Africa / UAE) enter Autopilot!
+      const heldGenericCount = campaignLeads.filter(
+        (l) =>
           l.verification?.canSend === true &&
           l.verification?.status === 'verified' &&
-          l.verification?.subStatus !== 'mx_confirmed' &&
           l.sentStatus !== 'sent' &&
           !l.bounced &&
-          em &&
-          !em.startsWith('contact@') &&
-          !IGNORED_EMAIL_PATTERN.test(em) &&
-          !NON_ICP_COMPANY_OR_DOMAIN_RE.test(`${l.company || ''} ${l.domain || ''}`) &&
-          !compLower.includes('zeneva retail test') &&
-          !sentEmailsSet.has(em) &&
-          !suppressedEmailsSet.has(em)
-        );
-      });
+          Boolean(l.email) &&
+          !isAmplemarketDecisionMakerLead(l),
+      ).length;
+
+      const readyLeads = campaignLeads
+        .filter((l) => {
+          const em = String(l.email || '').toLowerCase().trim();
+          const compLower = String(l.company || '').toLowerCase();
+          return (
+            isAmplemarketDecisionMakerLead(l) &&
+            l.sentStatus !== 'sent' &&
+            !IGNORED_EMAIL_PATTERN.test(em) &&
+            !NON_ICP_COMPANY_OR_DOMAIN_RE.test(`${l.company || ''} ${l.domain || ''}`) &&
+            !compLower.includes('zeneva retail test') &&
+            !sentEmailsSet.has(em) &&
+            !suppressedEmailsSet.has(em)
+          );
+        })
+        // Rank Named Bosses FIRST, then Direct Owner Gmails, then highest Fit Score!
+        .sort((a, b) => {
+          const aScore = (a.contactName ? 100 : 0) + (isCoreTargetMarket(a.location, a.domain) ? 50 : 0) + Number(a.fitScore || 0);
+          const bScore = (b.contactName ? 100 : 0) + (isCoreTargetMarket(b.location, b.domain) ? 50 : 0) + Number(b.fitScore || 0);
+          return bScore - aScore;
+        });
+
+      if (shouldSendEmails && readyLeads.length === 0 && heldGenericCount > 0) {
+        logZenGtmActivity({
+          type: 'skip',
+          campaignId,
+          summary: `🎯 Amplemarket Guard held ${heldGenericCount} generic/non-ICP leads — upgrading to Boss emails first`,
+          detail: 'Zero info@/sales@ or UK/AU waste sent',
+        }).catch(() => {});
+      }
 
       let dispatchedCount = 0;
       let followUpsSentCount = 0;
@@ -5359,10 +5303,13 @@ Return ONLY valid JSON matching this exact structure:
         }, { merge: true }).catch(() => {});
       }
 
+      // Write-through updated campaignLeads straight back into Upstash Redis (NEVER nuke the 6h leads cache!)
       if (newlyDiscoveredCount > 0 || autoVerifiedCount > 0 || dispatchedCount > 0) {
+        if (campaignId && campaignId !== 'all') {
+          await zengtmCacheSet(ZENGTM_CACHE_KEYS.leads(String(campaignId)), campaignLeads, ZENGTM_TTL.leads);
+        }
         await zengtmCacheInvalidate(
           ZENGTM_CACHE_KEYS.campaigns,
-          ZENGTM_CACHE_KEYS.leads(String(campaignId)),
           ZENGTM_CACHE_KEYS.analytics,
           ...(dispatchedCount > 0 ? [ZENGTM_CACHE_KEYS.sentHistory, ZENGTM_CACHE_KEYS.senders] : []),
         );
@@ -5614,19 +5561,85 @@ Return ONLY valid JSON matching this exact structure:
       });
     }
 
-    // 12. CRAFT SAFE ANTI-BAN WHATSAPP OUTREACH PITCH
+    // 12. CRAFT SAFEWAY-STYLE LIVE-RESEARCHED ANTI-BAN WHATSAPP OUTREACH PITCH
     if (action === 'craft_whatsapp_pitch') {
-      const { companyName, recipientName, city, detectedSoftware, keyFeatures } = body;
-      const pitch = await craftAntiBanWhatsAppPitch({
-        companyName: companyName || 'Retail Store',
+      const {
+        leadId,
+        campaignId,
+        campaignTitle,
+        companyName,
+        domain,
+        url,
         recipientName,
         city,
+        location,
+        description,
         detectedSoftware,
-        keyFeatures,
+        detectedTechStack,
+        buyingSignals,
+        primaryPainPoint,
+        skipLiveScrape,
+      } = body;
+
+      const compelling = await craftCompellingWhatsAppPitch({
+        leadId: leadId ? String(leadId) : undefined,
+        companyName: String(companyName || 'Retail Store'),
+        domain: domain ? String(domain) : undefined,
+        url: url ? String(url) : undefined,
+        recipientName: recipientName ? String(recipientName) : undefined,
+        location: String(location || city || 'Nigeria'),
+        campaignTitle: campaignTitle ? String(campaignTitle) : undefined,
+        description: description ? String(description) : undefined,
+        detectedSoftware: Array.isArray(detectedSoftware)
+          ? detectedSoftware[0]
+          : detectedSoftware
+            ? String(detectedSoftware)
+            : undefined,
+        detectedTechStack: Array.isArray(detectedTechStack)
+          ? detectedTechStack.map(String)
+          : Array.isArray(detectedSoftware)
+            ? detectedSoftware.map(String)
+            : undefined,
+        buyingSignals: Array.isArray(buyingSignals) ? buyingSignals.map(String) : undefined,
+        primaryPainPoint: primaryPainPoint ? String(primaryPainPoint) : undefined,
+        skipLiveScrape: Boolean(skipLiveScrape),
       });
+
+      const nowIso = new Date().toISOString();
+      const pitchPatch = {
+        whatsappPitchDirect: compelling.directPitch,
+        whatsappPitchTouch1: compelling.touch1Confirm,
+        whatsappPitchTouch2: compelling.touch2AfterConfirm,
+        whatsappPitchEvidence: compelling.evidenceSummary,
+        whatsappPitchGap: compelling.observedGap,
+        whatsappPitchCraftedAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (adminFirestore && leadId) {
+        await adminFirestore
+          .collection('admin_autogtm_leads')
+          .doc(String(leadId))
+          .set(pitchPatch, { merge: true })
+          .catch(() => {});
+        if (campaignId) {
+          await zengtmUpsertLeadsInCache(String(campaignId), [{ id: String(leadId), ...pitchPatch }]);
+        }
+      }
+
       return NextResponse.json({
         success: true,
-        pitch,
+        pitch: {
+          ...compelling,
+          text: compelling.directPitch,
+          model: compelling.provider,
+          complianceNotes: [
+            '✅ Grounded in REAL observed facts from the prospect site (zero generic fluff)',
+            '✅ Exact 4-beat Safeway conversion arc: Proof → Gap → Concrete Fix → 60s Video Ask',
+            '✅ ZERO links in Message #1 or Touch #1 (protects WhatsApp SIM from bans)',
+            '✅ Includes both Direct 1-Msg Pitch and 2-Step Confirm → Thank-You-for-Confirming Pitch',
+          ],
+        },
       });
     }
 
@@ -5870,7 +5883,9 @@ Return ONLY valid JSON matching this exact structure:
           detail: 'Multi-channel WhatsApp Queue',
         }).catch(() => {});
       }
-      if (campaignId) await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.leads(String(campaignId)));
+      if (campaignId) {
+        await zengtmUpsertLeadsInCache(String(campaignId), [{ id: String(leadId), whatsappSentAt: nowIso, updatedAt: nowIso }]);
+      }
       return NextResponse.json({ success: true, leadId, whatsappSentAt: nowIso });
     }
 
@@ -5888,11 +5903,22 @@ Return ONLY valid JSON matching this exact structure:
       const {
         leadId,
         campaignId,
+        campaignTitle,
         companyName,
+        domain,
+        url,
+        description,
+        recipientName,
+        buyingSignals,
+        detectedSoftware,
+        detectedTechStack,
+        primaryPainPoint,
         phone,
         message,
         location,
         mode = 'stage_on_phone',
+        pitchStyle = 'safeway_direct',
+        autoCraft = false,
         packageName = 'com.whatsapp.w4b',
       } = body;
       if (!phone) {
@@ -5919,21 +5945,53 @@ Return ONLY valid JSON matching this exact structure:
         } catch (_) {}
       }
 
+      // Live-research & craft Safeway-style message right before USB dispatch when requested
+      let finalMessage = String(message || '').trim();
+      let craftedPitch: Awaited<ReturnType<typeof craftCompellingWhatsAppPitch>> | null = null;
+      if (mode !== 'check_only' && (autoCraft || !finalMessage)) {
+        craftedPitch = await craftCompellingWhatsAppPitch({
+          leadId: leadId ? String(leadId) : undefined,
+          companyName: String(companyName || 'Retail Store'),
+          domain: domain ? String(domain) : undefined,
+          url: url ? String(url) : undefined,
+          recipientName: recipientName ? String(recipientName) : undefined,
+          location: location ? String(location) : 'Nigeria',
+          campaignTitle: campaignTitle ? String(campaignTitle) : undefined,
+          description: description ? String(description) : undefined,
+          detectedSoftware: detectedSoftware ? String(detectedSoftware) : undefined,
+          detectedTechStack: Array.isArray(detectedTechStack) ? detectedTechStack.map(String) : undefined,
+          buyingSignals: Array.isArray(buyingSignals) ? buyingSignals.map(String) : undefined,
+          primaryPainPoint: primaryPainPoint ? String(primaryPainPoint) : undefined,
+        });
+        const style: WhatsAppPitchStyle =
+          pitchStyle === 'two_step_confirm' ? 'two_step_confirm' : 'safeway_direct';
+        finalMessage =
+          style === 'two_step_confirm' ? craftedPitch.touch1Confirm : craftedPitch.directPitch;
+      }
+
       const result = await dispatchWhatsAppViaAdb({
         phone: String(phone),
-        message: String(message || ''),
+        message: finalMessage,
         mode: mode === 'auto_send' || mode === 'check_only' ? mode : 'stage_on_phone',
         packageName: (packageName === 'com.whatsapp' ? 'com.whatsapp' : 'com.whatsapp.w4b') as WhatsAppPackage,
         location: location ? String(location) : undefined,
       });
 
-      // Automatically persist verified / invalid / sent state back to Firestore so bad numbers are NEVER retried!
+      // Automatically persist verified / invalid / sent / crafted pitch state back to Firestore!
       if (adminFirestore && leadId) {
         const updatePayload: Record<string, any> = {
           whatsappCheckedAt: nowIso,
           updatedAt: nowIso,
         };
         if (result.normalizedPhone) updatePayload.whatsapp = result.normalizedPhone;
+        if (craftedPitch) {
+          updatePayload.whatsappPitchDirect = craftedPitch.directPitch;
+          updatePayload.whatsappPitchTouch1 = craftedPitch.touch1Confirm;
+          updatePayload.whatsappPitchTouch2 = craftedPitch.touch2AfterConfirm;
+          updatePayload.whatsappPitchEvidence = craftedPitch.evidenceSummary;
+          updatePayload.whatsappPitchGap = craftedPitch.observedGap;
+          updatePayload.whatsappPitchCraftedAt = nowIso;
+        }
 
         if (result.status === 'not_on_whatsapp' || result.status === 'invalid_format') {
           updatePayload.whatsappInvalid = true;
@@ -5949,6 +6007,7 @@ Return ONLY valid JSON matching this exact structure:
           updatePayload.whatsappInvalidReason = null;
           updatePayload.whatsappSentAt = nowIso;
           updatePayload.whatsappSentVia = result.sentVia || 'com.whatsapp.w4b';
+          updatePayload.whatsappLastSentMessage = finalMessage;
         }
 
         await adminFirestore
@@ -5974,13 +6033,15 @@ Return ONLY valid JSON matching this exact structure:
         }
 
         if (campaignId) {
-          await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.leads(String(campaignId)));
+          await zengtmUpsertLeadsInCache(String(campaignId), [{ id: String(leadId), ...updatePayload }]);
         }
       }
 
       return NextResponse.json({
         success: result.ok,
         ...result,
+        dispatchedMessage: finalMessage,
+        pitch: craftedPitch,
       });
     }
 
@@ -6003,7 +6064,18 @@ Return ONLY valid JSON matching this exact structure:
           { merge: true },
         );
       }
-      if (campaignId) await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.leads(String(campaignId)));
+      if (campaignId) {
+        await zengtmUpsertLeadsInCache(String(campaignId), [
+          {
+            id: String(leadId),
+            whatsapp: norm.digits || String(phone).replace(/[^0-9]/g, ''),
+            phone: String(phone).trim(),
+            whatsappInvalid: false,
+            whatsappInvalidReason: null,
+            updatedAt: nowIso,
+          },
+        ]);
+      }
       return NextResponse.json({
         success: true,
         normalizedPhone: norm.digits,
@@ -6012,11 +6084,11 @@ Return ONLY valid JSON matching this exact structure:
       });
     }
 
-    // 14.11 FULL 5-STAGE GTM LIFECYCLE SNAPSHOT (STAGES 02–05 — 15-MIN REDIS CACHE)
+    // 14.11 FULL 5-STAGE GTM LIFECYCLE SNAPSHOT (STAGES 02–05 — 1-HOUR UPSTASH REDIS CACHE)
     if (action === 'get_gtm_lifecycle_snapshot') {
       const snapshot = await zengtmCacheWrap(
         ZENGTM_CACHE_KEYS.lifecycle,
-        900,
+        ZENGTM_TTL.lifecycle,
         () => getFullLifecycleSnapshot(),
         Boolean(body.forceRefresh),
       );
@@ -6045,11 +6117,11 @@ Return ONLY valid JSON matching this exact structure:
       return NextResponse.json({ success: true });
     }
 
-    // 14.13 COMPETITOR INTELLIGENCE (NEGATIVE REVIEWS, PRICING MONITOR & SWITCHABLE CUSTOMERS — 15-MIN REDIS CACHE)
+    // 14.13 COMPETITOR INTELLIGENCE (NEGATIVE REVIEWS, PRICING MONITOR & SWITCHABLE CUSTOMERS — 6-HOUR UPSTASH REDIS CACHE)
     if (action === 'get_competitor_intel') {
       const competitors = await zengtmCacheWrap(
         ZENGTM_CACHE_KEYS.competitors,
-        900,
+        ZENGTM_TTL.competitors,
         () => getSavedCompetitorIntel(),
         Boolean(body.forceRefresh),
       );
@@ -6140,11 +6212,7 @@ Return ONLY valid JSON matching this exact structure:
         detail: `${customer.detectedIssue}${verification ? ` • Email: ${verification.status}` : ''}`,
       });
 
-      await zengtmCacheInvalidate(
-        ZENGTM_CACHE_KEYS.campaigns,
-        ZENGTM_CACHE_KEYS.leads(String(campaignId)),
-        ZENGTM_CACHE_KEYS.analytics,
-      );
+      await zengtmUpsertLeadsInCache(String(campaignId), [leadDoc]);
 
       return NextResponse.json({ success: true, leadId, lead: leadDoc });
     }
@@ -6182,22 +6250,22 @@ Return ONLY valid JSON matching this exact structure:
       return NextResponse.json({ success: true, leads });
     }
 
-    // 14.16 DEDICATED OUTREACH ANALYTICS SNAPSHOT (5-MIN REDIS CACHE)
+    // 14.16 DEDICATED OUTREACH ANALYTICS SNAPSHOT (2-HOUR UPSTASH REDIS CACHE — 0 FIRESTORE LEAD SCANS!)
     if (action === 'get_zengtm_analytics') {
       const analytics = await zengtmCacheWrap(
         ZENGTM_CACHE_KEYS.analytics,
-        300,
+        ZENGTM_TTL.analytics,
         () => getZenGtmAnalytics(),
         Boolean(body.forceRefresh),
       );
       return NextResponse.json({ success: true, ...analytics });
     }
 
-    // 14.17 INSTAGRAM & CLIENT LOOKALIKE FINDER (EXA /findSimilar + KEENABLE + FIRECRAWL + GROQ)
+    // 14.17 INSTAGRAM & CLIENT LOOKALIKE FINDER (6-HOUR UPSTASH REDIS CACHE)
     if (action === 'get_lookalike_runs') {
       const runs = await zengtmCacheWrap(
         ZENGTM_CACHE_KEYS.lookalikes,
-        900,
+        ZENGTM_TTL.lookalikes,
         () => getSavedLookalikeRuns(8),
         Boolean(body.forceRefresh),
       );
@@ -6292,11 +6360,7 @@ Return ONLY valid JSON matching this exact structure:
         detail: `${lookalike.matchReason || seedNiche || 'Lookalike'}${verification ? ` • Email: ${verification.status}` : ''}`,
       });
 
-      await zengtmCacheInvalidate(
-        ZENGTM_CACHE_KEYS.campaigns,
-        ZENGTM_CACHE_KEYS.leads(String(campaignId)),
-        ZENGTM_CACHE_KEYS.analytics,
-      );
+      await zengtmUpsertLeadsInCache(String(campaignId), [leadDoc]);
 
       return NextResponse.json({ success: true, leadId, lead: leadDoc, verification });
     }
@@ -6307,32 +6371,28 @@ Return ONLY valid JSON matching this exact structure:
       if (!campaignId || !adminFirestore) {
         return NextResponse.json({ error: 'campaignId is required' }, { status: 400 });
       }
-      const snap = await adminFirestore
-        .collection('admin_autogtm_leads')
-        .where('campaignId', '==', campaignId)
-        .get();
-      const GENERIC_M365_PREFIX_RE =
-        /^(?:info|sales|hello|enquiries|enquiry|office|admin|care|contact|support|customercare|customerservice|customerservices|reception|orders|store|pharmacy|help|frontdesk|general|mail)@/i;
-      const targets = snap.docs
-        .map((d: any) => ({ id: d.id, ...d.data() }))
+      const allLeadsInCamp = await loadCampaignLeadsCached(String(campaignId), false);
+      const targets = allLeadsInCamp
         .filter(
           (l: any) =>
             !l.archivedReason &&
             l.sentStatus !== 'sent' &&
             !l.bounced &&
             Boolean(l.email) &&
-            GENERIC_M365_PREFIX_RE.test(String(l.email)) &&
+            isGenericRoleInboxEmail(l.email) &&
             /protection\.outlook\.com/i.test(String(l.verification?.mxHost || '')),
         )
-        // Always prioritize un-attempted M365 stores first so repeated clicks advance through the entire vault!
+        // Prioritize Core Markets (Nigeria/Africa/UAE) + un-attempted M365 stores first!
         .sort(
           (a: any, b: any) =>
+            (isCoreTargetMarket(b.location, b.domain) ? 1 : 0) - (isCoreTargetMarket(a.location, a.domain) ? 1 : 0) ||
             (a.founderUpgradeAttemptedAt ? 1 : 0) - (b.founderUpgradeAttemptedAt ? 1 : 0) ||
             Number(b.fitScore || 0) - Number(a.fitScore || 0),
         )
         .slice(0, 8);
 
       const upgraded: Array<{ company: string; oldEmail: string; newEmail: string; bossName: string; role: string }> = [];
+      const cachePatches: any[] = [];
       await Promise.all(
         targets.map(async (lead: any) => {
           try {
@@ -6343,11 +6403,23 @@ Return ONLY valid JSON matching this exact structure:
             const boss = await discoverFounderNameForCompany(lead.company, dom, campaignId);
             if (!boss) {
               await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({ founderUpgradeAttemptedAt: nowIso }, { merge: true }).catch(() => {});
+              cachePatches.push({ id: lead.id, founderUpgradeAttemptedAt: nowIso });
               return;
             }
             const f = boss.firstName.toLowerCase().replace(/[^a-z]/g, '');
             const l = boss.lastName.toLowerCase().replace(/[^a-z]/g, '');
-            const patterns = [...new Set([`${f}@${dom}`, `${f}.${l}@${dom}`, `${f[0]}${l}@${dom}`, `${f}_${l}@${dom}`, `${f}${l}@${dom}`])];
+            const patterns = [
+              ...new Set([
+                `${f}@${dom}`,
+                `${f}.${l}@${dom}`,
+                `${f[0]}${l}@${dom}`,
+                `${f}_${l}@${dom}`,
+                `${f[0]}.${l}@${dom}`,
+                `${f}${l[0]}@${dom}`,
+                `${f}${l}@${dom}`,
+                `${l}@${dom}`,
+              ]),
+            ].filter((p) => p.length >= 6);
             for (const cand of patterns) {
               const v = await verifyMicrosoft365Https(cand, mxHost).catch(() => null);
               if (v && v.canSend && v.status === 'verified') {
@@ -6356,28 +6428,31 @@ Return ONLY valid JSON matching this exact structure:
                   subStatus: 'm365_founder_verified',
                   reason: `Direct Boss Inbox Verified ($0 M365 HTTPS): ${boss.fullName} (${boss.role}).`,
                 };
-                await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set(
-                  {
-                    email: cand,
-                    contactName: boss.fullName,
-                    contactRole: boss.role,
-                    verification: ver,
-                    fitScore: Math.min(99, Math.max(96, Number(lead.fitScore || 90) + 6)),
-                    fitBand: 'A',
-                    founderUpgradeAttemptedAt: nowIso,
-                    updatedAt: nowIso,
-                  },
-                  { merge: true },
-                );
+                const patch = {
+                  email: cand,
+                  contactName: boss.fullName,
+                  contactRole: boss.role,
+                  verification: ver,
+                  fitScore: Math.min(99, Math.max(96, Number(lead.fitScore || 90) + 6)),
+                  fitBand: 'A',
+                  founderUpgradeAttemptedAt: nowIso,
+                  updatedAt: nowIso,
+                };
+                await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set(patch, { merge: true });
+                cachePatches.push({ id: lead.id, ...patch });
                 upgraded.push({ company: lead.company, oldEmail: lead.email, newEmail: cand, bossName: boss.fullName, role: boss.role });
                 return;
               }
             }
             await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({ founderUpgradeAttemptedAt: nowIso }, { merge: true }).catch(() => {});
+            cachePatches.push({ id: lead.id, founderUpgradeAttemptedAt: nowIso });
           } catch (_) {}
         }),
       );
 
+      if (cachePatches.length > 0) {
+        await zengtmUpsertLeadsInCache(String(campaignId), cachePatches);
+      }
       if (upgraded.length > 0) {
         await logZenGtmActivity({
           type: 'moltseats',
@@ -6385,11 +6460,6 @@ Return ONLY valid JSON matching this exact structure:
           summary: `👑 Upgraded ${upgraded.length}/${targets.length} M365 stores to direct Boss emails ($0)`,
           detail: upgraded.map((u) => `${u.bossName} <${u.newEmail}>`).slice(0, 3).join(', '),
         });
-        await zengtmCacheInvalidate(
-          ZENGTM_CACHE_KEYS.campaigns,
-          ZENGTM_CACHE_KEYS.leads(String(campaignId)),
-          ZENGTM_CACHE_KEYS.analytics,
-        );
       }
 
       return NextResponse.json({
@@ -6508,11 +6578,7 @@ Return ONLY valid JSON matching this exact structure:
         detail: `${campaignTitle || campaignId}${skippedJunk > 0 ? ` • Skipped ${skippedJunk} junk rows` : ''}`,
       });
 
-      await zengtmCacheInvalidate(
-        ZENGTM_CACHE_KEYS.campaigns,
-        ZENGTM_CACHE_KEYS.leads(String(campaignId)),
-        ZENGTM_CACHE_KEYS.analytics,
-      );
+      await zengtmUpsertLeadsInCache(String(campaignId), cleanRows);
 
       return NextResponse.json({
         success: true,
@@ -6773,6 +6839,139 @@ Return ONLY valid JSON matching this exact structure:
         success: true,
         totalAttributedSignups,
         posts,
+      });
+    }
+
+    // 19. SOCIAL MENTIONS & COMMUNITY THREADS RADAR (X, REDDIT, NAIRALAND, QUORA, LINKEDIN, FB, YT/TIKTOK, PLAY/REVIEWS)
+    if (action === 'get_social_mentions') {
+      const items = await zengtmCacheWrap(
+        ZENGTM_CACHE_KEYS.socialMentions,
+        ZENGTM_TTL.socialMentions,
+        () => getSavedSocialMentions(180),
+        Boolean(body.forceRefresh),
+      );
+      return NextResponse.json({
+        success: true,
+        items,
+        playbooks: SOCIAL_PLAYBOOKS,
+      });
+    }
+
+    if (action === 'scan_social_mentions') {
+      const result = await scanSocialMentions({
+        playbookId: body.playbookId ? String(body.playbookId) : undefined,
+        customQuery: body.customQuery ? String(body.customQuery) : undefined,
+        channels: Array.isArray(body.channels) ? body.channels : undefined,
+        region: body.region === 'africa' || body.region === 'global' ? body.region : 'both',
+        linkMode:
+          body.linkMode === 'website' || body.linkMode === 'both' || body.linkMode === 'no_link'
+            ? body.linkMode
+            : 'play_store',
+        tone:
+          body.tone === 'founder_direct' || body.tone === 'play_store_cta'
+            ? body.tone
+            : 'helpful_peer',
+      });
+      await zengtmCacheSet(
+        ZENGTM_CACHE_KEYS.socialMentions,
+        result.items,
+        ZENGTM_TTL.socialMentions,
+      );
+      return NextResponse.json({
+        success: true,
+        ...result,
+        playbooks: SOCIAL_PLAYBOOKS,
+      });
+    }
+
+    if (action === 'draft_social_reply') {
+      const { id, tone = 'helpful_peer', linkMode = 'play_store' } = body;
+      if (!id) {
+        return NextResponse.json({ error: 'id is required' }, { status: 400 });
+      }
+      const list = await zengtmCacheWrap(
+        ZENGTM_CACHE_KEYS.socialMentions,
+        ZENGTM_TTL.socialMentions,
+        () => getSavedSocialMentions(180),
+      );
+      const target = list.find((item) => item.id === String(id));
+      if (!target) {
+        return NextResponse.json({ error: 'Mention item not found' }, { status: 404 });
+      }
+      const validTone =
+        tone === 'founder_direct' || tone === 'play_store_cta' ? tone : 'helpful_peer';
+      const validLinkMode =
+        linkMode === 'website' || linkMode === 'both' || linkMode === 'no_link'
+          ? linkMode
+          : 'play_store';
+
+      const drafted = await generateAiSocialReply({
+        channel: target.channel,
+        title: target.title,
+        snippet: target.snippet,
+        url: target.url,
+        tone: validTone,
+        linkMode: validLinkMode,
+      });
+
+      const updated = await updateSocialMentionItem({
+        id: target.id,
+        suggestedReply: drafted.reply,
+        replyTone: validTone,
+        linkMode: validLinkMode,
+      });
+
+      if (updated) {
+        const nextList = list.map((it) => (it.id === updated.id ? updated : it));
+        await zengtmCacheSet(
+          ZENGTM_CACHE_KEYS.socialMentions,
+          nextList,
+          ZENGTM_TTL.socialMentions,
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        reply: drafted.reply,
+        provider: drafted.provider,
+        item: updated,
+      });
+    }
+
+    if (action === 'update_social_mention_status') {
+      const { id, status, suggestedReply } = body;
+      if (!id) {
+        return NextResponse.json({ error: 'id is required' }, { status: 400 });
+      }
+      const validStatus =
+        status === 'new' || status === 'saved' || status === 'replied' || status === 'dismissed'
+          ? status
+          : undefined;
+
+      const updated = await updateSocialMentionItem({
+        id: String(id),
+        status: validStatus,
+        suggestedReply: typeof suggestedReply === 'string' ? suggestedReply : undefined,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: 'Mention item not found' }, { status: 404 });
+      }
+
+      const cached = await zengtmCacheGet<any[]>(ZENGTM_CACHE_KEYS.socialMentions);
+      if (Array.isArray(cached)) {
+        const nextList = cached.map((it) => (it?.id === updated.id ? updated : it));
+        await zengtmCacheSet(
+          ZENGTM_CACHE_KEYS.socialMentions,
+          nextList,
+          ZENGTM_TTL.socialMentions,
+        );
+      } else {
+        await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.socialMentions);
+      }
+
+      return NextResponse.json({
+        success: true,
+        item: updated,
       });
     }
 

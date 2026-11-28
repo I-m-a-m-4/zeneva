@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminFirestore, adminAuth } from '@/firebase/admin';
 import { buildProductIndex, matchDraft } from '@/lib/import/match';
 import { effectivePlan, AI_IMAGE_DAILY_LIMITS } from '@/lib/plan';
+import { callOpenRouterDocumentJson, hasOpenRouterKey } from '@/ai/provider';
 import type { Product } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -132,24 +133,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const openRouterApiKey = process.env.OPENROUTER_API_KEY;
-    if (!openRouterApiKey) {
+    if (!hasOpenRouterKey()) {
       return NextResponse.json({ error: 'OpenRouter API key not configured' }, { status: 500, headers: corsHeaders });
     }
-
-    // Format all image URLs
-    const formattedUrls = rawImages.map((img) => {
-      if (img.startsWith('data:') || img.startsWith('http')) return img;
-      return `data:image/png;base64,${img}`;
-    });
 
     const userInstruction = customPrompt?.trim()
       ? `SPECIFIC USER INSTRUCTION:\n"${customPrompt.trim()}"\n\n`
       : '';
 
-    const isMultiple = formattedUrls.length > 1;
+    const isMultiple = rawImages.length > 1;
     const promptText = `You are Zen Vision, an expert retail inventory, handwriting OCR, and visual auditor.
-${userInstruction}Analyze the ${isMultiple ? `${formattedUrls.length} images` : 'image'} carefully. They may contain inventory stock sheets, supplier invoices, waybills, handwritten stock counts, shelf photos, or price lists across one or multiple pages/views.
+${userInstruction}Analyze the ${isMultiple ? `${rawImages.length} images` : 'image'} carefully. They may contain inventory stock sheets, supplier invoices, waybills, handwritten stock counts, shelf photos, or price lists across one or multiple pages/views.
 
 TASK:
 Extract every product line or item mentioned/visible in accordance with the user's instructions across ALL provided images into a single consolidated list.
@@ -171,83 +165,19 @@ Return strictly a valid JSON object with NO markdown formatting, NO backticks, a
   ]
 }`;
 
-    const imageContentParts = formattedUrls.map((url) => ({
-      type: 'image_url',
-      image_url: { url },
-    }));
-
     let parsedResult: { sheetTitle?: string; items?: ExtractedItem[] } | null = null;
     let modelUsed = 'Zen Vision';
 
     try {
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey}`,
-          'HTTP-Referer': 'https://zeneva.space',
-          'X-Title': 'Zeneva POS',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'openai/gpt-4o',
-          max_tokens: 3500,
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: promptText },
-                ...imageContentParts,
-              ],
-            },
-          ],
-        }),
+      const visionRes = await callOpenRouterDocumentJson({
+        prompt: promptText,
+        images: rawImages.map((img) => ({ base64: img, mimeType: 'image/jpeg' })),
+        maxTokens: 3500,
       });
-
-      if (!response.ok) {
-        const errText = await response.text();
-        console.warn(`[analyze-sheet] gpt-4o returned ${response.status}: ${errText}. Retrying with gpt-4o-mini...`);
-        // Fallback to gpt-4o-mini
-        modelUsed = 'openai/gpt-4o-mini';
-        const fallbackRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${openRouterApiKey}`,
-            'HTTP-Referer': 'https://zeneva.space',
-            'X-Title': 'Zeneva POS',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: 'openai/gpt-4o-mini',
-            max_tokens: 3000,
-            response_format: { type: 'json_object' },
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: promptText },
-                  ...imageContentParts,
-                ],
-              },
-            ],
-          }),
-        });
-
-        if (!fallbackRes.ok) {
-          const fbErr = await fallbackRes.text();
-          throw new Error(`OpenRouter vision request failed: ${fbErr}`);
-        }
-
-        const data = await fallbackRes.json();
-        const content = data.choices?.[0]?.message?.content || '{}';
-        parsedResult = JSON.parse(content);
-      } else {
-        const data = await response.json();
-        const content = data.choices?.[0]?.message?.content || '{}';
-        parsedResult = JSON.parse(content);
-      }
+      parsedResult = visionRes.data;
+      modelUsed = visionRes.modelUsed;
     } catch (e: any) {
-      console.error('[analyze-sheet] Error calling OpenRouter:', e);
+      console.error('[analyze-sheet] Error calling OpenRouter vision cascade:', e);
       return NextResponse.json(
         { error: e.message || 'Failed to extract items from image' },
         { status: 500, headers: corsHeaders }

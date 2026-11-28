@@ -3,7 +3,7 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport, isToolUIPart, getToolName } from 'ai';
+import { DefaultChatTransport, isToolUIPart } from 'ai';
 import {
   ArrowUp, Loader2, Clock, TrendingUp, DollarSign, Users, ReceiptText,
   SquarePen, BookOpen, Trash2, Send, Gauge, X, Zap, Search,
@@ -27,7 +27,8 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { ZenMark } from '@/components/ai-insights/zen-mark';
-import { ZenStatus, labelForTool } from '@/components/ai-insights/zen-status';
+import { AgentTrace } from '@/components/ai-insights/agent-trace';
+import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { Markdown } from '@/components/ai-insights/markdown';
 import { ToolResult } from '@/components/ai-insights/tool-renderer';
 import { validateProposal, buildSaleFromProposal } from '@/components/ai-insights/proposal-guard';
@@ -63,16 +64,6 @@ function normaliseMessage(m: any): ZenMessage {
     ? [{ type: 'text', text: m.content }]
     : [];
   return { ...m, parts, content: undefined } as ZenMessage;
-}
-
-function runningTool(message: any): string | null {
-  const parts = message?.parts ?? [];
-  for (const part of parts) {
-    if (isToolUIPart(part) && (part.state === 'input-streaming' || part.state === 'input-available')) {
-      return getToolName(part);
-    }
-  }
-  return null;
 }
 
 function formatThinkingTime(seconds: number): string {
@@ -418,7 +409,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
                 size: file.size,
               });
             };
-            reader.onerror = reject;
+            reader.onerror = () => reject(new Error('Failed to read attached image file.'));
             reader.readAsDataURL(file);
           })
       )
@@ -630,10 +621,12 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     return () => unsubscribe();
   }, [businessId, firestore, user]);
 
-  const authRef = useRef({ businessId, userId: user?.uid });
+  const authRef = useRef({ businessId, userId: user?.uid, sessionId });
   useEffect(() => {
-    authRef.current = { businessId, userId: user?.uid };
-  }, [businessId, user]);
+    authRef.current = { businessId, userId: user?.uid, sessionId };
+  }, [businessId, user, sessionId]);
+
+  const currencySymbol = CURRENCY_SYMBOLS[businessData?.settings?.currency ?? 'NGN'] ?? '₦';
 
   const transport = React.useMemo(() => new DefaultChatTransport({
     api: apiBase() + '/api/chat',
@@ -641,7 +634,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
       const token = await getAuth().currentUser?.getIdToken();
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-      return { body: { ...body, messages }, headers };
+      return { body: { ...body, id: authRef.current.sessionId, pathname: '/ai-insights', messages }, headers };
     },
   }), []);
 
@@ -1506,19 +1499,22 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
                         </div>
                       )}
 
+                      {!isUser && (streaming || hasToolUI) && (
+                        <AgentTrace
+                          parts={m.parts}
+                          isStreaming={streaming}
+                          hasResponseText={Boolean(text.trim())}
+                          durationSeconds={durations[m.id]}
+                          lastUserPrompt={lastUserPrompt}
+                          currencySymbol={currencySymbol}
+                        />
+                      )}
+
                       {!isUser && text.trim() && (
                         <div className="w-full max-w-full text-foreground">
                           <Markdown>{text}</Markdown>
                           {streaming && <span className="zen-caret" aria-hidden />}
                         </div>
-                      )}
-
-                      {streaming && !text.trim() && !hasToolUI && (
-                        <ZenStatus
-                          activeTool={runningTool(m)}
-                          lastUserPrompt={lastUserPrompt}
-                          showMark={false}
-                        />
                       )}
 
                       {hasToolUI && (
@@ -1566,15 +1562,14 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
                   <div className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 overflow-hidden p-1.5 bg-card border border-border shadow-sm">
                     <ZenMark animated />
                   </div>
-                  <div className="flex flex-col gap-1.5 min-w-0 justify-center">
+                  <div className="flex flex-col gap-1.5 min-w-0 w-full justify-center">
                     <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Zen AI</div>
-                    <div className="flex items-center gap-3 px-3.5 py-2.5 bg-muted border border-border rounded-xl w-fit shadow-inner">
-                      <ZenStatus
-                        activeTool={runningTool(messages[messages.length - 1])}
-                        lastUserPrompt={lastUserPrompt}
-                        showMark={false}
-                      />
-                    </div>
+                    <AgentTrace
+                      isStreaming
+                      isInitialPending
+                      lastUserPrompt={lastUserPrompt}
+                      currencySymbol={currencySymbol}
+                    />
                   </div>
                 </motion.div>
               )}

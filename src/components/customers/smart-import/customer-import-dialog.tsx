@@ -32,6 +32,7 @@ import {
   CustomerSheetPicker,
 } from './input-panels';
 import { CustomerMappingReview, CustomerReviewStep } from './review';
+import { ExcelUploadGuidePanel } from '@/components/shared/excel-upload-guide-panel';
 
 export default function CustomerImportDialog({
   isOpen,
@@ -155,6 +156,14 @@ export default function CustomerImportDialog({
                   setHandoff(file);
                   setPicked('photo');
                 }}
+              />
+            )}
+
+            {importer.bookLoaded && stage === 'pick' && picked === 'spreadsheet' && (
+              <ExcelUploadGuidePanel
+                variant="customers"
+                onFile={importer.loadFile}
+                onBack={backToPicker}
               />
             )}
 

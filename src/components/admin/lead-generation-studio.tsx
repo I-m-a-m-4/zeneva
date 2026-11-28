@@ -47,7 +47,42 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { idToken } from '@/lib/id-token';
-import type { DiscoveredLead } from '@/lib/server/exa-client';
+
+/** Client-safe mirror of DiscoveredLead so Tauri builds stripping `src/lib/server` stay clean. */
+interface DiscoveredLead {
+  id: string;
+  title: string;
+  url: string;
+  domain: string;
+  phone?: string;
+  email?: string;
+  emailStatus?: string;
+  decisionMaker?: string;
+  jobTitle?: string;
+  linkedinUrl?: string;
+  address?: string;
+  summary: string;
+  highlights: string[];
+  category: string;
+  location: string;
+  pitchAngle: string;
+  whatsappMessage: string;
+  emailDraft: {
+    subject: string;
+    body: string;
+  };
+  score: number;
+  source?: 'tavily' | 'exa';
+  relevance?: number;
+  sourceUrl?: string;
+  contactSourceUrl?: string;
+  evidence?: string;
+  fitScore?: number;
+  fitBand?: string;
+  fitReasons?: string[];
+  crmId?: string;
+  crmStatus?: string;
+}
 
 interface PersonaPreset {
   id: string;

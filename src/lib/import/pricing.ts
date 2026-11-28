@@ -58,7 +58,11 @@ export type ImportAiAction =
    */
   | 'map-customer-columns'
   | 'parse-customer-text'
-  | 'parse-customer-photo';
+  | 'parse-customer-photo'
+  /** Invoice & historical sales/receipts importer actions. */
+  | 'map-sales-columns'
+  | 'parse-sales-text'
+  | 'parse-sales-document';
 
 /**
  * Minimum charge per operation, in credits.
@@ -99,6 +103,14 @@ export const IMPORT_CREDIT_FLOORS: Record<ImportAiAction, number> = {
   'map-customer-columns': 1,
   'parse-customer-text': 1,
   'parse-customer-photo': 3,
+  /*
+   * Sales & invoice migration actions follow the same pricing contract:
+   * mapping unknown spreadsheet headers is 1 credit flat (for 10 rows or 20,000),
+   * text parsing is 1 credit, and vision/PDF extraction carries the 3-credit floor.
+   */
+  'map-sales-columns': 1,
+  'parse-sales-text': 1,
+  'parse-sales-document': 3,
 };
 
 /**
@@ -114,12 +126,14 @@ export function estimateCredits(action: ImportAiAction, size = 0): number {
   switch (action) {
     case 'map-columns':
     case 'map-customer-columns':
+    case 'map-sales-columns':
       // Headers plus a handful of sample rows. Bounded by construction — the
       // route sends `SAMPLE_ROWS` rows and no more, whatever the file's size.
       return floor;
 
     case 'parse-text':
     case 'parse-customer-text':
+    case 'parse-sales-text':
       // Output dominates, and output is weighted 8×. About 40 tokens of JSON per
       // row against a 20,000-token credit puts the crossover near 60 rows.
       return Math.max(floor, Math.ceil(size / 60));
@@ -127,7 +141,8 @@ export function estimateCredits(action: ImportAiAction, size = 0): number {
     case 'parse-photo':
     case 'parse-invoice':
     case 'parse-customer-photo':
-      // One image, plus its line items back out. An invoice with 40 lines is the
+    case 'parse-sales-document':
+      // One image/PDF, plus its line items back out. An invoice with 40 lines is the
       // large end of realistic; a page of a customer ledger is comparable.
       return Math.max(floor, Math.ceil(size / 50));
 

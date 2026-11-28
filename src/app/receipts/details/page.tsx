@@ -23,6 +23,7 @@ import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
 import { safeToDate } from "@/lib/utils";
 import Link from 'next/link';
+import NProgress from 'nprogress';
 
 function ReceiptContent() {
   const { toast } = useToast();
@@ -105,10 +106,6 @@ function ReceiptContent() {
   const handleDownload = async () => {
     if (receiptContentRef.current) {
       toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
-      
-      // Dynamic imports to prevent SSR/Build errors
-      const html2canvas = (await import('html2canvas')).default;
-      const { jsPDF } = await import('jspdf');
 
       const scroller = receiptScrollerRef.current;
       const prevCss = scroller ? scroller.style.cssText : null;
@@ -119,6 +116,9 @@ function ReceiptContent() {
         scroller.style.overflow = 'visible';
       }
       try {
+        // Dynamic imports to prevent SSR/Build errors
+        const html2canvas = (await import('html2canvas')).default;
+        const { jsPDF } = await import('jspdf');
         const canvas = await html2canvas(receiptContentRef.current, {
           scale: 2,
           useCORS: true,
@@ -135,6 +135,13 @@ function ReceiptContent() {
         const filename = isInvoice ? `invoice-${receipt.id.substring(0, 8)}.pdf` : `receipt-${receipt.id.substring(0, 8)}.pdf`;
         pdf.save(filename);
         toast({ title: "Download Started", description: `${isInvoice ? 'Invoice' : 'Receipt'} has been generated.`, variant: 'success' });
+      } catch (err) {
+        console.error('Receipt PDF generation failed:', err);
+        toast({
+          title: "Download Failed",
+          description: "Could not generate the PDF right now. Please refresh or use Print.",
+          variant: 'destructive'
+        });
       } finally {
         if (scroller && prevCss !== null) scroller.style.cssText = prevCss;
       }
@@ -257,14 +264,17 @@ function ReceiptContent() {
         }
 
         // 2. Perform write operations
-        // 2a. Restore product stock
-        productDocs.forEach((pDoc, index) => {
-          if (pDoc.exists()) {
-            const item = validItems[index];
-            const newStock = (pDoc.data().stock || 0) + item.quantity;
-            transaction.update(pDoc.ref, { stock: newStock });
-          }
-        });
+        // 2a. Restore product stock (skip for imported historical sales that never deducted stock)
+        if (receiptData.stockDeducted !== false) {
+          productDocs.forEach((pDoc, index) => {
+            if (pDoc.exists()) {
+              const item = validItems[index];
+              const newStock = (pDoc.data().stock || 0) + item.quantity;
+              transaction.update(pDoc.ref, { stock: newStock });
+            }
+          });
+        }
+
 
         // 2b. Revert customer loyalty points
         if (customerDoc && customerDoc.exists()) {
@@ -304,6 +314,7 @@ function ReceiptContent() {
         variant: 'success'
       });
       await voidReceipt(receipt.id);
+      NProgress.start();
       router.replace('/receipts');
     } catch (e: any) {
       console.error("Failed to void sale:", e);
@@ -312,6 +323,7 @@ function ReceiptContent() {
         title: "Offline Void Queued",
         description: "The void has been queued and will synchronize when online.",
       });
+      NProgress.start();
       router.replace('/receipts');
     } finally {
       setIsVoiding(false);
@@ -327,6 +339,7 @@ function ReceiptContent() {
             variant="ghost"
             size="sm"
             onClick={() => {
+              NProgress.start();
               if (typeof window !== 'undefined' && window.history.length > 1) {
                 router.back();
               } else {
@@ -388,26 +401,6 @@ function ReceiptContent() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Subtle Footer CTA for visitors */}
-      <footer className="w-full max-w-2xl mt-auto pt-6 pb-4 border-t text-center no-print">
-        <div className="flex flex-col items-center gap-1 px-4">
-          <p className="text-xs font-semibold text-foreground">
-            Create Professional Receipts Like This
-          </p>
-          <p className="text-[11px] text-muted-foreground">
-            Manage your sales, inventory, and invoices with Zeneva POS.
-          </p>
-          <Link 
-            href={`https://zeneva.space/signup?utm_source=receipt_viral${business?.id ? `&ref_biz=${encodeURIComponent(business.id)}` : ''}${(business as any)?.referralCode ? `&ref=${encodeURIComponent((business as any).referralCode)}` : ''}`}
-            target="_blank" 
-            rel="noopener noreferrer"
-            className="text-xs font-bold text-primary hover:underline mt-1.5"
-          >
-            Powered by Zeneva Retail OS &mdash; Get Started Free
-          </Link>
-        </div>
-      </footer>
     </div>
   );
 }

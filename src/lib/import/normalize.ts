@@ -466,8 +466,10 @@ export function parseDate(input: unknown): string | null {
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
   if (iso) return ymd(+iso[1], +iso[2], +iso[3]);
 
-  // A month name removes all ambiguity, so try it before the numeric forms.
-  if (/[a-z]{3}/i.test(text)) {
+  // A real month name removes all ambiguity, so try it before the numeric forms.
+  // Checking actual month names prevents V8's `new Date("TILL-901")` from
+  // misreading receipt/SKU codes as ancient years like `0901-01-01`.
+  if (/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/i.test(text)) {
     const parsed = new Date(text);
     if (!Number.isNaN(parsed.getTime())) return localYmd(parsed);
   }

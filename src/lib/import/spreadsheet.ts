@@ -388,17 +388,42 @@ function toTable(rows: string[][], label: string, notes: string[]): RawTable {
     return copy;
   });
 
-  const hasHeaderRow = firstRowIsHeader(padded);
+  // Many accounting exports (QuickBooks, Zoho, Tally, Sage) place 1–3 title or
+  // date banner lines (1–2 populated cells) above the real multi-column header.
+  // Trim those banner rows so the true header row is detected cleanly.
+  const startRow = findHeaderStartAfterBanner(padded, width);
+  const effective = startRow > 0 ? padded.slice(startRow) : padded;
+  if (startRow > 0) {
+    notes.push(`Skipped ${startRow} title banner row${startRow === 1 ? '' : 's'} above the column headers in "${label}".`);
+  }
+
+  const hasHeaderRow = firstRowIsHeader(effective);
   if (!hasHeaderRow) {
     notes.push(`"${label}" has no header row, so Zeneva worked the columns out from the values.`);
   }
 
   return {
-    headers: hasHeaderRow ? padded[0].map((h) => String(h ?? '').trim()) : [],
-    rows: hasHeaderRow ? padded.slice(1) : padded,
+    headers: hasHeaderRow ? effective[0].map((h) => String(h ?? '').trim()) : [],
+    rows: hasHeaderRow ? effective.slice(1) : effective,
     hasHeaderRow,
     label,
   };
+}
+
+function findHeaderStartAfterBanner(rows: string[][], width: number): number {
+  if (width < 4 || rows.length < 3) return 0;
+  const nonEmptyCount = (row: string[]) => row.filter((c) => String(c ?? '').trim().length > 0).length;
+  // Only consider banner skipping if row 0 is very sparse (1–2 title cells).
+  if (nonEmptyCount(rows[0]) > 2) return 0;
+
+  const minHeaderCells = Math.max(3, Math.floor(width * 0.5));
+  const maxProbe = Math.min(5, rows.length - 2);
+  for (let i = 1; i <= maxProbe; i++) {
+    if (nonEmptyCount(rows[i]) >= minHeaderCells && firstRowIsHeader(rows.slice(i))) {
+      return i;
+    }
+  }
+  return 0;
 }
 
 /**

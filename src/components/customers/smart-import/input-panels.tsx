@@ -159,14 +159,6 @@ export function CustomerSourcePicker({
             key={tile.source}
             type="button"
             onClick={() => {
-              // The spreadsheet tile has no panel of its own — the file input *is* the
-              // interaction — so it opens the picker directly. Routing it through
-              // `onPick` reads as a dead tile: nothing to show, and the press appears
-              // to do nothing at all.
-              if (tile.source === 'spreadsheet') {
-                fileRef.current?.click();
-                return;
-              }
               onPick(tile.source);
             }}
             className="group flex flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-start transition-colors hover:border-primary/60 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

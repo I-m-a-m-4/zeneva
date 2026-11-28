@@ -1,7 +1,10 @@
 import { adminFirestore } from '@/firebase/admin';
 import {
   ZENGTM_CACHE_KEYS,
+  ZENGTM_TTL,
+  zengtmCacheGet,
   zengtmCacheInvalidate,
+  zengtmCacheSet,
   zengtmCacheWrap,
   zengtmGetApiUsage,
   zengtmIncrApiUsage,
@@ -48,26 +51,98 @@ export interface CanonicalCampaignDef {
   verticalKeywords: string[];
 }
 
+// Laser-Focused Amplemarket Core ICP Hubs (75% Nigeria + 25% UAE & Africa — ZERO UK hospital schools / AU/US enterprise waste!)
 export const GLOBAL_TARGET_HUBS: string[] = [
-  'Dubai, UAE',
-  'London, UK',
   'Lagos, Nigeria',
+  'Abuja, Nigeria',
+  'Lekki, Nigeria',
+  'Ikeja, Nigeria',
+  'Port Harcourt, Nigeria',
+  'Ibadan, Nigeria',
+  'Kano, Nigeria',
+  'Enugu, Nigeria',
+  'Benin City, Nigeria',
+  'Kaduna, Nigeria',
+  'Victoria Island, Lagos, Nigeria',
+  'Wuse, Abuja, Nigeria',
+  'Dubai, UAE',
+  'Abu Dhabi, UAE',
   'Accra, Ghana',
   'Nairobi, Kenya',
   'Johannesburg, South Africa',
-  'Toronto, Canada',
-  'New York, USA',
-  'Houston, USA',
-  'Manchester, UK',
-  'Abuja, Nigeria',
-  'Cape Town, South Africa',
-  'Abu Dhabi, UAE',
-  'Riyadh, Saudi Arabia',
-  'Singapore',
-  'Sydney, Australia',
   'Kigali, Rwanda',
-  'Birmingham, UK',
 ];
+
+/**
+ * Amplemarket Rule #1: Detect generic role/department inboxes (info@, sales@, finance@, hr@, *.branch@, etc.)
+ * so Autopilot NEVER burns daily sending quota on unmonitored reception/support mailboxes!
+ */
+export const GENERIC_ROLE_EMAIL_RE =
+  /^(?:info|infos|sales|hello|hi|enquiries|enquiry|inquiries|inquiry|office|admin|administration|care|contact|contacts|support|customercare|customerservice|customerservices|customersupport|clientcare|clientservice|reception|frontdesk|orders|order|store|stores|shop|pharmacy|help|helpdesk|general|mail|email|finance|accounts|accounting|billing|hr|careers|jobs|recruitment|reservations|reservation|bookings|booking|admissions|admission|governance|complaints|dpo|legal|privacy|marketing|media|press|pr|team|welcome|service|services|branch|branches|headquarters|hq|feedback|noreply|no-reply|donotreply)@|\.(?:branch|store|office|desk|support|info)@/i;
+
+export function isGenericRoleInboxEmail(email?: string | null): boolean {
+  const em = String(email || '').trim().toLowerCase();
+  if (!em || !em.includes('@')) return true;
+  return GENERIC_ROLE_EMAIL_RE.test(em);
+}
+
+/**
+ * Amplemarket Rule #2: Enforce Core Target Markets (Nigeria, UAE, Ghana, Kenya, South Africa, Rwanda, East/West Africa)
+ * and block non-target UK/AU/US public schools, NGOs, and enterprise PLCs.
+ */
+export function isCoreTargetMarket(location?: string | null, domain?: string | null): boolean {
+  const loc = String(location || '').toLowerCase();
+  const dom = String(domain || '').toLowerCase();
+
+  // Hard block UK/AU/US public/charity/government/academic domains
+  if (/\.(?:org\.uk|ac\.uk|gov\.uk|nhs\.uk|sch\.uk|edu|gov|com\.au|org\.au|gov\.au|ca|us)$/i.test(dom)) {
+    return false;
+  }
+  if (/\b(?:united kingdom|london|manchester|birmingham|scotland|wales|australia|sydney|melbourne|canada|toronto|vancouver|new york|houston|california|texas|usa|united states|singapore|germany|france)\b/i.test(loc)) {
+    return false;
+  }
+
+  // Match Core Tier-1 & Tier-2 Markets (Nigeria, Africa, UAE / GCC)
+  if (
+    /\.(?:ng|com\.ng|org\.ng|ae|gh|com\.gh|ke|co\.ke|za|co\.za|rw|ug|tz|bw|eg|sa)$/i.test(dom) ||
+    /\b(?:nigeria|lagos|abuja|lekki|ikeja|port harcourt|ibadan|kano|enugu|kaduna|benin|abeokuta|onitsha|warri|uyo|calabar|owerri|dubai|abu dhabi|sharjah|uae|emirates|ghana|accra|kumasi|kenya|nairobi|mombasa|south africa|johannesburg|cape town|pretoria|rwanda|kigali|uganda|kampala|tanzania|dar es salaam|saudi|riyadh|africa)\b/i.test(
+      loc,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Amplemarket Precision Decision-Maker Gate:
+ * Returns true ONLY for verified human decision makers (`firstname@domain` or named `contactName`)
+ * OR verified direct owner personal emails (`@gmail.com`/`@yahoo.com`) inside our Core ICP Markets!
+ */
+export function isAmplemarketDecisionMakerLead(lead: any): boolean {
+  const em = String(lead?.email || '').trim().toLowerCase();
+  if (!em || !em.includes('@')) return false;
+
+  // Must be genuinely verified deliverable (never MX-only, never bounced)
+  const isVerified =
+    lead?.verification?.canSend === true &&
+    lead?.verification?.status === 'verified' &&
+    lead?.verification?.subStatus !== 'mx_confirmed' &&
+    !lead?.bounced;
+  if (!isVerified) return false;
+
+  // NEVER auto-send to generic role inboxes (info@, sales@, finance@, customersupport@, *.branch@)
+  if (isGenericRoleInboxEmail(em)) return false;
+
+  // Must be in Core Target Markets (Nigeria, UAE, Ghana, Kenya, South Africa, Rwanda) unless explicitly imported/cloned by operator
+  const isOperatorCurated = ['csv_import', 'lookalike_clone', 'competitor_intel'].includes(String(lead?.source || ''));
+  if (!isOperatorCurated && !isCoreTargetMarket(lead?.location, lead?.domain)) {
+    return false;
+  }
+
+  return true;
+}
 
 export function inferGlobalLocationFromDomainAndText(
   domain?: string,
@@ -425,7 +500,7 @@ const BLOCKED_MEDIA_AND_DIRECTORY_DOMAINS = [
   'naijaloaded.com', 'lindaikejisblog.com', 'bellanaija.com', 'nairaland.com', 'medium.com',
   'wikipedia.org', 'linkedin.com', 'facebook.com', 'instagram.com', 'twitter.com', 'x.com',
   'youtube.com', 'tiktok.com', 'pinterest.com', 'reddit.com', 'quora.com', 'tripadvisor.com',
-  'yelp.com', 'trustpilot.com', 'glassdoor.com', 'indeed.com', 'jobberman.com', 'myjobmag.com',
+  'yelp.com', 'trustpilot.com', 'glassdoor.com', 'indeed.com', 'jobberman.com', 'myjobmag.com', '192.com', 'yell.com', 'thomsonlocal.com', 'cylex-uk.co.uk',
   'hotnigerianjobs.com', 'ngcareers.com', 'talentapply.io', 'closely.ng', 'jobzilla.ng',
   'enlistar.com', 'africarrieres.com', 'profolio.ng', 'jobgurus.com.ng', 'grabjobs.co',
   'jooble.org', 'careerjet.com.ng', 'ng.indeed.com', 'workable.com', 'greenhouse.io',
@@ -484,27 +559,181 @@ export interface ZenGtmActivityEntry {
 }
 
 export async function logZenGtmActivity(entry: Omit<ZenGtmActivityEntry, 'id' | 'createdAt'>): Promise<void> {
-  if (!adminFirestore) return;
+  const fullEntry: ZenGtmActivityEntry = {
+    ...entry,
+    createdAt: new Date().toISOString(),
+  };
+  if (adminFirestore) {
+    try {
+      await adminFirestore.collection('admin_autogtm_activity_log').add(fullEntry);
+    } catch (_) {}
+  }
+  // Write-through prepend to Upstash activity log so sidebar reads cost 0 Firestore reads!
   try {
-    await adminFirestore.collection('admin_autogtm_activity_log').add({
-      ...entry,
-      createdAt: new Date().toISOString(),
-    });
+    const cached = await zengtmCacheGet<ZenGtmActivityEntry[]>(ZENGTM_CACHE_KEYS.activityLog);
+    if (Array.isArray(cached)) {
+      const next = [{ ...fullEntry, id: `mem_${Date.now()}` }, ...cached].slice(0, 30);
+      await zengtmCacheSet(ZENGTM_CACHE_KEYS.activityLog, next, ZENGTM_TTL.activityLog);
+    }
   } catch (_) {}
 }
 
-export async function getRecentZenGtmActivity(limit = 20): Promise<ZenGtmActivityEntry[]> {
-  if (!adminFirestore) return [];
-  try {
-    const snap = await adminFirestore
-      .collection('admin_autogtm_activity_log')
-      .orderBy('createdAt', 'desc')
-      .limit(limit)
-      .get();
-    return snap.docs.map((d: any) => ({ id: d.id, ...d.data() }) as ZenGtmActivityEntry);
-  } catch {
-    return [];
-  }
+export async function getRecentZenGtmActivity(limit = 20, forceRefresh = false): Promise<ZenGtmActivityEntry[]> {
+  const all = await zengtmCacheWrap<ZenGtmActivityEntry[]>(
+    ZENGTM_CACHE_KEYS.activityLog,
+    ZENGTM_TTL.activityLog,
+    async () => {
+      if (!adminFirestore) return [];
+      try {
+        const snap = await adminFirestore
+          .collection('admin_autogtm_activity_log')
+          .orderBy('createdAt', 'desc')
+          .limit(30)
+          .get();
+        return snap.docs.map((d: any) => ({ id: d.id, ...d.data() }) as ZenGtmActivityEntry);
+      } catch {
+        return [];
+      }
+    },
+    forceRefresh,
+  );
+  return (all || []).slice(0, limit);
+}
+
+/**
+ * Shared Upstash-backed loader for a single ZenGTM campaign's leads (6-hour gzip-compressed Redis cache!).
+ * Reused across get_campaign_leads, get_icp_campaigns, get_zengtm_analytics, AND run_zengtm_auto_worker
+ * so ZenGTM NEVER performs redundant thousands-of-docs Firestore reads!
+ */
+export async function loadCampaignLeadsCached(
+  campaignId: string,
+  forceRefresh = false,
+): Promise<any[]> {
+  if (!campaignId) return [];
+  return zengtmCacheWrap<any[]>(
+    ZENGTM_CACHE_KEYS.leads(String(campaignId)),
+    ZENGTM_TTL.leads,
+    async () => {
+      if (!adminFirestore) return [];
+      try {
+        const snap = await adminFirestore
+          .collection('admin_autogtm_leads')
+          .where('campaignId', '==', campaignId)
+          .get();
+        if (snap.empty) return [];
+        return snap.docs
+          .map((d: any) => {
+            const data = d.data();
+            // Exclude heavy nested accountBrief from list cache (keeps compressed Redis blob <80KB!)
+            const { accountBrief: _omitBrief, ...rest } = data;
+            const verification =
+              data.verification?.subStatus === 'mx_confirmed'
+                ? {
+                    ...data.verification,
+                    canSend: false,
+                    status: 'unverified',
+                    reason: 'MX-only check downgraded — requires real mailbox verification before sending.',
+                  }
+                : data.verification;
+            return {
+              id: d.id,
+              ...rest,
+              description: String(data.description || '')
+                .replace(/#{1,6}\s*/g, '')
+                .replace(/\*{1,3}([^*]+)\*{1,3}/g, '$1')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 260),
+              verification,
+            };
+          })
+          .filter(
+            (l: any) =>
+              !l.archivedReason && !isBlockedDirectoryOrNewsDomain(l.domain, l.url, l.company),
+          );
+      } catch (err) {
+        console.warn('[AutoGTM] Failed to fetch campaign leads:', err);
+        return [];
+      }
+    },
+    forceRefresh,
+  );
+}
+
+/**
+ * Shared Upstash-backed loader for ZenGTM sent outreach history (2-hour gzip-compressed Redis cache!).
+ * Shared across get_icp_campaigns, check_email_history, AND get_zengtm_analytics.
+ */
+export async function loadSentOutreachCached(forceRefresh = false): Promise<any[]> {
+  return zengtmCacheWrap<any[]>(
+    ZENGTM_CACHE_KEYS.sentHistory,
+    ZENGTM_TTL.sentHistory,
+    async () => {
+      const allSentRecords: any[] = [];
+      if (!adminFirestore) return allSentRecords;
+      try {
+        const allOutreachSnap = await adminFirestore
+          .collection('admin_outreach_emails')
+          .select(
+            'leadEmail',
+            'to',
+            'companyName',
+            'campaign',
+            'campaignId',
+            'offerId',
+            'offerVariant',
+            'offerName',
+            'subject',
+            'senderEmail',
+            'sentAt',
+            'provider',
+            'status',
+            'followUpStep',
+            'followUpStatus',
+            'replied',
+            'repliedAt',
+            'replySentiment',
+            'replySnippet',
+            'replyReceivedInbox',
+            'bounced',
+            'messageId',
+          )
+          .get();
+        allOutreachSnap.forEach((doc: any) => {
+          const data = doc.data();
+          allSentRecords.push({
+            id: doc.id,
+            leadEmail: data.leadEmail || data.to,
+            companyName: data.companyName,
+            campaign: data.campaign,
+            campaignId: data.campaignId || null,
+            offerId: data.offerId || null,
+            offerVariant: data.offerVariant || null,
+            offerName: data.offerName || null,
+            subject: data.subject || null,
+            senderEmail: data.senderEmail || null,
+            sentAt: data.sentAt,
+            provider: data.provider,
+            status: data.status,
+            followUpStep: Number(data.followUpStep || 0),
+            followUpStatus: data.followUpStatus || null,
+            replied: data.replied === true,
+            repliedAt: data.repliedAt || null,
+            replySentiment: data.replySentiment || null,
+            replySnippet: data.replySnippet || null,
+            replyReceivedInbox: data.replyReceivedInbox || data.senderEmail || null,
+            bounced: data.bounced === true,
+            messageId: data.messageId,
+          });
+        });
+        allSentRecords.sort((a, b) => (b.sentAt || '').localeCompare(a.sentAt || ''));
+      } catch (err) {
+        console.warn('[AutoGTM] Failed to load sent outreach records:', err);
+      }
+      return allSentRecords;
+    },
+    forceRefresh,
+  );
 }
 
 /**

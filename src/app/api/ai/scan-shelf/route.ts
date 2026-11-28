@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { getVisionModel, isAIConfigured, getActiveAIProvider } from '@/ai/provider';
+import {
+  callOpenRouterDocumentJson,
+  getVisionModel,
+  hasOpenRouterKey,
+  isAIConfigured,
+} from '@/ai/provider';
+import { adminAuth, adminFirestore } from '@/firebase/admin';
 import { generateObject } from 'ai';
 import { z } from 'zod';
 
@@ -22,93 +27,75 @@ function fail(status: number, error: string, extra: Record<string, any> = {}) {
   return NextResponse.json({ error, ...extra }, { status, headers: corsHeaders });
 }
 
+const ShelfCountsSchema = z.object({
+  counts: z.array(
+    z.object({
+      id: z.string().describe('The ID of the product from the provided list'),
+      count: z.number().int().nonnegative().describe('The exact number of times this product appears on the shelf'),
+    }),
+  ),
+});
+
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { image, products } = body; 
-
-    if (!image || !products || !Array.isArray(products)) {
-        return fail(400, "Missing image or products array");
-    }
-
-    if (!isAIConfigured()) {
-      const provider = getActiveAIProvider();
-      return fail(500, `AI is not configured (missing ${provider === 'groq' ? 'GROQ_API_KEY' : 'GOOGLE_GENERATIVE_AI_API_KEY'})`);
-    }
-
-    // Preserved Gemini direct instance:
-    // const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY || '' });
-    const model = getVisionModel();
-
-    // Format the list of products for the prompt
-    const productList = products.map((p: any) => `- ${p.name} (ID: ${p.id})`).join('\n');
-
-    const openRouterApiKey = process.env.OPENROUTER_API_KEY;
-    if (openRouterApiKey) {
-      try {
-        const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${openRouterApiKey}`,
-            'HTTP-Referer': 'https://zeneva.space',
-            'X-Title': 'Zeneva POS',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: 'openai/gpt-4o',
-            max_tokens: 2000,
-            response_format: { type: 'json_object' },
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  {
-                    type: 'text',
-                    text: `You are an AI inventory auditor. Here is an image of a store shelf. Count how many of each of the following products you see on the shelf.\n\nThe possible products are:\n${productList}\n\nReturn strictly valid JSON: { "counts": [{ "id": "product_id", "count": number }] }`
-                  },
-                  {
-                    type: 'image_url',
-                    image_url: { url: image.startsWith('data:') ? image : `data:image/png;base64,${image}` }
-                  }
-                ]
-              }
-            ]
-          })
-        });
-
-        if (orRes.ok) {
-          const data = await orRes.json();
-          const parsed = JSON.parse(data.choices?.[0]?.message?.content || '{}');
-          if (Array.isArray(parsed.counts)) {
-            return NextResponse.json({ result: parsed.counts }, { headers: corsHeaders });
+    // Require verified Firebase caller when server auth is configured so this
+    // route cannot be abused as an open vision proxy.
+    if (adminAuth) {
+      const authHeader = req.headers.get('authorization') || req.headers.get('Authorization') || '';
+      const bearer = /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1]?.trim();
+      if (bearer) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(bearer, true);
+          if (adminFirestore) {
+            const snap = await adminFirestore.collection('users').doc(decoded.uid).get();
+            if (snap.data()?.status === 'suspended') {
+              return fail(403, 'This account is suspended.');
+            }
           }
+        } catch {
+          return fail(401, 'Your session expired. Sign in again.');
         }
-      } catch (orErr) {
-        console.warn('OpenRouter shelf scan attempt failed, falling back:', orErr);
       }
     }
 
+    const body = await req.json();
+    const { image, products } = body;
+
+    if (!image || !products || !Array.isArray(products)) {
+      return fail(400, 'Missing image or products array');
+    }
+
+    if (!isAIConfigured()) {
+      return fail(500, 'AI is not configured (missing OPENROUTER_API_KEY or GROQ_API_KEY)');
+    }
+
+    const productList = products.slice(0, 150).map((p: any) => `- ${p.name} (ID: ${p.id})`).join('\n');
+    const prompt = `You are an AI inventory auditor. Here is an image of a store shelf. Count how many of each of the following products you see on the shelf.\n\nThe possible products are:\n${productList}\n\nReturn strictly valid JSON: { "counts": [{ "id": "product_id", "count": number }] }`;
+
+    if (hasOpenRouterKey()) {
+      try {
+        const res = await callOpenRouterDocumentJson({
+          prompt,
+          images: [{ base64: image, mimeType: 'image/jpeg' }],
+          schema: ShelfCountsSchema,
+          maxTokens: 2000,
+        });
+        return NextResponse.json({ result: res.data.counts, model: res.modelUsed }, { headers: corsHeaders });
+      } catch (orErr) {
+        console.warn('[scan-shelf] OpenRouter vision cascade failed, falling back:', orErr);
+      }
+    }
+
+    const model = getVisionModel();
     const { object } = await generateObject({
-      // Uses Groq vision (llama-3.2-11b-vision-preview) by default, preserving google('gemini-1.5-flash-latest')
       model,
-      schema: z.object({
-        counts: z.array(z.object({
-            id: z.string().describe("The ID of the product from the provided list"),
-            count: z.number().int().nonnegative().describe("The exact number of times this product appears on the shelf")
-        }))
-      }),
+      schema: ShelfCountsSchema,
       messages: [
         {
           role: 'user',
           content: [
-            { 
-              type: 'text', 
-              text: `You are an AI inventory auditor. Here is an image of a store shelf. Please count how many of each of the following products you see on the shelf.\n\nThe possible products are:\n${productList}\n\nReturn the counts for the products you found.` 
-            },
-            { 
-              type: 'image', 
-              image: image.replace(/^data:image\/\w+;base64,/, '') 
-            }
+            { type: 'text', text: prompt },
+            { type: 'image', image: image.replace(/^data:image\/\w+;base64,/, '') },
           ],
         },
       ],
@@ -116,7 +103,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ result: object.counts }, { headers: corsHeaders });
   } catch (error: any) {
-    console.error("Error in shelf scan:", error);
-    return fail(500, error.message || "Failed to scan shelf");
+    console.error('Error in shelf scan:', error);
+    return fail(500, error.message || 'Failed to scan shelf');
   }
 }

@@ -270,11 +270,21 @@ export interface Receipt {
     total: number;
     totalCost?: number;
     profit?: number;
-    paymentMethod: 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice';
+    paymentMethod: 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split';
+    splitPayments?: { method: string; amount: number }[];
     status?: 'paid' | 'unpaid' | 'pending';
     createdAt: any; // Can be a Date or a Firestore Timestamp
     /** True when an admin chose the sale date instead of using the sync clock. */
     isBackdated?: boolean;
+    /** True when created via the Invoice/Sales Smart Importer (migration or document scan). */
+    isImported?: boolean;
+    /**
+     * Whether this sale/invoice deducted product stock when recorded.
+     * Absent or `true` means stock was deducted (all normal POS sales); `false` means
+     * a migrated historical record that must NOT deduct stock or restore phantom stock on void.
+     */
+    stockDeducted?: boolean;
+    notes?: string;
     createdBy?: string;
     flagged?: {
         reason: string;

@@ -250,7 +250,7 @@ export function ZenGtmCsvImportModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl bg-white dark:bg-slate-950 font-zengtm zengtm-type tracking-[-0.015em]">
+      <DialogContent className="max-w-xl bg-white dark:bg-[#09090b] font-zengtm zengtm-type tracking-[-0.015em]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <FileSpreadsheet className="w-4 h-4 text-orange-600" />
@@ -263,11 +263,11 @@ export function ZenGtmCsvImportModal({
 
         <div className="space-y-3 text-xs py-1">
           {/* File Drop Input */}
-          <label className="flex items-center justify-between gap-3 p-3 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-orange-400 cursor-pointer bg-slate-50/70 dark:bg-slate-900/40 transition-colors">
+          <label className="flex items-center justify-between gap-3 p-3 rounded-xl border-2 border-dashed border-slate-200 dark:border-zinc-800 hover:border-orange-400 cursor-pointer bg-slate-50/70 dark:bg-zinc-900/40 transition-colors">
             <div className="flex items-center gap-2.5">
               <Upload className="w-4 h-4 text-orange-600 shrink-0" />
               <div>
-                <p className="font-semibold text-slate-800 dark:text-slate-100">
+                <p className="font-semibold text-slate-800 dark:text-zinc-100">
                   {fileName || 'Choose CSV file (.csv)'}
                 </p>
                 <p className="text-[11px] text-slate-500">
@@ -276,14 +276,14 @@ export function ZenGtmCsvImportModal({
               </div>
             </div>
             <input type="file" accept=".csv,text/csv" onChange={handleFileChange} className="hidden" />
-            <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium">
+            <span className="px-2.5 py-1 rounded-md bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-700 text-[11px] font-medium">
               Browse
             </span>
           </label>
 
           {/* Or Paste CSV */}
           <div className="space-y-1">
-            <label className="font-medium text-slate-600 dark:text-slate-400 text-[11px]">
+            <label className="font-medium text-slate-600 dark:text-zinc-400 text-[11px]">
               Or paste raw CSV rows directly (with header row):
             </label>
             <Textarea
@@ -291,13 +291,13 @@ export function ZenGtmCsvImportModal({
               onChange={(e) => setCsvText(e.target.value)}
               rows={5}
               placeholder="company,first_name,last_name,email,phone,website,city&#10;MedPlus Pharmacy,Joke,Bakare,joke@medplus.com,+2348012345678,medplus.com,Lagos"
-              className="font-mono text-[11px] bg-slate-50 dark:bg-slate-900"
+              className="font-mono text-[11px] bg-slate-50 dark:bg-[#111113]"
             />
           </div>
 
           {/* Live Parsed Stats */}
           {parsed.leads.length > 0 && (
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 p-3 space-y-2">
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-zinc-900/80 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -305,15 +305,15 @@ export function ZenGtmCsvImportModal({
                 </span>
               </div>
               <div className="flex flex-wrap gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-800">
                   <Mail className="w-3 h-3 text-blue-600" />
                   <strong>{withEmail}</strong> with Email
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-800">
                   <MessageCircle className="w-3 h-3 text-emerald-600" />
                   <strong>{withWa}</strong> with WhatsApp/Phone
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-800">
                   <UserCheck className="w-3 h-3 text-orange-600" />
                   <strong>{withBoss}</strong> named Decision Makers
                 </span>
@@ -324,7 +324,7 @@ export function ZenGtmCsvImportModal({
             </div>
           )}
 
-          <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+          <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-zinc-400 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={verifyImmediate}

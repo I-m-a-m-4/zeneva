@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport, isToolUIPart, getToolName } from 'ai';
+import { DefaultChatTransport, isToolUIPart } from 'ai';
 import { X, Sparkles, Loader2, User, Mic, ArrowUp, Maximize2, Minimize2, Trash2, Square, ExternalLink, Zap } from 'lucide-react';
 import { getAuth } from 'firebase/auth';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -12,7 +12,8 @@ import { apiBase } from '@/lib/platform';
 import { Markdown } from '@/components/ai-insights/markdown';
 import { ToolResult } from '@/components/ai-insights/tool-renderer';
 import { validateProposal, buildSaleFromProposal } from '@/components/ai-insights/proposal-guard';
-import { ZenStatus } from '@/components/ai-insights/zen-status';
+import { AgentTrace } from '@/components/ai-insights/agent-trace';
+import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { trackFeature } from '@/lib/product-telemetry';
 import { usePOS } from '@/context/pos-context';
 import { useToast } from '@/hooks/use-toast';
@@ -30,16 +31,6 @@ function textOf(message: any): string {
     .filter((p: any) => p?.type === 'text' && typeof p.text === 'string')
     .map((p: any) => p.text)
     .join(' ');
-}
-
-function runningTool(message: any): string | null {
-  const parts = message?.parts ?? [];
-  for (const part of parts) {
-    if (isToolUIPart(part) && (part.state === 'input-streaming' || part.state === 'input-available')) {
-      return getToolName(part);
-    }
-  }
-  return null;
 }
 
 interface ZenAIWidgetProps {
@@ -91,6 +82,9 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
   const recognitionRef = React.useRef<any>(null);
 
   const pathname = usePathname();
+  const sessionIdRef = React.useRef(sessionId);
+  React.useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
+  const currencySymbol = CURRENCY_SYMBOLS[businessData?.settings?.currency ?? 'NGN'] ?? '₦';
 
   const transport = React.useMemo(() => new DefaultChatTransport({
     api: apiBase() + '/api/chat',
@@ -98,7 +92,7 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
       const token = await getAuth().currentUser?.getIdToken();
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-      return { body: { ...body, messages, pathname }, headers };
+      return { body: { ...body, id: sessionIdRef.current, messages, pathname }, headers };
     },
   }), [pathname]);
 
@@ -614,11 +608,12 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
                     <ScrollArea ref={scrollAreaRef} className="flex-1 p-4 sm:p-5 overflow-y-auto">
                       <div className="space-y-4 max-w-3xl mx-auto">
                         {/* Render Messages */}
-                        {messages.map((m) => {
+                        {messages.map((m, idx) => {
                           const isUser = m.role === 'user';
                           const text = textOf(m);
                           const toolParts = (m.parts ?? []).filter(isToolUIPart);
                           const hasToolUI = toolParts.length > 0;
+                          const streaming = isLoading && !isUser && idx === messages.length - 1;
 
                           return (
                             <div key={m.id} className={cn("flex gap-2.5 items-start", isUser ? "justify-end" : "justify-start")}>
@@ -628,7 +623,17 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
                                 </div>
                               )}
 
-                              <div className={cn("flex flex-col gap-1 max-w-[85%]", isUser && "items-end")}>
+                              <div className={cn("flex flex-col gap-1.5 max-w-[85%] min-w-0", isUser ? "items-end" : "w-full")}>
+                                {!isUser && (streaming || hasToolUI) && (
+                                  <AgentTrace
+                                    compact
+                                    parts={m.parts}
+                                    isStreaming={streaming}
+                                    hasResponseText={Boolean(text.trim())}
+                                    lastUserPrompt={lastUserPrompt}
+                                    currencySymbol={currencySymbol}
+                                  />
+                                )}
                                 {text.trim() && (
                                   <div className={cn(
                                     "rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed",
@@ -675,17 +680,19 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
                           );
                         })}
 
-                        {/* Contextual Progressive Thinking Indicator */}
-                        {isLoading && (
+                        {/* Live Agent Trace while waiting for assistant response */}
+                        {isLoading && (messages.length === 0 || messages[messages.length - 1]?.role === 'user') && (
                           <div className="flex items-start gap-2.5 w-full">
                             <div className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center text-primary border border-primary/20 shrink-0 orange-glow-processing">
                               <Sparkles className="h-4 w-4" />
                             </div>
-                            <div className="rounded-2xl px-4 py-2.5 bg-muted/40 border border-border/40 rounded-tl-none shadow-xs">
-                              <ZenStatus
-                                activeTool={runningTool(messages[messages.length - 1])}
+                            <div className="flex-1 min-w-0 max-w-[85%]">
+                              <AgentTrace
+                                compact
+                                isStreaming
+                                isInitialPending
                                 lastUserPrompt={lastUserPrompt}
-                                showMark={false}
+                                currencySymbol={currencySymbol}
                               />
                             </div>
                           </div>

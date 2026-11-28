@@ -64,6 +64,12 @@ export default function PaymentPage() {
                 });
                 return;
             }
+            // Commit split breakdown synchronously before navigating so Review always has exact splits
+            const finalSplits: { method: string; amount: number }[] = [];
+            if (splitCash > 0) finalSplits.push({ method: 'Cash', amount: splitCash });
+            if (splitTransfer > 0) finalSplits.push({ method: 'Bank Transfer', amount: splitTransfer });
+            if (splitCard > 0) finalSplits.push({ method: 'Card', amount: splitCard });
+            setSplitPayments?.(finalSplits);
         }
         setIsNavigating(true);
         // Added a timeout safeguard to prevent the button from being stuck if navigation is slow

@@ -29,6 +29,7 @@ import SourcePicker from './source-picker';
 import MappingReview from './mapping-review';
 import ReviewStep from './review-step';
 import { DesktopPanel, PastePanel, PhotoPanel, SheetPicker, TextPanel } from './input-panels';
+import { ExcelUploadGuidePanel } from '@/components/shared/excel-upload-guide-panel';
 import { estimateCredits } from '@/lib/import/pricing';
 import type { ImportSource } from '@/lib/import/types';
 import { FeatureGateUpgradeCard } from '@/components/shared/feature-gate';
@@ -300,6 +301,22 @@ export default function SmartImportDialog({
                   setHandoff(file);
                   setPicked('photo');
                 }}
+              />
+            )}
+
+            {stage === 'pick' && picked === 'spreadsheet' && (
+              <ExcelUploadGuidePanel
+                variant="inventory"
+                onFile={(file) => {
+                  trackImport('file_dropped', {
+                    fileName: file.name,
+                    fileType: file.type,
+                    fileSize: file.size,
+                    source: 'spreadsheet',
+                  });
+                  importer.loadFile(file);
+                }}
+                onBack={backToPicker}
               />
             )}
 

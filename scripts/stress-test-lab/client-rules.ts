@@ -383,6 +383,51 @@ export async function runClientRules(): Promise<ClientRulesResult[]> {
       await remove(staff, managed);
       assert.equal((await read(owner, managed)).exists(), false);
     });
+    await test('SDK entitlement lock, auditLog isolation, ledger immutability & tenant re-parenting denials', async () => {
+      // Self-upgrade & AI rate-limit clear attempts on own business doc
+      await denied(update(owner, `businessInstances/${owner.businessId}`, { plan: 'business' }));
+      await denied(update(owner, `businessInstances/${owner.businessId}`, { accessLevel: 'lifetime' }));
+      await denied(update(owner, `businessInstances/${owner.businessId}`, { aiCallTimestamps: [] }));
+
+      // Cross-tenant auditLogs forgery attempt
+      const forgedLog = `businessInstances/${other.businessId}/auditLogs/${namespace}_forged`;
+      ownedPaths.add(forgedLog);
+      await denied(set(owner, forgedLog, { action: 'sale.void', details: 'Cross-tenant forgery' }));
+
+      // Append-only inventory_transactions ledger update denial
+      const txPath = `inventory_transactions/${namespace}_ledger_tx`;
+      ownedPaths.add(txPath);
+      await set(owner, txPath, { businessId: owner.businessId, productId: product, type: 'out', quantity: 2 });
+      await denied(update(owner, txPath, { quantity: 0 }));
+
+      // Cross-tenant businessId re-parenting denial on expenses
+      const expPath = `expenses/${namespace}_exp`;
+      ownedPaths.add(expPath);
+      await set(owner, expPath, { businessId: owner.businessId, amount: 500, title: 'Fuel' });
+      await denied(update(owner, expPath, { businessId: other.businessId }));
+
+      // AI session own query (matching real ai-insights/page.tsx) succeeds; cross-tenant read/update denied
+      const aiPath = `ai_sessions/${namespace}_ai`;
+      ownedPaths.add(aiPath);
+      await set(owner, aiPath, { businessId: owner.businessId, userId: owner.user!.uid, title: 'Revenue check', messages: [] });
+      const ownSessions = await io(() =>
+        db.getDocsFromServer(
+          db.query(
+            db.collection(owner.db, 'ai_sessions'),
+            db.where('businessId', '==', owner.businessId),
+            db.where('userId', '==', owner.user!.uid),
+          ),
+        ),
+      );
+      assert.ok(ownSessions.docs.some(snap => snap.ref.path === aiPath), 'Owner must be able to list own ai_sessions');
+      await denied(read(other, aiPath));
+      await denied(update(owner, aiPath, { businessId: other.businessId }));
+
+      // Cyber Shield instant suspension revocation
+      await update(owner, ownProfile(staff), { status: 'suspended' });
+      await denied(update(staff, product, { stock: 3 }));
+      await update(owner, ownProfile(staff), { status: 'active' });
+    });
   } catch (error) {
     results.push({ name: 'SDK suite setup/execution', status: 'failed', error: errorText(error), durationMs: 0 });
   } finally {

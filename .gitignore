@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -106,3 +107,7 @@ public/pure_white_logo.png
 public/pure_white_logo_cropped.png
 public/test_logo.html
 public/test_logo.png
+
+# Remotion standalone video renderer dependencies & synthetic stress-test fixtures
+scripts/remotion-import-guides/node_modules/
+test-fixtures/

@@ -543,6 +543,39 @@ export default function AuthenticatedLayout({
     [currentUserProfile?.email, user?.email]
   );
 
+  // Tiny per-user role snapshot so desktop/mobile sidebars keep rendering
+  // authorized links immediately when relaunched offline before Firestore responds.
+  const sidebarRoleStorageKey = user?.uid ? `zeneva_sidebar_role_${user.uid}` : null;
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !sidebarRoleStorageKey || !currentUserProfile?.role) return;
+    try {
+      window.localStorage.setItem(
+        sidebarRoleStorageKey,
+        JSON.stringify({
+          role: currentUserProfile.role,
+          permissions: currentUserProfile.permissions || {},
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors; SQLite/IDB remain primary caches.
+    }
+  }, [sidebarRoleStorageKey, currentUserProfile?.role, currentUserProfile?.permissions]);
+
+  const cachedOfflineRole = React.useMemo(() => {
+    if (!isMounted || !sidebarRoleStorageKey) return null;
+    try {
+      const raw = window.localStorage.getItem(sidebarRoleStorageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed.role === 'string'
+        ? (parsed as { role: string; permissions?: Record<string, any> })
+        : null;
+    } catch {
+      return null;
+    }
+  }, [isMounted, sidebarRoleStorageKey]);
+
   // Helper: resolve a navigation link for each notification.
   //
   // The resolver lives in src/lib/notification-links.ts because this page and
@@ -698,12 +731,12 @@ export default function AuthenticatedLayout({
 
   React.useEffect(() => {
     // If the Firebase user is logged in, but their Firestore 'users' document doesn't exist
-    // and we are fully loaded, it means the account was deleted by an admin.
-    if (!isUserLoading && !isLoading && user && currentUserProfile === null && !isLoggingOut) {
+    // and we are online and fully loaded, it means the account was deleted by an admin.
+    if (!isUserLoading && !isLoading && isOnline && user && currentUserProfile === null && !isLoggingOut) {
       setIsLoggingOut(true);
       signOut(getAuth()).catch(() => setIsLoggingOut(false));
     }
-  }, [isUserLoading, isLoading, user, currentUserProfile, isLoggingOut]);
+  }, [isUserLoading, isLoading, isOnline, user, currentUserProfile, isLoggingOut]);
 
   React.useEffect(() => {
     const isSuperAdmin = currentUserProfile?.email === 'belloimam431@gmail.com';
@@ -1298,7 +1331,12 @@ export default function AuthenticatedLayout({
   // /ai-insights/use-cases is a normal long page, so it is not full-bleed.
   const isFullBleedRoute = pathname === '/ai-insights';
 
-  const userRole = currentUserProfile?.role;
+  const userRole =
+    currentUserProfile?.role ||
+    (!isOnline ? cachedOfflineRole?.role : undefined) ||
+    (!isOnline && isMounted && user
+      ? (businessInstance?.ownerId && businessInstance.ownerId === user.uid ? 'admin' : 'vendor_operator')
+      : undefined);
   const plan = businessInstance?.plan || 'starter';
   const hasLifetimeAccess = businessInstance?.accessLevel === 'lifetime';
 
@@ -1316,7 +1354,8 @@ export default function AuthenticatedLayout({
 
   const filterNavByRole = (items: any[]) => {
     if (!userRole) return [];
-    const permissions = currentUserProfile?.permissions || {};
+    const effectiveRole = userRole === 'owner' || userRole === 'super-admin' ? 'admin' : userRole;
+    const permissions = currentUserProfile?.permissions || cachedOfflineRole?.permissions || {};
     
     return items.filter(item => {
       // 1. Explicitly Enabled Override
@@ -1328,7 +1367,7 @@ export default function AuthenticatedLayout({
       if (item.href === '/online-orders' && permissions.manage_online_orders === true) return true;
 
       // 2. Role Match
-      const roleMatch = !item.roles || (item.roles as string[]).includes(userRole);
+      const roleMatch = !item.roles || (item.roles as string[]).includes(userRole) || (item.roles as string[]).includes(effectiveRole);
       if (!roleMatch) return false;
 
       // 3. Explicitly Disabled Override (for roles that have it by default)
@@ -1517,7 +1556,7 @@ export default function AuthenticatedLayout({
               <SidebarContent className="flex-1 p-2 min-h-0">
                 <div className="flex-1 h-full overflow-y-auto scrollbar-none hover:scrollbar-thin scrollbar-thumb-muted-foreground/20">
                   <SidebarMenu>
-                    {!isMounted || isUserLoading ? (
+                    {!isMounted || (isUserLoading && visibleNavItems.length === 0) ? (
                       // Show skeletons for the top 5 nav items while loading or before mounting
                       Array.from({ length: 6 }).map((_, i) => (
                         <SidebarMenuItem key={`skeleton-nav-${i}`}>
@@ -2082,9 +2121,9 @@ export default function AuthenticatedLayout({
              </div>
           </div>
           <MobileBottomNav 
-            navItems={isUserLoading ? [] : mainMobileNavItems} 
-            moreNavItems={isUserLoading ? [] : allMoreNavItems} 
-            isLoading={isUserLoading}
+            navItems={isUserLoading && mainMobileNavItems.length === 0 ? [] : mainMobileNavItems} 
+            moreNavItems={isUserLoading && allMoreNavItems.length === 0 ? [] : allMoreNavItems} 
+            isLoading={isUserLoading && mainMobileNavItems.length === 0}
             userEmail={user?.email ?? undefined}
           />
           <Calculator isOpen={isCalculatorOpen} onOpenChange={setIsCalculatorOpen} />

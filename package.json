@@ -1,6 +1,6 @@
 {
   "name": "nextn",
-  "version": "3.5.12",
+  "version": "3.5.13",
   "private": true,
   "scripts": {
     "predev": "node scripts/clean-sw.mjs",
@@ -17,6 +17,8 @@
     "test:import": "tsx scripts/test-import.ts",
     "test:achievements": "tsx scripts/check-achievements.ts",
     "test:zen-cost": "tsx scripts/check-zen-cost.ts",
+    "test:zen-e2e": "tsx scripts/e2e-zen-ai.ts",
+    "test:agent-trace": "tsx scripts/check-agent-trace.ts",
     "test:zen-hyper": "tsx scripts/hyper-test-zen.ts",
     "migrate:leads": "tsx scripts/migrate-leads.ts",
     "announce-release": "node scripts/announce-release.mjs",
@@ -28,6 +30,7 @@
     "test:gtm": "tsx scripts/test-gtm.ts",
     "test:outreach": "tsx scripts/test-outreach-writer.ts",
     "test:customer-import": "tsx scripts/check-customer-import.ts",
+    "test:sales-import": "tsx scripts/check-sales-import.ts",
     "test:launch-funnel": "tsx scripts/check-launch-funnel.ts",
     "test:catalog-state": "tsx scripts/check-catalog-state.ts",
     "test:plan": "tsx scripts/test-plan-expiry.ts",
@@ -37,7 +40,8 @@
     "stress:seed": "node --experimental-sqlite --import tsx scripts/stress-test-lab/seed-catalog.ts",
     "stress:corrupt": "node --experimental-sqlite --import tsx scripts/stress-test-lab/corrupt-db.ts",
     "test:chaos": "node scripts/stress-test-lab/launch.mjs",
-    "test:smoke:ui": "tsx scripts/smoke-ui-test.ts",
+    "test:smoke:ui": "tsx scripts/smoke-ui-test.ts --mode readonly",
+    "test:e2e:demo": "tsx scripts/smoke-ui-test.ts --mode full",
     "test:chaos:local": "node --experimental-sqlite --import tsx scripts/stress-test-lab/run.ts --suite storage",
     "test:chaos:types": "tsc --project scripts/stress-test-lab/tsconfig.json",
     "stress:native": "node scripts/stress-test-lab/native.mjs",
@@ -46,6 +50,7 @@
   "dependencies": {
     "@ai-sdk/google": "^4.0.36",
     "@ai-sdk/groq": "^4.0.69",
+    "@ai-sdk/openai-compatible": "^3.0.94",
     "@ai-sdk/react": "^4.0.58",
     "@ducanh2912/next-pwa": "^10.2.9",
     "@emailjs/browser": "^4.3.3",

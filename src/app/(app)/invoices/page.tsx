@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2 } from "lucide-react";
+import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload } from "lucide-react";
 import type { Receipt } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
@@ -27,6 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import RefreshButton from "@/components/shared/refresh-button";
 import Link from "next/link";
 import { useRouter } from 'next/navigation';
+import NProgress from 'nprogress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Checkbox } from "@/components/ui/checkbox";
@@ -37,6 +38,7 @@ import { safeToDate } from "@/lib/utils";
 import { logAuditEvent } from "@/lib/audit";
 import { useI18n } from "@/context/i18n-context";
 import { InvoicingPromoBanner } from "@/components/invoices/invoicing-promo-banner";
+import SalesImportDialog from "@/components/sales/smart-import/sales-import-dialog";
 
 function InvoiceRowSkeleton() {
     return (
@@ -71,6 +73,7 @@ export default function InvoicesPage() {
     const [selectedInvoices, setSelectedInvoices] = React.useState<Set<string>>(new Set());
     const [isDeleting, setIsDeleting] = React.useState(false);
     const [isBulkVoidDialogOpen, setIsBulkVoidDialogOpen] = React.useState(false);
+    const [isImportDialogOpen, setIsImportDialogOpen] = React.useState(false);
 
     const firestore = useFirestore();
     const { toast } = useToast();
@@ -193,14 +196,16 @@ export default function InvoicesPage() {
                 }
 
                 // 2. Perform write operations
-                // 2a. Restore product stock
-                productDocs.forEach((pDoc, index) => {
-                    if (pDoc.exists()) {
-                        const item = validItems[index];
-                        const newStock = (pDoc.data().stock || 0) + (item.quantity || 0);
-                        transaction.update(pDoc.ref, { stock: newStock });
-                    }
-                });
+                // 2a. Restore product stock (skip for migrated invoices that never deducted stock)
+                if (receiptData.stockDeducted !== false) {
+                    productDocs.forEach((pDoc, index) => {
+                        if (pDoc.exists()) {
+                            const item = validItems[index];
+                            const newStock = (pDoc.data().stock || 0) + (item.quantity || 0);
+                            transaction.update(pDoc.ref, { stock: newStock });
+                        }
+                    });
+                }
 
                 // 2b. Revert customer loyalty points
                 if (customerDoc && customerDoc.exists()) {
@@ -290,13 +295,15 @@ export default function InvoicesPage() {
                         customerDoc = await transaction.get(customerRef);
                     }
 
-                    productDocs.forEach((pDoc, index) => {
-                        if (pDoc.exists()) {
-                            const item = validItems[index];
-                            const newStock = (pDoc.data().stock || 0) + (item.quantity || 0);
-                            transaction.update(pDoc.ref, { stock: newStock });
-                        }
-                    });
+                    if (receiptData.stockDeducted !== false) {
+                        productDocs.forEach((pDoc, index) => {
+                            if (pDoc.exists()) {
+                                const item = validItems[index];
+                                const newStock = (pDoc.data().stock || 0) + (item.quantity || 0);
+                                transaction.update(pDoc.ref, { stock: newStock });
+                            }
+                        });
+                    }
 
                     if (customerDoc && customerDoc.exists()) {
                         const pointsPerUnit = business.settings?.pointsPerUnit || 0;
@@ -362,7 +369,19 @@ export default function InvoicesPage() {
                         <h1 className="text-3xl font-bold tracking-tight">{t('invoices.title')}</h1>
                         <p className="text-muted-foreground">{t('invoices.subtitle')}</p>
                     </div>
-                    <RefreshButton />
+                    <div className="flex items-center gap-2">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={isReadOnlyStore}
+                            title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : 'Import invoices from Excel, CSV, PDF, or photo'}
+                            onClick={() => setIsImportDialogOpen(true)}
+                        >
+                            <Upload className="me-2 h-4 w-4" />
+                            Import Invoices
+                        </Button>
+                        <RefreshButton />
+                    </div>
                 </div>
 
                 <Card className="w-full">
@@ -446,7 +465,7 @@ export default function InvoicesPage() {
                                         <TableRow 
                                             key={invoice.id}
                                             className={`cursor-pointer hover:bg-muted/50 transition-colors ${selectedInvoices.has(invoice.id) ? 'bg-muted/30' : ''}`}
-                                            onClick={() => router.push(`/invoice/details?id=${invoice.id}`)}
+                                            onClick={() => { NProgress.start(); router.push(`/invoice/details?id=${invoice.id}`); }}
                                         >
                                             {canVoid && (
                                                 <TableCell onClick={(e) => e.stopPropagation()}>
@@ -477,7 +496,7 @@ export default function InvoicesPage() {
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end">
                                                         <DropdownMenuLabel>{t('common.actions')}</DropdownMenuLabel>
-                                                        <DropdownMenuItem className="cursor-pointer" onSelect={() => router.push(`/invoice/details?id=${invoice.id}`)}>
+                                                        <DropdownMenuItem className="cursor-pointer" onSelect={() => { NProgress.start(); router.push(`/invoice/details?id=${invoice.id}`); }}>
                                                             <Eye className="me-2 h-4 w-4" /> {t('receipts.view')}
                                                         </DropdownMenuItem>
                                                         <DropdownMenuItem className="cursor-pointer" onSelect={() => {
@@ -542,9 +561,19 @@ export default function InvoicesPage() {
                                 <Inbox className="h-12 w-12 text-muted-foreground/30 mb-4" />
                                 <h3 className="text-xl font-semibold">{t('invoices.noneFound')}</h3>
                                 <p className="text-muted-foreground mt-1 max-w-sm">{t('invoices.noneFoundHint')}</p>
-                                <Button asChild className="mt-6">
-                                    <Link href="/sales/pos/select-products">{t('invoices.goToPos')}</Link>
-                                </Button>
+                                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                                    <Button asChild>
+                                        <Link href="/sales/pos/select-products">{t('invoices.goToPos')}</Link>
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        disabled={isReadOnlyStore}
+                                        onClick={() => setIsImportDialogOpen(true)}
+                                    >
+                                        <Upload className="me-2 h-4 w-4" />
+                                        Import Invoices
+                                    </Button>
+                                </div>
                             </div>
                         )}
                     </CardContent>
@@ -607,6 +636,14 @@ export default function InvoicesPage() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {/* Smart Invoice Importer */}
+            <SalesImportDialog
+                mode="invoice"
+                isOpen={isImportDialogOpen}
+                onOpenChange={setIsImportDialogOpen}
+                onSuccess={triggerRefresh}
+            />
 
             {/* Fixed / Pinned to footer of the invoice page */}
             <InvoicingPromoBanner />

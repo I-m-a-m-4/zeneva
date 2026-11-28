@@ -44,6 +44,7 @@ import {
 import { buildCommitPlan, buildWrites, selfDuplicates } from '@/lib/import/commit';
 import { readSpreadsheet, SpreadsheetError } from '@/lib/import/spreadsheet';
 import { parseTabular } from '@/lib/import/tabular';
+import { prepareDocumentForAi } from '@/lib/import/document-prep';
 import {
   aiMapColumns,
   aiMatchProducts,
@@ -299,9 +300,9 @@ export function useSmartImport(onFinished: () => void) {
       setStage('reading');
       setBusy(kind === 'invoice' ? 'Reading the invoice…' : 'Looking at your stock…');
       try {
-        const base64 = await fileToBase64(file);
-        const result = await aiParseImage(kind, base64, {
-          mimeType: file.type || 'image/jpeg',
+        const prepared = await prepareDocumentForAi(file);
+        const result = await aiParseImage(kind, prepared.base64, {
+          mimeType: prepared.mimeType,
           currency: currencySymbol,
           categories: existingCategories,
         });

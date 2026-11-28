@@ -155,7 +155,7 @@ export function ZenGtmLookalikeView({
   return (
     <div className="space-y-4">
       {/* Seed Client Input Panel */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 shadow-2xs">
+      <div className="bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-800 rounded-xl p-4 sm:p-5 shadow-2xs">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
           <div>
             <div className="flex items-center gap-2">
@@ -169,7 +169,7 @@ export function ZenGtmLookalikeView({
                 Exa /findSimilar + Keenable + Firecrawl + Groq • $0 Extra
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
               Paste any paying client&apos;s Instagram handle, IG link, or website to clone their exact buyer DNA and extract high-converting lookalike storefronts with live WhatsApp &amp; email.
             </p>
           </div>
@@ -194,7 +194,7 @@ export function ZenGtmLookalikeView({
                 value={seedInput}
                 onChange={(e) => setSeedInput(e.target.value)}
                 placeholder="@client_instagram or https://instagram.com/... or clientstore.com"
-                className="pl-8 h-9 text-xs bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800"
+                className="pl-8 h-9 text-xs bg-slate-50 dark:bg-[#09090b] border-slate-200 dark:border-zinc-800"
               />
             </div>
             <div className="md:col-span-4 relative">
@@ -203,7 +203,7 @@ export function ZenGtmLookalikeView({
                 value={customHint}
                 onChange={(e) => setCustomHint(e.target.value)}
                 placeholder="Optional hint (e.g. skincare store in Abuja)"
-                className="pl-8 h-9 text-xs bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800"
+                className="pl-8 h-9 text-xs bg-slate-50 dark:bg-[#09090b] border-slate-200 dark:border-zinc-800"
               />
             </div>
             <div className="md:col-span-2">
@@ -238,8 +238,8 @@ export function ZenGtmLookalikeView({
                   onClick={() => setScope(opt)}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors border ${
                     scope === opt
-                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-900'
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-zinc-900 dark:border-white'
+                      : 'bg-white dark:bg-[#111113] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800 hover:text-slate-900'
                   }`}
                 >
                   {opt === 'local' ? 'Same Market' : opt === 'global' ? 'Global' : 'Local + Global'}
@@ -248,7 +248,7 @@ export function ZenGtmLookalikeView({
             </div>
 
             {/* Social-Proof Privacy Toggle */}
-            <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-zinc-400 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeClientName}
@@ -262,7 +262,7 @@ export function ZenGtmLookalikeView({
 
         {/* Saved Clone History Pills */}
         {runs.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-slate-100 dark:border-zinc-800">
             <span className="text-[11px] text-slate-400 font-medium mr-1">Saved Clones:</span>
             {runs.map((r) => {
               const isSelected = activeRun?.id === r.id;
@@ -274,7 +274,7 @@ export function ZenGtmLookalikeView({
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-orange-50 text-orange-700 border-orange-300 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-700'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300 dark:bg-slate-950 dark:text-slate-400 dark:border-slate-800'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300 dark:bg-[#09090b] dark:text-zinc-400 dark:border-zinc-800'
                   }`}
                 >
                   <span>{r.profile.businessName}</span>
@@ -290,7 +290,7 @@ export function ZenGtmLookalikeView({
       {activeRun ? (
         <div className="space-y-4">
           {/* Extracted Seed DNA Card */}
-          <div className="bg-slate-50/70 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="bg-slate-50/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 rounded-xl p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -323,8 +323,8 @@ export function ZenGtmLookalikeView({
                     </a>
                   )}
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
-                  <span className="font-medium text-slate-800 dark:text-slate-100">{activeRun.profile.niche}</span>
+                <p className="text-xs text-slate-600 dark:text-zinc-300">
+                  <span className="font-medium text-slate-800 dark:text-zinc-100">{activeRun.profile.niche}</span>
                   {' • '}
                   {activeRun.profile.priceTier}
                   {' • '}
@@ -335,7 +335,7 @@ export function ZenGtmLookalikeView({
                     {activeRun.profile.products.map((prod, idx) => (
                       <span
                         key={idx}
-                        className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                        className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-[#09090b] border border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-300"
                       >
                         {prod}
                       </span>
@@ -345,7 +345,7 @@ export function ZenGtmLookalikeView({
               </div>
 
               {/* Ready Social-Proof Opener */}
-              <div className="flex-1 min-w-[260px] max-w-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+              <div className="flex-1 min-w-[260px] max-w-xl bg-white dark:bg-[#09090b] border border-slate-200 dark:border-zinc-800 rounded-lg p-3">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                     High-Trust Lookalike Opener
@@ -363,7 +363,7 @@ export function ZenGtmLookalikeView({
                     {copiedPitch ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
                   {activeRun.profile.socialProofPitch}
                 </p>
               </div>
@@ -387,8 +387,8 @@ export function ZenGtmLookalikeView({
                   onClick={() => setFilterMode(pill.id)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
                     filterMode === pill.id
-                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-900'
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-zinc-900'
+                      : 'bg-white dark:bg-[#111113] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800 hover:text-slate-900'
                   }`}
                 >
                   {pill.label}
@@ -397,13 +397,13 @@ export function ZenGtmLookalikeView({
             </div>
             <div className="text-[11px] text-slate-500 inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Pushing auto-verifies email over Port 443 and routes into <strong className="text-slate-700 dark:text-slate-200">{activeCampaignTitle}</strong></span>
+              <span>Pushing auto-verifies email over Port 443 and routes into <strong className="text-slate-700 dark:text-zinc-200">{activeCampaignTitle}</strong></span>
             </div>
           </div>
 
           {/* Lookalike Accounts List */}
           {filteredLookalikes.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center">
+            <div className="bg-white dark:bg-[#111113] border border-dashed border-slate-200 dark:border-zinc-800 rounded-xl p-8 text-center">
               <p className="text-xs text-slate-500">No lookalikes match this filter yet. Try switching to &quot;All Lookalikes&quot; or re-running with a niche hint.</p>
             </div>
           ) : (
@@ -420,7 +420,7 @@ export function ZenGtmLookalikeView({
                 return (
                   <div
                     key={`${key}_${idx}`}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3 hover:border-orange-300 dark:hover:border-orange-700/60 transition-colors"
+                    className="bg-white dark:bg-[#111113] border border-slate-200 dark:border-zinc-800 rounded-xl p-4 flex flex-col justify-between gap-3 hover:border-orange-300 dark:hover:border-orange-700/60 transition-colors"
                   >
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
@@ -450,7 +450,7 @@ export function ZenGtmLookalikeView({
                         </a>
                       </div>
 
-                      <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-slate-600 dark:text-zinc-400 line-clamp-2 leading-relaxed">
                         {lead.snippet}
                       </p>
 
@@ -486,7 +486,7 @@ export function ZenGtmLookalikeView({
                     </div>
 
                     {/* Action Footer */}
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
                       <span className="text-[11px] font-mono text-slate-400 truncate max-w-[180px]">
                         {lead.domain}
                       </span>
@@ -511,7 +511,7 @@ export function ZenGtmLookalikeView({
                           className={`h-7 text-[11px] gap-1 ${
                             isPushed
                               ? 'border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30'
-                              : 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900'
+                              : 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-zinc-900'
                           }`}
                         >
                           {isPushing ? (
@@ -532,7 +532,7 @@ export function ZenGtmLookalikeView({
           )}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-2">
+        <div className="bg-white dark:bg-[#111113] border border-dashed border-slate-200 dark:border-zinc-800 rounded-xl p-10 text-center space-y-2">
           <div className="w-10 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-orange-600 flex items-center justify-center mx-auto">
             <Instagram className="w-5 h-5" />
           </div>
@@ -540,7 +540,7 @@ export function ZenGtmLookalikeView({
             Clone Your Best Paying Client in 10 Seconds
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-            Enter any paying customer&apos;s Instagram handle (e.g. <code className="font-mono text-slate-700 dark:text-slate-300">@fruitylife</code>) or store URL above. ZenGTM will extract their niche DNA, discover neural lookalike stores via Exa + Keenable, pull live WhatsApp &amp; email, and verify them automatically.
+            Enter any paying customer&apos;s Instagram handle (e.g. <code className="font-mono text-slate-700 dark:text-zinc-300">@fruitylife</code>) or store URL above. ZenGTM will extract their niche DNA, discover neural lookalike stores via Exa + Keenable, pull live WhatsApp &amp; email, and verify them automatically.
           </p>
         </div>
       )}

@@ -1,6 +1,12 @@
 import { generateObject } from 'ai';
 import { z } from 'zod';
-import { getActiveAIProvider, getActiveModelName, getChatModel, isAIConfigured } from '@/ai/provider';
+import {
+  type AIProvider,
+  getActiveAIProvider,
+  getActiveModelName,
+  getChatModel,
+  isAIConfigured,
+} from '@/ai/provider';
 import { sanitizeSubject } from './outreach-copy';
 
 /**
@@ -31,7 +37,7 @@ export interface OutreachDraft {
   subject: string;
   headline: string;
   paragraphs: string[];
-  writer: 'groq' | 'gemini';
+  writer: AIProvider;
   model: string;
 }
 

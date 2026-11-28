@@ -944,18 +944,31 @@ export function POSProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (currentUserProfile) {
       secureStorage.setItem(USER_PROFILE_KEY, currentUserProfile);
+      idb.set(USER_PROFILE_KEY, currentUserProfile).catch(() => {});
       if (isNativeApp()) syncProfileToOffline(currentUserProfile);
     }
   }, [currentUserProfile]);
 
-  // Restores businessId offline. The main hydration effect below returns early
+  // Restores businessId & role offline. The main hydration effect below returns early
   // on a null businessId *before* setting hasHydratedRef, so it re-runs on its
   // own once this lands.
   useEffect(() => {
-    if (!isNativeApp() || !user?.uid || offlineProfile?.id === user.uid) return;
-    getCachedProfile(user.uid).then(p => {
-      if (p) setOfflineProfile(p);
-    });
+    if (!user?.uid || offlineProfile?.id === user.uid) return;
+    let cancelled = false;
+    (async () => {
+      if (isNativeApp()) {
+        const fromSqlite = await getCachedProfile(user.uid);
+        if (!cancelled && fromSqlite) {
+          setOfflineProfile(fromSqlite);
+          return;
+        }
+      }
+      const fromIdb = await idb.get<UserProfile>(USER_PROFILE_KEY).catch(() => null);
+      if (!cancelled && fromIdb && (fromIdb.id === user.uid || (fromIdb as any).uid === user.uid)) {
+        setOfflineProfile(fromIdb);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [user?.uid, offlineProfile?.id]);
 
   useEffect(() => {
@@ -1279,8 +1292,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
       else if (action.type === 'bulk-update-products') { action.payload.productIds.forEach((id: string) => { const idx = merged.findIndex(p => p.id === id); if (idx !== -1) merged[idx] = { ...merged[idx], ...action.payload.values }; }); }
       else if (action.type === 'add-product') { if (!merged.find(p => p.id === action.payload.id)) merged.push({ ...action.payload, isOptimistic: true }); }
       else if (action.type === 'complete-sale') {
-        const items = action.payload.receiptData?.items || action.payload.items;
-        if (Array.isArray(items)) items.forEach((item: any) => { const idx = merged.findIndex(p => p.id === item.productId); if (idx !== -1) merged[idx] = { ...merged[idx], stock: (merged[idx].stock || 0) - item.quantity }; });
+        if (action.payload.receiptData?.stockDeducted !== false) {
+          const items = action.payload.receiptData?.items || action.payload.items;
+          if (Array.isArray(items)) items.forEach((item: any) => { const idx = merged.findIndex(p => p.id === item.productId); if (idx !== -1) merged[idx] = { ...merged[idx], stock: (merged[idx].stock || 0) - item.quantity }; });
+        }
       }
     });
     /*
@@ -1324,9 +1339,15 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const profile = useMemo(() => {
     if (currentUserProfile) return currentUserProfile;
-    if (offlineProfile && user && offlineProfile.id === user.uid) return offlineProfile;
+    if (offlineProfile && user && (offlineProfile.id === user.uid || (offlineProfile as any).uid === user.uid)) {
+      return offlineProfile;
+    }
+    if (user && syncedUsers.length > 0) {
+      const fromTeam = syncedUsers.find(u => u.id === user.uid);
+      if (fromTeam) return fromTeam;
+    }
     return null;
-  }, [currentUserProfile, offlineProfile, user?.uid]);
+  }, [currentUserProfile, offlineProfile, syncedUsers, user?.uid]);
 
   const business = useMemo(() => {
     // Deleted only when a direct read of this exact businessId found no document.
@@ -2632,7 +2653,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 // Cascade product stock movements. Units are *summed*, because two
                 // sales of the same product in one chunk must both come off the shelf
                 // — a map of absolute figures collapsed them to the last one.
-                action.payload.productUpdates.forEach((u: any) => {
+                (action.payload.productUpdates || []).forEach((u: any) => {
                   const unitsSold = Number(u.quantitySold);
                   if (Number.isFinite(unitsSold) && unitsSold > 0) {
                     sold.set(u.id, (sold.get(u.id) || 0) + unitsSold);
@@ -2712,6 +2733,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 // both lines share one journal document id. Writing per line let
                 // the second line overwrite the first, so the ledger recorded a
                 // smaller movement than the stock actually lost.
+                if (action.payload.receiptData?.stockDeducted === false) return;
                 const itemsByProduct = new Map<string, { name: string; quantity: number; movedUnits: number; priceOverridden: boolean; priceOverrideNote: string | null }>();
                 action.payload.receiptData.items?.forEach((item: any) => {
                   if (!item.productId) return;
@@ -2839,7 +2861,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
               const productsBelowThreshold = new Map<string, { product: Product, orderQty: number }>();
 
               processedChunk.forEach(action => {
-                action.payload.productUpdates.forEach((u: any) => {
+                (action.payload.productUpdates || []).forEach((u: any) => {
                    const units = Number(u.quantitySold);
                    const pId = u.id;
                    const product = syncedProductsRef.current.find((p: Product) => p.id === pId); 
@@ -5244,7 +5266,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats, 
     isSubscriptionActive: resolveSubscriptionActive(business),
     isReadOnly: isCoreFeatureBlocked(business)
-  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, isUserLoading, user, firestore, cart, selectedCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, selectedCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
 
   return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
 }

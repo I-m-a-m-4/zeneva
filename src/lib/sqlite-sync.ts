@@ -978,9 +978,13 @@ export async function getOfflineQueue(businessId?: string) {
     for (const r of result) {
       let payload: any;
       try {
-        payload = JSON.parse(r.payload);
+        payload = typeof r.payload === 'string' ? JSON.parse(r.payload) : null;
       } catch {
         console.error('SQLite Queue Retrieval Error: unparsable payload for action', r.id);
+        continue;
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        console.error('SQLite Queue Retrieval Error: empty or non-object payload for action', r.id);
         continue;
       }
 

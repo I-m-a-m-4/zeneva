@@ -26,6 +26,7 @@ import { idToken } from '@/lib/id-token';
 import type { ImportAiAction } from './pricing';
 import type { ImportField } from './types';
 import type { CustomerImportField } from './customers';
+import type { SalesImportField, SalesImportMode, AiSaleDocumentRecord } from './sales';
 import type { BulkFilter, BulkField, BulkMode } from './bulk-ops';
 
 /** Raised on 402, so a caller can show the balance and what still works, not an error. */
@@ -311,4 +312,46 @@ export function aiCustomerRowsToTable(rows: AiCustomerRow[], label: string) {
     hasHeaderRow: true,
     label,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Invoices & Sales / Receipts
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type AiSalesResponse = {
+  records: AiSaleDocumentRecord[];
+  note?: string | null;
+  credits?: CreditReceipt;
+};
+
+export function aiMapSalesColumns(
+  columns: { index: number; header: string }[],
+  samples: string[][],
+  mode: SalesImportMode,
+): Promise<{ mappings: { index: number; field: SalesImportField | null }[]; credits?: CreditReceipt }> {
+  return call('map-sales-columns', { columns, samples, mode });
+}
+
+export function aiParseSalesText(
+  text: string,
+  opts: { mode: SalesImportMode; currency?: string },
+): Promise<AiSalesResponse> {
+  return call('parse-sales-text', { text, mode: opts.mode, currency: opts.currency });
+}
+
+/**
+ * Read customer invoices or sales receipts from an image (photo/screenshot) or PDF.
+ * Routed server-side through the OpenRouter Vision & PDF cascade.
+ */
+export function aiParseSalesDocument(
+  fileBase64: string,
+  opts: { mode: SalesImportMode; mimeType?: string; filename?: string; currency?: string },
+): Promise<AiSalesResponse> {
+  return call('parse-sales-document', {
+    fileBase64,
+    mimeType: opts.mimeType,
+    filename: opts.filename,
+    mode: opts.mode,
+    currency: opts.currency,
+  });
 }

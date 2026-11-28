@@ -489,15 +489,52 @@ export async function dispatchWhatsAppViaAdb(params: {
     };
   }
 
-  // 6E. AUTO-SEND MODE (Locate exact Send button in XML bounds and tap cleanly!)
-  const sendBtn = findNodeBounds(
-    xml,
-    (n) =>
-      (n.includes(`${pkg}:id/send`) ||
-        n.includes('com.whatsapp:id/send') ||
-        /content-desc="Send"/i.test(n)) &&
-      /clickable="true"/i.test(n),
-  );
+  // 6E. AUTO-SEND MODE (Locate exact Send button in XML bounds, tap cleanly, and VERIFY dispatch!)
+  const findSendButton = (uiXml: string): { x: number; y: number } | null => {
+    // Priority 1: Exact WhatsApp / WhatsApp Business Send resource-id with clickable="true"
+    const exactClickable = findNodeBounds(
+      uiXml,
+      (n) =>
+        (n.includes(`resource-id="${pkg}:id/send"`) ||
+          n.includes('resource-id="com.whatsapp:id/send"') ||
+          n.includes(':id/send"')) &&
+        /clickable="true"/i.test(n) &&
+        !/enabled="false"/i.test(n),
+    );
+    if (exactClickable) return exactClickable;
+
+    // Priority 2: Exact Send resource-id even when clickable="true" sits on its parent FrameLayout
+    const exactId = findNodeBounds(
+      uiXml,
+      (n) =>
+        (n.includes(`resource-id="${pkg}:id/send"`) ||
+          n.includes('resource-id="com.whatsapp:id/send"') ||
+          n.includes(':id/send_container"') ||
+          n.includes(':id/send_button"')) &&
+        !/enabled="false"/i.test(n),
+    );
+    if (exactId) return exactId;
+
+    // Priority 3: Accessible content-desc="Send" / "Send message"
+    return findNodeBounds(
+      uiXml,
+      (n) =>
+        /content-desc="(?:Send|Send message)"/i.test(n) &&
+        !/enabled="false"/i.test(n),
+    );
+  };
+
+  // Long pre-filled messages can take an extra 1–2s for WhatsApp to finish populating
+  // the composer and swap the microphone icon to the Send button — retry dump up to 2x.
+  let sendBtn = findSendButton(xml);
+  for (let retry = 0; retry < 2 && !sendBtn; retry++) {
+    await new Promise((r) => setTimeout(r, 1400));
+    const freshXml = await dumpAndroidUiXml(serial);
+    if (freshXml && freshXml.includes('<hierarchy')) {
+      xml = freshXml;
+      sendBtn = findSendButton(xml);
+    }
+  }
 
   if (!sendBtn) {
     return {
@@ -506,14 +543,14 @@ export async function dispatchWhatsAppViaAdb(params: {
       validWhatsApp: true,
       normalizedPhone: norm.digits,
       sentVia: pkg,
-      reason: 'Chat opened on phone, but Send button was not clickable — tap Send manually on your phone.',
+      reason: 'Chat opened on phone, but Send button did not appear — check if the message was pre-filled and tap Send manually.',
     };
   }
 
-  const tapRes = await runAdb(
-    ['-s', serial, 'shell', 'input', 'tap', String(sendBtn.x), String(sendBtn.y)],
-    5000,
-  );
+  const tapSendOnce = async (pt: { x: number; y: number }) =>
+    runAdb(['-s', serial, 'shell', 'input', 'tap', String(pt.x), String(pt.y)], 5000);
+
+  let tapRes = await tapSendOnce(sendBtn);
   if (!tapRes.ok) {
     return {
       ok: false,
@@ -525,8 +562,32 @@ export async function dispatchWhatsAppViaAdb(params: {
     };
   }
 
-  // Wait 1.1s for dispatch animation then return cleanly
-  await new Promise((r) => setTimeout(r, 1100));
+  // Verify the message actually left the composer (guards against soft-keyboard layout shift
+  // moving the Send button between XML dump and tap). If Send is still visible, re-dump & tap once more.
+  await new Promise((r) => setTimeout(r, 1200));
+  const postTapXml = await dumpAndroidUiXml(serial);
+  if (postTapXml && postTapXml.includes('<hierarchy')) {
+    const stillHasSend = findSendButton(postTapXml);
+    if (stillHasSend) {
+      tapRes = await tapSendOnce(stillHasSend);
+      await new Promise((r) => setTimeout(r, 1100));
+      const postRetryXml = await dumpAndroidUiXml(serial);
+      if (postRetryXml && postRetryXml.includes('<hierarchy') && findSendButton(postRetryXml)) {
+        return {
+          ok: false,
+          status: 'phone_locked_or_unready',
+          validWhatsApp: true,
+          normalizedPhone: norm.digits,
+          sentVia: pkg,
+          reason:
+            'WhatsApp chat opened with message ready, but Android ignored the USB tap. On Xiaomi/Redmi/Poco/Tecno/Infinix phones, enable "USB debugging (Security settings)" in Developer Options (or tap Send manually).',
+        };
+      }
+    }
+  }
+
+  // Press Back once so the phone visibly returns to the WhatsApp chat list during cooldown.
+  await runAdb(['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], 3500).catch(() => {});
 
   return {
     ok: true,

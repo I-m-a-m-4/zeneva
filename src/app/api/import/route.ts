@@ -45,8 +45,13 @@
  */
 
 import { NextResponse } from 'next/server';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { getChatModel, isAIConfigured, getActiveAIProvider } from '@/ai/provider';
+import {
+  callOpenRouterDocumentJson,
+  generateObjectWithCascade,
+  getVisionModel,
+  hasOpenRouterKey,
+  isAIConfigured,
+} from '@/ai/provider';
 import { generateObject } from 'ai';
 import { z } from 'zod';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -60,6 +65,7 @@ import { AI_DAILY_COLLECTION, aiDailyDocId } from '@/lib/ai-analytics';
 import { IMPORT_CREDIT_FLOORS, type ImportAiAction } from '@/lib/import/pricing';
 import { IMPORT_FIELDS } from '@/lib/import/types';
 import { CUSTOMER_IMPORT_FIELDS } from '@/lib/import/customers';
+import { SALES_IMPORT_FIELDS } from '@/lib/import/sales';
 
 /**
  * Native builds are a static export with no server of their own, so they call
@@ -237,6 +243,55 @@ const MapCustomerColumnsSchema = z.object({
       }),
     )
     .describe('One entry per column you were asked about.'),
+});
+
+// ── Invoices & Sales / Receipts ──────────────────────────────────────────────
+
+const SALES_FIELD_ENUM = z.enum(
+  SALES_IMPORT_FIELDS as unknown as [string, ...string[]],
+);
+
+const MapSalesColumnsSchema = z.object({
+  mappings: z
+    .array(
+      z.object({
+        index: z.number().int().describe('The column index you were given.'),
+        field: SALES_FIELD_ENUM.nullable().describe('The Zeneva sales/invoice field, or null to ignore.'),
+      }),
+    )
+    .describe('One entry per column you were asked about.'),
+});
+
+const AiSaleItemSchema = z.object({
+  name: z.string().describe('Line item / product / service description exactly as written.'),
+  quantity: z.string().optional().describe('Quantity as written, e.g. "2" or "3 cartons".'),
+  unitPrice: z.string().optional().describe('Unit price as written, including currency symbol if present.'),
+  lineTotal: z.string().optional().describe('Line total / extended amount as written if shown.'),
+});
+
+const AiSaleRecordSchema = z.object({
+  reference: z.string().optional().describe('Invoice number, receipt number, or order reference if written.'),
+  date: z.string().optional().describe('Invoice or sale date exactly as written (prefer YYYY-MM-DD when clear).'),
+  customerName: z.string().optional().describe('Customer or client name / company billed to.'),
+  customerPhone: z.string().optional().describe('Customer phone number as written. Never invent one.'),
+  customerEmail: z.string().optional().describe('Customer email address as written. Never invent one.'),
+  paymentMethod: z.string().optional().describe('Payment method if stated: Cash, Card, Bank Transfer, or Invoice.'),
+  status: z.string().optional().describe('Payment status if stated: paid, unpaid, or pending.'),
+  subtotal: z.string().optional().describe('Subtotal before tax/discount, exactly as written.'),
+  tax: z.string().optional().describe('Tax or VAT amount, exactly as written.'),
+  discount: z.string().optional().describe('Discount amount, exactly as written.'),
+  total: z.string().optional().describe('Grand total / amount due, exactly as written.'),
+  notes: z.string().optional().describe('Short note, payment terms, or memo if present.'),
+  items: z.array(AiSaleItemSchema).optional().describe('Line items on this invoice or receipt.'),
+});
+
+const ParseSalesSchema = z.object({
+  records: z.array(AiSaleRecordSchema),
+  note: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('One short sentence about anything unreadable. Empty if all was clear.'),
 });
 
 /**
@@ -501,6 +556,61 @@ Rules:
   in the note. An empty answer is far better than a guessed one — these are the details the
   shop will use to contact real people.`;
 
+// ── Invoices & Sales / Receipts Prompts ──────────────────────────────────────
+
+const SALES_FIELD_GUIDE = `Zeneva invoice & sales fields:
+- reference: invoice number, receipt number, order number, bill no, ref.
+- date: invoice date, sale date, issue date, transaction date.
+- customerName: customer, client, buyer, company billed to.
+- customerPhone: customer phone / mobile / WhatsApp number.
+- customerEmail: customer email address.
+- itemName: product name, service, line item description, particulars.
+- quantity: qty, units sold.
+- unitPrice: unit price / rate for one unit.
+- lineTotal: extended line amount (qty * unit price).
+- subtotal: subtotal before tax/discount.
+- tax: tax or VAT amount.
+- discount: discount amount.
+- total: grand total, invoice total, net amount paid or due.
+- paymentMethod: Cash, Card, Bank Transfer, or Invoice.
+- status: paid, unpaid, or pending.
+- notes: memo, remarks, terms.`;
+
+const SALES_MAP_PROMPT = `You are reading the column headers of a business's exported invoices or sales spreadsheet and saying which Zeneva field each one holds.
+
+${SALES_FIELD_GUIDE}
+
+Rules:
+- Answer for every column index you were given, and no others.
+- Use the sample values as much as the header.
+- Return null for irrelevant columns (addresses, row numbers, cashier IDs, internal flags).
+- Never map two columns to the same field.
+- Distinguish unitPrice (per-item rate), lineTotal (line amount), and total (invoice/receipt grand total).`;
+
+const SALES_TEXT_PROMPT = `You are turning a merchant's pasted invoice text, WhatsApp order summary, or sales log into structured invoice/sale records.
+
+${SALES_FIELD_GUIDE}
+
+Rules:
+- One record per distinct invoice or sale. If there are multiple invoices or receipts in the text, return all of them in "records".
+- Put each product/service line into "items" with exact name, quantity, unitPrice, and lineTotal as written.
+- Copy numbers and dates EXACTLY as written — do not invent figures or drop leading zeros on phone numbers.
+- Never invent customer phone numbers or emails.
+- If a document clearly says PAID / Settled / Cash / Transfer received, set status to "paid"; if it says Unpaid / Due / Credit / Balance due, set status to "unpaid".`;
+
+const SALES_DOCUMENT_PROMPT = `You are reading an uploaded customer invoice, receipt, sales ledger page, POS Z-report, or PDF invoice book for a business migrating records into Zeneva POS.
+
+${SALES_FIELD_GUIDE}
+
+Rules:
+- Extract every distinct customer invoice or sales receipt shown in the document into the "records" array.
+  - A single-page invoice produces 1 record with all its line items in "items".
+  - A multi-invoice PDF or a handwritten sales book page with multiple separate sales produces 1 record per invoice/sale.
+- For each record, capture reference (invoice/receipt #), date, customerName (the BUYER / "Billed To" party, NOT the merchant's own store header unless unclear), customerPhone, customerEmail, paymentMethod, status (paid / unpaid / pending), subtotal, tax, discount, total, notes, and every line item (name, quantity, unitPrice, lineTotal).
+- Copy numbers exactly as printed (including currency symbols and commas). Never compute missing prices or invent contact info.
+- Do NOT include subtotal, tax, discount, or grand total rows inside the "items" array.
+- If unreadable or blank, return an empty records array and explain briefly in "note".`;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Handler
 // ─────────────────────────────────────────────────────────────────────────────
@@ -586,9 +696,18 @@ export async function POST(req: Request) {
     action === 'parse-customer-text' ||
     action === 'parse-customer-photo';
 
+  const needsSalesPermission =
+    action === 'map-sales-columns' ||
+    action === 'parse-sales-text' ||
+    action === 'parse-sales-document';
+
   if (needsCustomerPermission) {
     if (caller?.permissions?.view_customers === false) {
       return fail(403, 'You do not have permission to manage customers.');
+    }
+  } else if (needsSalesPermission) {
+    if (caller?.permissions?.record_sales === false) {
+      return fail(403, 'You do not have permission to record or import sales and invoices.');
     }
   } else if (caller?.permissions?.manage_inventory === false) {
     return fail(403, 'You do not have permission to change inventory.');
@@ -605,8 +724,7 @@ export async function POST(req: Request) {
   }
 
   if (!isAIConfigured()) {
-    const provider = getActiveAIProvider();
-    return fail(500, `AI is not configured on this server (missing ${provider === 'groq' ? 'GROQ_API_KEY' : 'GEMINI_API_KEY'}).`);
+    return fail(500, 'AI is not configured on this server (missing OPENROUTER_API_KEY or GROQ_API_KEY).');
   }
 
   // ── Payment, up front, inside a transaction. ──
@@ -638,13 +756,8 @@ export async function POST(req: Request) {
     });
   }
 
-  // Preserved Gemini model instance for direct compatibility
-  // const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_API_KEY || '' });
-  // const geminiModel = google(MODEL_ID);
-  const model = getChatModel();
-
   try {
-    const result = await runAction(action, body, model);
+    const result = await runAction(action, body);
 
     const inTok = Number((result.usage as any)?.inputTokens ?? (result.usage as any)?.promptTokens);
     const outTok = Number((result.usage as any)?.outputTokens ?? (result.usage as any)?.completionTokens);
@@ -706,26 +819,32 @@ export async function POST(req: Request) {
 
 type ActionResult = { data: Record<string, any>; usage: unknown };
 
-async function runAction(action: ImportAiAction, body: any, model: any): Promise<ActionResult> {
+async function runAction(action: ImportAiAction, body: any): Promise<ActionResult> {
   switch (action) {
     case 'map-columns':
-      return mapColumns(body, model);
+      return mapColumns(body);
     case 'parse-text':
-      return parseText(body, model);
+      return parseText(body);
     case 'parse-photo':
-      return parseImage(body, model, 'photo');
+      return parseImage(body, 'photo');
     case 'parse-invoice':
-      return parseImage(body, model, 'invoice');
+      return parseImage(body, 'invoice');
     case 'match':
-      return matchProducts(body, model);
+      return matchProducts(body);
     case 'bulk-op':
-      return bulkOp(body, model);
+      return bulkOp(body);
     case 'map-customer-columns':
-      return mapCustomerColumns(body, model);
+      return mapCustomerColumns(body);
     case 'parse-customer-text':
-      return parseCustomerText(body, model);
+      return parseCustomerText(body);
     case 'parse-customer-photo':
-      return parseCustomerImage(body, model);
+      return parseCustomerImage(body);
+    case 'map-sales-columns':
+      return mapSalesColumnsAction(body);
+    case 'parse-sales-text':
+      return parseSalesTextAction(body);
+    case 'parse-sales-document':
+      return parseSalesDocumentAction(body);
   }
 }
 
@@ -765,11 +884,11 @@ function describeColumns(body: any): { columns: { index: number; header: string 
   return { columns, described };
 }
 
-async function mapColumns(body: any, model: any): Promise<ActionResult> {
+async function mapColumns(body: any): Promise<ActionResult> {
   const { columns, described } = describeColumns(body);
 
-  const { object, usage } = await generateObject({
-    model,
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
     schema: MapColumnsSchema,
     system: MAP_PROMPT,
     prompt: `Columns to identify:\n${described}`,
@@ -785,14 +904,14 @@ async function mapColumns(body: any, model: any): Promise<ActionResult> {
   };
 }
 
-async function parseText(body: any, model: any): Promise<ActionResult> {
+async function parseText(body: any): Promise<ActionResult> {
   const text = String(body?.text ?? '').slice(0, LIMITS.textChars).trim();
   if (!text) throw new Error('No text supplied.');
 
   const currency = String(body?.currency ?? '').slice(0, 8);
 
-  const { object, usage } = await generateObject({
-    model,
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
     schema: ParseRowsSchema,
     system: TEXT_PROMPT,
     prompt: `${currency ? `The shop's currency symbol is ${currency}.\n\n` : ''}Text from the shop owner:\n\n${text}`,
@@ -802,35 +921,37 @@ async function parseText(body: any, model: any): Promise<ActionResult> {
 }
 
 /**
- * Pull an image off a request, checked and size-capped, for either photo action.
+ * Pull an image or PDF off a request, checked and size-capped.
  *
  * The size check runs on the base64 length rather than on decoded bytes so an
- * oversized upload is refused without allocating it — a shelf photograph from a
- * modern phone is several megabytes, and this endpoint is reachable from three
- * native shells that do no resizing of their own.
+ * oversized upload is refused without allocating it.
  */
-function readImage(body: any): { data: string; mimeType: string } {
-  const base64 = String(body?.imageBase64 ?? '');
-  // Strip a data-URL prefix if the client sent one, so both forms work.
+function readDocument(body: any): { data: string; mimeType: string; isPdf: boolean; filename: string } {
+  const base64 = String(body?.fileBase64 ?? body?.imageBase64 ?? '');
   const data = base64.includes(',') ? base64.slice(base64.indexOf(',') + 1) : base64;
-  if (!data) throw new Error('No image supplied.');
+  if (!data) throw new Error('No image or PDF supplied.');
 
-  // base64 carries 3 bytes per 4 characters; checked before decoding so an
-  // oversized upload is refused without allocating it.
   const approxBytes = Math.floor((data.length * 3) / 4);
   if (approxBytes > LIMITS.imageBytes) {
-    throw new Error(`That image is about ${(approxBytes / 1024 / 1024).toFixed(1)}MB. Please use one under ${LIMITS.imageBytes / 1024 / 1024}MB.`);
+    throw new Error(
+      `That file is about ${(approxBytes / 1024 / 1024).toFixed(1)}MB. Please use one under ${LIMITS.imageBytes / 1024 / 1024}MB.`,
+    );
   }
 
-  const mimeType = /^image\/(png|jpeg|jpg|webp|heic|heif)$/i.test(String(body?.mimeType ?? ''))
-    ? String(body.mimeType)
-    : 'image/jpeg';
+  const rawMime = String(body?.mimeType ?? '').toLowerCase();
+  const rawName = String(body?.filename ?? '').slice(0, 120);
+  const isPdf = rawMime === 'application/pdf' || rawName.toLowerCase().endsWith('.pdf');
+  const mimeType = isPdf
+    ? 'application/pdf'
+    : /^image\/(png|jpeg|jpg|webp|heic|heif)$/i.test(rawMime)
+      ? rawMime
+      : 'image/jpeg';
 
-  return { data, mimeType };
+  return { data, mimeType, isPdf, filename: rawName || (isPdf ? 'document.pdf' : 'photo.jpg') };
 }
 
-async function parseImage(body: any, model: any, kind: 'photo' | 'invoice'): Promise<ActionResult> {
-  const { data, mimeType } = readImage(body);
+async function parseImage(body: any, kind: 'photo' | 'invoice'): Promise<ActionResult> {
+  const { data, mimeType, isPdf, filename } = readDocument(body);
 
   const currency = String(body?.currency ?? '').slice(0, 8);
   const knownCategories: string[] = Array.isArray(body?.categories)
@@ -844,18 +965,32 @@ async function parseImage(body: any, model: any, kind: 'photo' | 'invoice'): Pro
       : '',
   ].filter(Boolean).join('\n');
 
+  const systemPrompt = kind === 'invoice' ? INVOICE_PROMPT : PHOTO_PROMPT;
+  const userText = hints || (kind === 'invoice' ? 'Read this invoice.' : 'Read the stock in this photograph.');
+
+  if (hasOpenRouterKey()) {
+    const jsonInstruction = `${userText}\n\nReturn strictly valid JSON with NO markdown fences matching:\n{ "rows": [{ "name": string, "sku"?: string, "category"?: string, "price"?: string, "costPrice"?: string, "stock"?: string, "unit"?: string, "expiryDate"?: string }], "note"?: string | null }`;
+    const res = await callOpenRouterDocumentJson({
+      system: systemPrompt,
+      prompt: jsonInstruction,
+      images: isPdf ? undefined : [{ base64: data, mimeType }],
+      pdf: isPdf ? { base64: data, filename } : undefined,
+      schema: ParseRowsSchema,
+      maxTokens: 4096,
+    });
+    return { data: { rows: res.data.rows ?? [], note: res.data.note ?? null }, usage: res.usage };
+  }
+
+  const visionModel = getVisionModel();
   const { object, usage } = await generateObject({
-    model,
+    model: visionModel,
     schema: ParseRowsSchema,
-    system: kind === 'invoice' ? INVOICE_PROMPT : PHOTO_PROMPT,
+    system: systemPrompt,
     messages: [
       {
         role: 'user',
         content: [
-          {
-            type: 'text',
-            text: hints || (kind === 'invoice' ? 'Read this invoice.' : 'Read the stock in this photograph.'),
-          },
+          { type: 'text', text: userText },
           { type: 'image', image: data, mediaType: mimeType },
         ],
       },
@@ -867,27 +1002,16 @@ async function parseImage(body: any, model: any, kind: 'photo' | 'invoice'): Pro
 
 // ── Customers ────────────────────────────────────────────────────────────────
 
-async function mapCustomerColumns(body: any, model: any): Promise<ActionResult> {
+async function mapCustomerColumns(body: any): Promise<ActionResult> {
   const { columns, described } = describeColumns(body);
 
-  const { object, usage } = await generateObject({
-    model,
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
     schema: MapCustomerColumnsSchema,
     system: CUSTOMER_MAP_PROMPT,
     prompt: `Columns to identify:\n${described}`,
   });
 
-  /*
-   * Two filters, and the second one is the one that matters.
-   *
-   * A mapping for an index that was not offered is dropped — the same check the
-   * product mapper makes. And a field claimed twice is kept only for the first
-   * column that claimed it, because the prompt's "never map two columns to the
-   * same field" is an instruction, not a guarantee. Two columns mapped to `phone`
-   * would have the second silently win in `applyCustomerAiMapping`, which is how a
-   * customer ends up with their landline in place of the mobile the shop actually
-   * reaches them on.
-   */
   const claimedFields = new Set<string>();
 
   return {
@@ -906,14 +1030,14 @@ async function mapCustomerColumns(body: any, model: any): Promise<ActionResult> 
   };
 }
 
-async function parseCustomerText(body: any, model: any): Promise<ActionResult> {
+async function parseCustomerText(body: any): Promise<ActionResult> {
   const text = String(body?.text ?? '').slice(0, LIMITS.textChars).trim();
   if (!text) throw new Error('No text supplied.');
 
   const currency = String(body?.currency ?? '').slice(0, 8);
 
-  const { object, usage } = await generateObject({
-    model,
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
     schema: ParseCustomersSchema,
     system: CUSTOMER_TEXT_PROMPT,
     prompt: `${currency ? `The shop's currency symbol is ${currency}.\n\n` : ''}Text from the shop owner:\n\n${text}`,
@@ -922,17 +1046,10 @@ async function parseCustomerText(body: any, model: any): Promise<ActionResult> {
   return { data: { rows: object.rows ?? [], note: object.note ?? null }, usage };
 }
 
-async function parseCustomerImage(body: any, model: any): Promise<ActionResult> {
-  const { data, mimeType } = readImage(body);
+async function parseCustomerImage(body: any): Promise<ActionResult> {
+  const { data, mimeType, isPdf, filename } = readDocument(body);
 
   const currency = String(body?.currency ?? '').slice(0, 8);
-  /*
-   * Existing tags are offered the way existing categories are offered to the
-   * shelf-photo prompt, and for the same reason: a ledger page headed "wholesale"
-   * should join the shop's own `Wholesale` tag rather than found a second one that
-   * differs only in case. Every new spelling of a tag is a segment that silently
-   * stops matching, and nothing in the app would ever flag it.
-   */
   const knownTags: string[] = Array.isArray(body?.tags)
     ? body.tags.slice(0, 40).map((c: any) => String(c ?? '').slice(0, 60)).filter(Boolean)
     : [];
@@ -944,15 +1061,31 @@ async function parseCustomerImage(body: any, model: any): Promise<ActionResult> 
       : '',
   ].filter(Boolean).join('\n');
 
+  const userText = hints || 'Read the customer records on this page.';
+
+  if (hasOpenRouterKey()) {
+    const jsonInstruction = `${userText}\n\nReturn strictly valid JSON with NO markdown fences matching:\n{ "rows": [{ "name": string, "phone"?: string, "email"?: string, "code"?: string, "tags"?: string, "notes"?: string, "totalSpent"?: string, "loyaltyPoints"?: string }], "note"?: string | null }`;
+    const res = await callOpenRouterDocumentJson({
+      system: CUSTOMER_PHOTO_PROMPT,
+      prompt: jsonInstruction,
+      images: isPdf ? undefined : [{ base64: data, mimeType }],
+      pdf: isPdf ? { base64: data, filename } : undefined,
+      schema: ParseCustomersSchema,
+      maxTokens: 4096,
+    });
+    return { data: { rows: res.data.rows ?? [], note: res.data.note ?? null }, usage: res.usage };
+  }
+
+  const visionModel = getVisionModel();
   const { object, usage } = await generateObject({
-    model,
+    model: visionModel,
     schema: ParseCustomersSchema,
     system: CUSTOMER_PHOTO_PROMPT,
     messages: [
       {
         role: 'user',
         content: [
-          { type: 'text', text: hints || 'Read the customer records on this page.' },
+          { type: 'text', text: userText },
           { type: 'image', image: data, mediaType: mimeType },
         ],
       },
@@ -962,7 +1095,123 @@ async function parseCustomerImage(body: any, model: any): Promise<ActionResult> 
   return { data: { rows: object.rows ?? [], note: object.note ?? null }, usage };
 }
 
-async function matchProducts(body: any, model: any): Promise<ActionResult> {
+// ── Invoices & Sales / Receipts ──────────────────────────────────────────────
+
+async function mapSalesColumnsAction(body: any): Promise<ActionResult> {
+  const { columns, described } = describeColumns(body);
+  const mode = body?.mode === 'sale' ? 'sales receipts' : 'customer invoices';
+
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
+    schema: MapSalesColumnsSchema,
+    system: SALES_MAP_PROMPT,
+    prompt: `Target import type: ${mode}.\nColumns to identify:\n${described}`,
+  });
+
+  const claimedFields = new Set<string>();
+  return {
+    data: {
+      mappings: (object.mappings ?? [])
+        .filter((m) => columns.some((c) => c.index === m.index))
+        .map((m) => {
+          const field = m.field ?? null;
+          if (!field || claimedFields.has(field)) return { index: m.index, field: null };
+          claimedFields.add(field);
+          return { index: m.index, field };
+        }),
+    },
+    usage,
+  };
+}
+
+async function parseSalesTextAction(body: any): Promise<ActionResult> {
+  const text = String(body?.text ?? '').slice(0, LIMITS.textChars).trim();
+  if (!text) throw new Error('No text supplied.');
+
+  const currency = String(body?.currency ?? '').slice(0, 8);
+  const mode = body?.mode === 'sale' ? 'sales receipts' : 'customer invoices';
+
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
+    schema: ParseSalesSchema,
+    system: SALES_TEXT_PROMPT,
+    prompt: `Extracting ${mode}.${currency ? ` Store currency symbol: ${currency}.` : ''}\n\nSource text:\n\n${text}`,
+  });
+
+  return { data: { records: object.records ?? [], note: object.note ?? null }, usage };
+}
+
+async function parseSalesDocumentAction(body: any): Promise<ActionResult> {
+  const { data, mimeType, isPdf, filename } = readDocument(body);
+  const currency = String(body?.currency ?? '').slice(0, 8);
+  const mode = body?.mode === 'sale' ? 'sales receipts' : 'customer invoices';
+
+  const userText = [
+    `Extract all ${mode} from this uploaded ${isPdf ? 'PDF document' : 'image'}.`,
+    currency ? `The shop's currency symbol is ${currency}.` : '',
+    `Return strictly valid JSON with NO markdown fences matching:
+{
+  "records": [
+    {
+      "reference": "INV-001",
+      "date": "2026-08-15",
+      "customerName": "Buyer Name",
+      "customerPhone": "08031234567",
+      "customerEmail": "",
+      "paymentMethod": "${body?.mode === 'sale' ? 'Cash' : 'Invoice'}",
+      "status": "${body?.mode === 'sale' ? 'paid' : 'unpaid'}",
+      "subtotal": "25000",
+      "tax": "0",
+      "discount": "0",
+      "total": "25000",
+      "notes": "",
+      "items": [
+        { "name": "Item Name", "quantity": "2", "unitPrice": "12500", "lineTotal": "25000" }
+      ]
+    }
+  ],
+  "note": null
+}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (hasOpenRouterKey()) {
+    const res = await callOpenRouterDocumentJson({
+      system: SALES_DOCUMENT_PROMPT,
+      prompt: userText,
+      images: isPdf ? undefined : [{ base64: data, mimeType }],
+      pdf: isPdf ? { base64: data, filename } : undefined,
+      schema: ParseSalesSchema,
+      maxTokens: 4096,
+    });
+    return { data: { records: res.data.records ?? [], note: res.data.note ?? null }, usage: res.usage };
+  }
+
+  if (isPdf) {
+    throw new Error('PDF invoice extraction requires OPENROUTER_API_KEY to be configured on the server.');
+  }
+
+  const visionModel = getVisionModel();
+  const { object, usage } = await generateObject({
+    model: visionModel,
+    schema: ParseSalesSchema,
+    system: SALES_DOCUMENT_PROMPT,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: userText },
+          { type: 'image', image: data, mediaType: mimeType },
+        ],
+      },
+    ],
+  });
+
+  return { data: { records: object.records ?? [], note: object.note ?? null }, usage };
+}
+
+async function matchProducts(body: any): Promise<ActionResult> {
   const items = (Array.isArray(body?.items) ? body.items : [])
     .slice(0, LIMITS.matchItems)
     .map((item: any) => ({
@@ -990,16 +1239,13 @@ async function matchProducts(body: any, model: any): Promise<ActionResult> {
     )
     .join('\n\n');
 
-  const { object, usage } = await generateObject({
-    model,
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
     schema: MatchSchema,
     system: MATCH_PROMPT,
     prompt: described,
   });
 
-  // A verdict naming an id that was not offered for that key is dropped, not
-  // trusted. The client re-checks this too; both layers matter, because this is
-  // the one response that could otherwise merge a row into an unrelated product.
   const allowed = new Map<string, Set<string>>(
     items.map((item: any) => [item.key, new Set(item.candidates.map((c: any) => c.productId))]),
   );
@@ -1017,7 +1263,7 @@ async function matchProducts(body: any, model: any): Promise<ActionResult> {
   };
 }
 
-async function bulkOp(body: any, model: any): Promise<ActionResult> {
+async function bulkOp(body: any): Promise<ActionResult> {
   const instruction = String(body?.instruction ?? '').slice(0, LIMITS.instructionChars).trim();
   if (!instruction) throw new Error('No instruction supplied.');
 
@@ -1035,8 +1281,8 @@ async function bulkOp(body: any, model: any): Promise<ActionResult> {
       : 'The owner has no products selected, so "these" cannot mean a selection.',
   ].filter(Boolean).join('\n');
 
-  const { object, usage } = await generateObject({
-    model,
+  const { object, usage } = await generateObjectWithCascade({
+    task: 'fast-json',
     schema: BulkOpSchema,
     system: BULK_PROMPT,
     prompt: `${context}\n\nInstruction: ${instruction}`,

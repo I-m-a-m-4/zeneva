@@ -54,6 +54,7 @@ import {
 } from '@/lib/import/customers';
 import { readSpreadsheet, SpreadsheetError } from '@/lib/import/spreadsheet';
 import { parseTabular } from '@/lib/import/tabular';
+import { prepareDocumentForAi } from '@/lib/import/document-prep';
 import {
   aiMapCustomerColumns,
   aiParseCustomerText,
@@ -321,9 +322,9 @@ export function useCustomerImport(onFinished: () => void) {
       setStage('reading');
       setBusy('Reading the page…');
       try {
-        const base64 = await fileToBase64(file);
-        const result = await aiParseCustomerImage(base64, {
-          mimeType: file.type,
+        const prepared = await prepareDocumentForAi(file);
+        const result = await aiParseCustomerImage(prepared.base64, {
+          mimeType: prepared.mimeType,
           currency: currencySymbol,
           tags: existingTags,
         });
