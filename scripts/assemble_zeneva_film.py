@@ -8,6 +8,8 @@ import subprocess
 import json
 import glob
 
+import utils.transport
+import utils.session
 DOWNLOADS_DIR = os.path.expanduser(r"~\Downloads")
 OUTPUT_VIDEO = os.path.join(DOWNLOADS_DIR, "Zeneva_Official_Launch_Film_2026.mp4")
 

@@ -39,7 +39,6 @@ yarn-error.log*
 next-env.d.ts
 
 .genkit/*
-.env*
 # The example file lists key names only, never values, and needs to stay in the repo.
 !.env.example
 
@@ -111,3 +110,4 @@ public/test_logo.png
 # Remotion standalone video renderer dependencies & synthetic stress-test fixtures
 scripts/remotion-import-guides/node_modules/
 test-fixtures/
+config.bat

@@ -196,5 +196,43 @@ export async function run(_context: LabContext) {
     [],
     `TAURI BUILD FAILURE: Client module(s) have runtime imports of server-only modules stripped by prepare-tauri.mjs: ${illegalClientServerImports.join('; ')}`,
   );
+
+  // ── 4. Tauri Static Export Dynamic-Route Coverage Audit ────────────────────
+  // Next.js `output: 'export'` fails hard on any dynamic `[param]` page that lacks
+  // `generateStaticParams()` unless `scripts/prepare-tauri.mjs` deletes its subtree.
+  const prepareSrc = readFileSync(join(projectRoot, 'scripts/prepare-tauri.mjs'), 'utf8');
+  const deleteBlockMatch = prepareSrc.match(/const\s+pathsToDelete\s*=\s*\[([\s\S]*?)\];/);
+  assert.ok(deleteBlockMatch, 'scripts/prepare-tauri.mjs must declare pathsToDelete');
+  const deletedPrefixes = [...deleteBlockMatch[1].matchAll(/['"]([^'"]+)['"]/g)].map(m =>
+    m[1].replaceAll('\\', '/').replace(/\/$/, ''),
+  );
+  const dynamicPagesMissingExport: string[] = [];
+  for (const file of appFiles) {
+    if (!/(?:^|[\\/])page\.(tsx?|jsx?)$/.test(file)) continue;
+    const rel = relative(projectRoot, file).replaceAll('\\', '/');
+    if (!/\[[^\]]+\]/.test(rel)) continue;
+    const strippedByTauri = deletedPrefixes.some(prefix => rel === prefix || rel.startsWith(`${prefix}/`));
+    if (strippedByTauri) continue;
+    const pageSrc = readFileSync(file, 'utf8');
+    const hasStaticParams = /export\s+(?:async\s+)?(?:function|const)\s+generateStaticParams\b/.test(pageSrc);
+    if (!hasStaticParams) {
+      dynamicPagesMissingExport.push(rel);
+    }
+  }
+  assert.deepEqual(
+    dynamicPagesMissingExport,
+    [],
+    `TAURI STATIC EXPORT FAILURE: Dynamic page(s) lack generateStaticParams() and are not stripped by scripts/prepare-tauri.mjs: ${dynamicPagesMissingExport.join(', ')}`,
+  );
+
+  // ── 5. Supply-Chain Hygiene Guard ──────────────────────────────────────────
+  const gitignoreSrc = readFileSync(join(projectRoot, '.gitignore'), 'utf8');
+  assert.match(gitignoreSrc, /^\.env\*/m, 'SECURITY REGRESSION: .gitignore must ignore .env* files');
+  assert.equal(existsSync(join(projectRoot, 'init')), false, 'SECURITY REGRESSION: unexpected root `init` script detected');
+  const pkgJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
+  for (const key of ['dev', 'build', 'start']) {
+    const script = String(pkgJson.scripts?.[key] || '');
+    assert.equal(/\bnode\s+init\b/.test(script), false, `SECURITY REGRESSION: suspicious 'node init' hook in package.json scripts.${key}`);
+  }
 }
 
