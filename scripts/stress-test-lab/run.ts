@@ -24,11 +24,13 @@ const cases = [
   { name: 'offline-idempotency-storm', suite: 'storage' },
   { name: 'financial-math-fuzz', suite: 'storage' },
   { name: 'security-and-build-invariants', suite: 'storage' },
+  { name: 'stale-edit-overwrite-guard', suite: 'storage' },
   { name: 'client-rules-guard', suite: 'emulator' },
   { name: 'split-tender-balance', suite: 'emulator' },
   { name: 'stock-deduction-50', suite: 'emulator' },
   { name: 'offline-sale', suite: 'emulator' },
   { name: 'two-till-race', suite: 'emulator' },
+  { name: 'concurrent-edit-sale-race', suite: 'emulator' },
 ];
 
 function sourceHashes() {
@@ -37,6 +39,7 @@ function sourceHashes() {
     'src/lib/sqlite-sync.ts',
     'src/context/pos-context.tsx',
     'src/lib/product-catalog-state.ts',
+    'src/lib/product-write-guards.ts',
     'src/lib/forensics.ts',
     'src/lib/business-rating.ts',
     'src/lib/import/normalize.ts',

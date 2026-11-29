@@ -234,5 +234,20 @@ export async function run(_context: LabContext) {
     const script = String(pkgJson.scripts?.[key] || '');
     assert.equal(/\bnode\s+init\b/.test(script), false, `SECURITY REGRESSION: suspicious 'node init' hook in package.json scripts.${key}`);
   }
+
+  // ── 6. Sidebar Role & Impersonation Cache Isolation Guard ──────────────────
+  // A loaded `currentUserProfile` with `permissions: undefined` (standard admin owner)
+  // must NEVER fall back to `cachedOfflineRole?.permissions` from localStorage, and
+  // impersonating another user must never write into the super-admin's sidebar cache.
+  const appLayoutSrc = readFileSync(join(projectRoot, 'src/app/(app)/layout.tsx'), 'utf8');
+  assert.equal(
+    /currentUserProfile\?\.permissions\s*\|\|\s*cachedOfflineRole\?\.permissions/.test(appLayoutSrc),
+    false,
+    'RBAC REGRESSION: layout.tsx must not fall back to cachedOfflineRole.permissions when currentUserProfile is loaded (causes impersonation sidebar link loss).',
+  );
+  assert.ok(
+    /!sidebarRoleStorageKey \|\| !currentUserProfile\?\.role \|\| isImpersonating/.test(appLayoutSrc),
+    'RBAC REGRESSION: layout.tsx must skip writing zeneva_sidebar_role cache while isImpersonating is true.',
+  );
 }
 

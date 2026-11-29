@@ -45,6 +45,13 @@ import {
   sendLifecycleActionEmail,
 } from '@/lib/server/gtm-lifecycle';
 import {
+  generatePersonalizedRescuePack,
+  dispatchMerchantRescue,
+  runAutopilotMerchantRescue,
+  evaluateRescueEligibility,
+  markMerchantWhatsAppRescueStatus,
+} from '@/lib/server/merchant-rescue-engine';
+import {
   getSavedCompetitorIntel,
   scanCompetitorIntelligence,
   generateAccountResearchBrief,
@@ -6097,7 +6104,7 @@ Return ONLY valid JSON matching this exact structure:
 
     // 14.12 SEND STAGE 02–05 LIFECYCLE EMAIL (CONCIERGE, PQL UPGRADE, PAYMENT RECOVERY, CHURN RESCUE, UPSELL, REFERRAL)
     if (action === 'send_lifecycle_action_email') {
-      const { stage, businessId, email, businessName, ownerName, statsSummary, referralCode } = body;
+      const { stage, businessId, email, businessName, ownerName, statsSummary, referralCode, country, currency } = body;
       if (!stage || !email || !businessName) {
         return NextResponse.json({ error: 'stage, email, and businessName are required' }, { status: 400 });
       }
@@ -6109,12 +6116,112 @@ Return ONLY valid JSON matching this exact structure:
         ownerName,
         statsSummary,
         referralCode,
+        country,
+        currency,
       });
       if (!res.success) {
         return NextResponse.json({ error: res.error || 'Failed to send lifecycle email' }, { status: 500 });
       }
       await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.lifecycle);
       return NextResponse.json({ success: true });
+    }
+
+    // 14.12B PREVIEW HYPER-PERSONALIZED MULTILINGUAL MERCHANT DROP-OFF RESCUE (EMAIL + WHATSAPP)
+    if (action === 'preview_merchant_rescue') {
+      const { businessId, touchNumber } = body;
+      if (!businessId) {
+        return NextResponse.json({ error: 'businessId is required' }, { status: 400 });
+      }
+      const snapshot = await getFullLifecycleSnapshot(false);
+      const merchant = snapshot.activation.find((m) => m.businessId === String(businessId));
+      if (!merchant) {
+        return NextResponse.json({ error: 'Merchant not found in recent 30d activation cohort' }, { status: 404 });
+      }
+      const resolvedTouch: 1 | 2 = touchNumber === 2 || touchNumber === 1 ? touchNumber : merchant.rescueTouchCount >= 1 ? 2 : 1;
+      const pack = await generatePersonalizedRescuePack(merchant, { touchNumber: resolvedTouch });
+      const eligibility = evaluateRescueEligibility(merchant);
+      return NextResponse.json({ success: true, merchant, pack, eligibility });
+    }
+
+    // 14.12C DISPATCH HYPER-PERSONALIZED MERCHANT RESCUE EMAIL + QUEUE LOCALIZED WHATSAPP DRAFT
+    if (action === 'send_merchant_rescue') {
+      const {
+        businessId,
+        touchNumber,
+        sendEmailNow,
+        queueWhatsApp,
+        customSubject,
+        customEmailText,
+        customWhatsAppMessage,
+      } = body;
+      if (!businessId) {
+        return NextResponse.json({ error: 'businessId is required' }, { status: 400 });
+      }
+      const snapshot = await getFullLifecycleSnapshot(false);
+      const merchant = snapshot.activation.find((m) => m.businessId === String(businessId));
+      if (!merchant) {
+        return NextResponse.json({ error: 'Merchant not found in recent 30d activation cohort' }, { status: 404 });
+      }
+      const res = await dispatchMerchantRescue(merchant, {
+        touchNumber: touchNumber === 2 ? 2 : touchNumber === 1 ? 1 : undefined,
+        sendEmailNow: sendEmailNow !== false,
+        queueWhatsApp: queueWhatsApp !== false,
+        customSubject: customSubject ? String(customSubject) : undefined,
+        customEmailText: customEmailText ? String(customEmailText) : undefined,
+        customWhatsAppMessage: customWhatsAppMessage ? String(customWhatsAppMessage) : undefined,
+        trigger: 'manual',
+      });
+      if (!res.success) {
+        return NextResponse.json(
+          { error: res.error || res.skippedReason || 'Failed to dispatch rescue' },
+          { status: res.skippedReason ? 409 : 500 },
+        );
+      }
+      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.lifecycle);
+      return NextResponse.json(res);
+    }
+
+    // 14.12D RUN AUTOPILOT MERCHANT DROP-OFF RESCUE PASS ON DEMAND (SAME ENGINE AS DAILY VERCEL CRON)
+    if (action === 'run_merchant_rescue_autopilot') {
+      const maxSends = Math.max(1, Math.min(25, Number(body.maxSends || 12)));
+      const dryRun = Boolean(body.dryRun);
+      const run = await runAutopilotMerchantRescue({
+        maxSends,
+        dryRun,
+        trigger: 'manual',
+        timeBudgetMs: 44_000,
+      });
+      if (!dryRun && (run.sent > 0 || run.whatsappQueued > 0)) {
+        await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.lifecycle);
+      }
+      return NextResponse.json({ success: true, run });
+    }
+
+    // 14.12E SEND LOCALIZED MERCHANT RESCUE WHATSAPP VIA USB ANDROID ADB (OR MARK SENT AFTER WA.ME)
+    if (action === 'send_merchant_rescue_whatsapp_adb') {
+      const { businessId, phone, message, mode, country, markOnly } = body;
+      if (!businessId) {
+        return NextResponse.json({ error: 'businessId is required' }, { status: 400 });
+      }
+      if (markOnly) {
+        await markMerchantWhatsAppRescueStatus(String(businessId), 'sent', 'Sent manually via wa.me');
+        await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.lifecycle);
+        return NextResponse.json({ success: true, status: 'sent' });
+      }
+      if (!phone || !message) {
+        return NextResponse.json({ error: 'phone and message are required' }, { status: 400 });
+      }
+      const adbRes = await dispatchWhatsAppViaAdb({
+        phone: String(phone),
+        message: String(message),
+        mode: mode === 'stage_on_phone' ? 'stage_on_phone' : 'auto_send',
+        location: country ? String(country) : undefined,
+      });
+      if (adbRes.ok && (adbRes.status === 'sent' || adbRes.status === 'staged_on_phone')) {
+        await markMerchantWhatsAppRescueStatus(String(businessId), 'sent', adbRes.reason);
+        await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.lifecycle);
+      }
+      return NextResponse.json({ success: adbRes.ok, ...adbRes });
     }
 
     // 14.13 COMPETITOR INTELLIGENCE (NEGATIVE REVIEWS, PRICING MONITOR & SWITCHABLE CUSTOMERS — 6-HOUR UPSTASH REDIS CACHE)

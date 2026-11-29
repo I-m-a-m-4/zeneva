@@ -98,17 +98,30 @@ export default function BulkEditDialog({
           if (updatedValues) {
             const hasStockChange = updatedValues.stock !== product.stock;
             const hasPriceChange = updatedValues.price !== product.price;
-            if (hasStockChange || hasPriceChange) {
+            // Send ONLY price via update-product if price changed — never include stale stock.
+            if (hasPriceChange) {
               addToQueue({
                 type: 'update-product',
                 payload: {
                   productId: product.id,
                   values: {
-                    stock: updatedValues.stock,
                     price: updatedValues.price,
                   }
                 }
-              }, `Bulk edit: ${product.name}`);
+              }, `Bulk price edit: ${product.name}`);
+            }
+            // Send stock changes via atomic relative `adjust-stock` (`increment(delta)`)
+            // so concurrent cashier sales are never clobbered by a cached stock count.
+            if (hasStockChange) {
+              const delta = updatedValues.stock - (product.stock || 0);
+              addToQueue({
+                type: 'adjust-stock',
+                payload: {
+                  productId: product.id,
+                  productName: product.name,
+                  delta,
+                }
+              }, `Bulk stock edit: ${product.name} (${delta > 0 ? '+' : ''}${delta})`);
             }
           }
         }

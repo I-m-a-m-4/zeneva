@@ -52,6 +52,10 @@ import {
   type RefusalProbe,
 } from '@/lib/product-catalog-state';
 import {
+  applyQueuedProductActions,
+  resolveQueuedProductUpdate,
+} from '@/lib/product-write-guards';
+import {
   normalizeName,
   normalizePhone,
   normalizeCode,
@@ -431,6 +435,7 @@ function rejectionTitle(actionType: string): string {
     case 'delete-product': return 'Product not deleted';
     case 'add-product': return 'Product not saved';
     case 'update-product':
+    case 'adjust-stock':
     case 'bulk-update-products': return 'Changes not saved';
     case 'add-customer': return 'Customer not saved';
     case 'update-customer': return 'Customer not updated';
@@ -445,6 +450,7 @@ function rejectionBody(actionType: string): string {
     case 'delete-product': return 'The server would not accept this deletion, so the product is still in your inventory.';
     case 'add-product': return 'The server would not accept this product, so it has not been added.';
     case 'update-product':
+    case 'adjust-stock':
     case 'bulk-update-products': return 'The server would not accept these changes, so the product is unchanged.';
     case 'add-customer': return 'The server would not accept this customer, so they have not been added.';
     case 'update-customer': return 'The server would not accept these changes, so the customer is unchanged.';
@@ -1284,20 +1290,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     const byId = new Map<string, Product>();
     (initialProducts || []).forEach(p => byId.set(p.id, p));
     syncedProducts.forEach(p => byId.set(p.id, { ...(byId.get(p.id) || {}), ...p }));
-    let merged = Array.from(byId.values());
-    const deletedIds = new Set(queuedActions.filter(a => a.type === 'delete-product').flatMap(a => a.payload.productIds));
-    if (deletedIds.size > 0) merged = merged.filter(p => !deletedIds.has(p.id));
-    queuedActions.forEach(action => {
-      if (action.type === 'update-product') { const idx = merged.findIndex(p => p.id === action.payload.productId); if (idx !== -1) merged[idx] = { ...merged[idx], ...action.payload.values }; }
-      else if (action.type === 'bulk-update-products') { action.payload.productIds.forEach((id: string) => { const idx = merged.findIndex(p => p.id === id); if (idx !== -1) merged[idx] = { ...merged[idx], ...action.payload.values }; }); }
-      else if (action.type === 'add-product') { if (!merged.find(p => p.id === action.payload.id)) merged.push({ ...action.payload, isOptimistic: true }); }
-      else if (action.type === 'complete-sale') {
-        if (action.payload.receiptData?.stockDeducted !== false) {
-          const items = action.payload.receiptData?.items || action.payload.items;
-          if (Array.isArray(items)) items.forEach((item: any) => { const idx = merged.findIndex(p => p.id === item.productId); if (idx !== -1) merged[idx] = { ...merged[idx], stock: (merged[idx].stock || 0) - item.quantity }; });
-        }
-      }
-    });
+    const merged = applyQueuedProductActions(Array.from(byId.values()), queuedActions);
     /*
      * Newest first — through `safeToDate`, which is the only thing here that
      * reads all four shapes `createdAt` arrives in.
@@ -2083,7 +2076,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         const inFlightIds = new Set<string>(
           queuedActionsRef.current.flatMap(a => {
             if (a.type === 'add-product') return [a.payload?.id].filter(Boolean) as string[];
-            if (a.type === 'update-product') return [a.payload?.productId].filter(Boolean) as string[];
+            if (a.type === 'update-product' || a.type === 'adjust-stock') return [a.payload?.productId].filter(Boolean) as string[];
             if (a.type === 'bulk-update-products' || a.type === 'delete-product') return (a.payload?.productIds || []) as string[];
             return [];
           })
@@ -3129,36 +3122,68 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 };
                 break;
               case 'update-product': {
-                batch.update(doc(firestore, 'products', action.payload.productId), { ...action.payload.values, updatedAt: serverTimestamp() });
+                const targetId = action.payload.productId;
+                const values = action.payload.values || {};
+                const hasStockField = values.stock !== undefined;
 
-                // Automatic Stock Ledger Integrity:
-                // If this update alters stock and no separate add-inventory-transaction was queued in the batch,
-                // auto-record a stock movement so the product's history and balance never desync.
-                if (action.payload.values?.stock !== undefined && !action.payload.skipAutoStockLog) {
-                  const targetId = action.payload.productId;
+                if (hasStockField) {
+                  /*
+                   * Live-server transaction guard whenever `update-product` carries an
+                   * absolute `stock` count (Stock Take, imports, or legacy queued writes):
+                   * 1. Reads the LIVE Firestore product before writing so the ledger row
+                   *    records the real `previousStock` and `diff` instead of comparing
+                   *    against a stale device cache (which silently dropped ledger rows
+                   *    when `cachedStock === values.stock` and created unlogged drift).
+                   * 2. Guards against stale multi-field full-form replays (e.g. an older
+                   *    offline Edit Product save flushing hours later after another device
+                   *    already updated price/stock): drops untouched stale `stock` if the
+                   *    server doc was modified after this action was queued.
+                   */
+                  const actionCreatedMs = Number((action as any).timestamp || 0);
                   const hasExplicitTx = queuedActionsRef.current.some(a => {
                     const aType = (a as any).action?.type || (a as any).type;
                     const aPayload = (a as any).action?.payload || (a as any).payload;
                     return aType === 'add-inventory-transaction' && aPayload?.productId === targetId;
                   });
+                  let finalAppliedValues: Record<string, any> = { ...values };
+                  let appliedStock: number | undefined = undefined;
 
-                  if (!hasExplicitTx) {
-                    const currentProd = syncedProductsRef.current.find(p => p.id === targetId);
-                    const oldStock = Number(currentProd?.stock) || 0;
-                    const newStock = Number(action.payload.values.stock) || 0;
-                    const diff = newStock - oldStock;
-                    if (diff !== 0) {
-                      // Deterministic id: a retried queue entry must overwrite
-                      // its own ledger row instead of appending a second copy.
-                      const invTransRef = doc(firestore, 'inventory_transactions', `inv_auto_${action.id}`);
-                      batch.set(invTransRef, {
+                  await runTransaction(firestore, async (transaction) => {
+                    const productRef = doc(firestore, 'products', targetId);
+                    const invTransRef = doc(firestore, 'inventory_transactions', `inv_auto_${action.id}`);
+
+                    // Firestore requires ALL reads before ANY writes in a transaction.
+                    const productSnap = await transaction.get(productRef);
+                    if (!productSnap.exists()) return;
+                    const invSnap = !action.payload.skipAutoStockLog && !hasExplicitTx
+                      ? await transaction.get(invTransRef)
+                      : null;
+
+                    const serverData = productSnap.data();
+                    const resolution = resolveQueuedProductUpdate({
+                      actionValues: values,
+                      actionTimestampMs: actionCreatedMs,
+                      serverProduct: serverData,
+                      forceAbsoluteStock: Boolean(action.payload.forceAbsoluteStock),
+                    });
+
+                    finalAppliedValues = resolution.fieldsToWrite;
+                    appliedStock = resolution.appliedStock;
+
+                    if (Object.keys(resolution.fieldsToWrite).length > 0) {
+                      transaction.update(productRef, { ...resolution.fieldsToWrite, updatedAt: serverTimestamp() });
+                    }
+
+                    if (invSnap && !invSnap.exists() && resolution.ledgerDiff !== 0 && resolution.appliedStock !== undefined) {
+                      const diff = resolution.ledgerDiff;
+                      transaction.set(invTransRef, {
                         businessId,
                         productId: targetId,
-                        productName: currentProd?.name || 'Product',
+                        productName: serverData.name || 'Product',
                         type: diff > 0 ? 'in' : 'out',
                         quantity: Math.abs(diff),
-                        previousStock: oldStock,
-                        closingStock: newStock,
+                        previousStock: resolution.liveStock,
+                        closingStock: resolution.appliedStock,
                         date: serverTimestamp(),
                         recordedAt: serverTimestamp(),
                         notes: action.description || (diff > 0 ? `Stock restocked (+${diff})` : `Stock reduced (${diff})`),
@@ -3166,19 +3191,31 @@ export function POSProvider({ children }: { children: ReactNode }) {
                         createdBy: effectiveProfile?.name || currentUserProfile?.name || 'System'
                       });
                     }
-                  }
-                }
+                  });
 
-                applyLocal = () => {
-                  setSyncedProducts(prev => prev.map(p => p.id === action.payload.productId ? { ...p, ...action.payload.values } : p));
-                  if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
-                    // Through the ref, not the captured `syncedProducts`: the mirror
-                    // write merges the queued values onto the row it finds, so a
-                    // stale row would write stale sibling fields back to disk.
-                    const current = syncedProductsRef.current.find(p => p.id === action.payload.productId);
-                    if (current) syncProductToOffline(businessId, { ...current, ...action.payload.values });
-                  }
-                };
+                  applyLocal = () => {
+                    const patch = { ...finalAppliedValues, ...(appliedStock !== undefined ? { stock: appliedStock } : {}) };
+                    if (Object.keys(patch).length === 0) return;
+                    setSyncedProducts(prev => prev.map(p => p.id === targetId ? { ...p, ...patch } : p));
+                    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                      const current = syncedProductsRef.current.find(p => p.id === targetId);
+                      if (current) syncProductToOffline(businessId, { ...current, ...patch });
+                    }
+                  };
+                } else {
+                  batch.update(doc(firestore, 'products', targetId), { ...values, updatedAt: serverTimestamp() });
+
+                  applyLocal = () => {
+                    setSyncedProducts(prev => prev.map(p => p.id === targetId ? { ...p, ...values } : p));
+                    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                      // Through the ref, not the captured `syncedProducts`: the mirror
+                      // write merges the queued values onto the row it finds, so a
+                      // stale row would write stale sibling fields back to disk.
+                      const current = syncedProductsRef.current.find(p => p.id === targetId);
+                      if (current) syncProductToOffline(businessId, { ...current, ...values });
+                    }
+                  };
+                }
                 break;
               }
               case 'adjust-stock': {
@@ -3241,12 +3278,23 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     createdBy: effectiveProfile?.name || currentUserProfile?.name || 'System'
                   });
 
+                  const actorName = effectiveProfile?.name || currentUserProfile?.name || 'System';
+                  const actorId = effectiveProfile?.id || user?.uid || '';
                   transaction.set(doc(firestore, 'businessInstances', businessId, 'auditLogs', `audit_${action.id}`), {
+                    businessId,
+                    userId: actorId,
+                    userName: actorName,
+                    actorId,
+                    actorName,
+                    userEmail: effectiveProfile?.email || currentUserProfile?.email || '',
+                    userRole: effectiveProfile?.role || currentUserProfile?.role || '',
                     action: 'product.stock_adjustment',
                     entityType: 'Product',
                     entityId: productId,
                     entityName: productName,
                     details: {
+                      entityName: productName,
+                      ...(liveStock !== undefined ? { oldStock: liveStock, newStock: liveStock + delta } : {}),
                       adjustment: delta,
                       reason: action.description || `Stock adjustment (${delta > 0 ? '+' : ''}${delta})`
                     },

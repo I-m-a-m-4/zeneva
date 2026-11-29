@@ -18,6 +18,7 @@ import type { Product, UserProfile } from '@/types';
 import { usePOS } from '@/context/pos-context';
 import { useI18n } from '@/context/i18n-context';
 import { getIndustryConfig } from '@/lib/industry';
+import { diffChangedProductFields } from '@/lib/product-write-guards';
 
 interface QuickEditDialogProps {
   product: Product | null;
@@ -100,17 +101,24 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
       const dataToUpdate: any = {};
 
       if (canManageProduct) {
-        dataToUpdate.price = values.price;
-        dataToUpdate.costPrice = values.costPrice;
-        dataToUpdate.material = values.material;
-        dataToUpdate.variantValue = values.variantValue;
-        dataToUpdate.baseUnit = values.baseUnit;
-        dataToUpdate.dosage = values.dosage;
-        dataToUpdate.manufacturer = values.manufacturer;
-        dataToUpdate.weightVolume = values.weightVolume;
-        dataToUpdate.brand = values.brand;
-        dataToUpdate.packaging = values.packaging;
-        dataToUpdate.spiceLevel = values.spiceLevel;
+        // Only send fields the user actually modified so a queued quick-edit
+        // can never clobber concurrent edits made on another device.
+        Object.assign(
+          dataToUpdate,
+          diffChangedProductFields(product as any, {
+            price: values.price,
+            costPrice: values.costPrice,
+            material: values.material,
+            variantValue: values.variantValue,
+            baseUnit: values.baseUnit,
+            dosage: values.dosage,
+            manufacturer: values.manufacturer,
+            weightVolume: values.weightVolume,
+            brand: values.brand,
+            packaging: values.packaging,
+            spiceLevel: values.spiceLevel,
+          }),
+        );
 
         /*
          * Price and cost changes, recorded as a before/after pair.
@@ -154,13 +162,15 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
         }
       }
 
-      addToQueue({
-        type: 'update-product',
-        payload: {
-          productId: product.id,
-          values: dataToUpdate
-        }
-      }, `Quick edit for ${product.name}`);
+      if (Object.keys(dataToUpdate).length > 0) {
+        addToQueue({
+          type: 'update-product',
+          payload: {
+            productId: product.id,
+            values: dataToUpdate
+          }
+        }, `Quick edit for ${product.name}`);
+      }
 
       toast({
         variant: 'success',

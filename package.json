@@ -1,6 +1,6 @@
 {
   "name": "nextn",
-  "version": "3.5.13",
+  "version": "3.5.14",
   "private": true,
   "scripts": {
     "predev": "node scripts/clean-sw.mjs",
@@ -28,6 +28,7 @@
     "trailer:assets": "node scripts/record/store.mjs",
     "test:customer-health": "tsx scripts/check-customer-health.ts",
     "test:gtm": "tsx scripts/test-gtm.ts",
+    "test:merchant-rescue": "tsx scripts/check-merchant-rescue.ts",
     "test:outreach": "tsx scripts/test-outreach-writer.ts",
     "test:customer-import": "tsx scripts/check-customer-import.ts",
     "test:sales-import": "tsx scripts/check-sales-import.ts",

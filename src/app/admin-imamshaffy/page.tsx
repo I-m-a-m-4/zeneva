@@ -16,6 +16,7 @@ import IndustryDiversityCard, { formatIndustryName } from '@/components/admin/ch
 import OperationsAdoptionPanel from '@/components/admin/charts/OperationsAdoptionPanel';
 import UserActivityDotPlot from '@/components/admin/charts/UserActivityDotPlot';
 import ReferralAnalyticsTab from '@/components/admin/referrals/ReferralAnalyticsTab';
+import PlatformProofCards from '@/components/admin/platform-proof-cards';
 import { AdminCatalogTab } from './components/admin-catalog-tab';
 import {
     Card,
@@ -896,7 +897,7 @@ function BusinessDetailDialog({ open, onOpenChange, title, description, business
                                         <TableCell className="font-medium max-w-[160px] truncate" title={b.name}>{b.name}</TableCell>
                                         <TableCell className="max-w-[120px] truncate" title={businessOwners[b.id]}>{businessOwners[b.id]}</TableCell>
                                         <TableCell><Badge variant="secondary" className="capitalize">{b.accessLevel === 'lifetime' ? 'Lifetime' : b.plan || 'starter'}</Badge></TableCell>
-                                        <TableCell>{b.trialExpiresAt ? format(b.trialExpiresAt.toDate(), 'PPP') : 'N/A'}</TableCell>
+                                        <TableCell>{(() => { const d = toDate(b.trialExpiresAt); return d ? format(d, 'PPP') : 'N/A'; })()}</TableCell>
                                     </TableRow>
                                 ))}
                             </TableBody>
@@ -2493,24 +2494,33 @@ function BusinessIntelDialog({
     const estimatedStorageMB = ((productsWithImages.length * 200) / 1024).toFixed(1);
 
     const uploadPattern = useMemo(() => {
-        const sorted = [...businessProducts]
-            .filter(p => p.createdAt)
-            .sort((a, b) => {
-                const ta = a.createdAt?.toDate ? a.createdAt.toDate().getTime() : 0;
-                const tb = b.createdAt?.toDate ? b.createdAt.toDate().getTime() : 0;
-                return ta - tb;
-            });
-        if (sorted.length < 2) return { type: 'manual', batches: [] as any[], avgGapMins: 0, maxGapMins: 0, minGapMins: 0 };
+        const timedProducts = businessProducts
+            .map(p => ({ product: p, createdAtDate: toDate(p.createdAt) }))
+            .filter((entry): entry is { product: Product; createdAtDate: Date } =>
+                entry.createdAtDate !== null && entry.createdAtDate.getTime() > 0
+            )
+            .sort((a, b) => a.createdAtDate.getTime() - b.createdAtDate.getTime());
+
+        if (timedProducts.length < 2) {
+            return {
+                type: 'manual' as const,
+                batches: [] as { start: Date; count: number; gapMinutes: number | null }[],
+                avgGapMins: 0,
+                maxGapMins: 0,
+                minGapMins: 0,
+                validTimedCount: timedProducts.length,
+            };
+        }
 
         const gaps: number[] = [];
         const batches: { start: Date; count: number; gapMinutes: number | null }[] = [];
-        let currentBatchStart = sorted[0].createdAt.toDate ? sorted[0].createdAt.toDate() : new Date(sorted[0].createdAt);
+        let currentBatchStart = timedProducts[0].createdAtDate;
         let currentBatchCount = 1;
 
-        for (let i = 1; i < sorted.length; i++) {
-            const prev = sorted[i - 1].createdAt?.toDate ? sorted[i - 1].createdAt.toDate() : new Date(sorted[i - 1].createdAt || 0);
-            const curr = sorted[i].createdAt?.toDate ? sorted[i].createdAt.toDate() : new Date(sorted[i].createdAt || 0);
-            const diffMins = (curr.getTime() - prev.getTime()) / 60000;
+        for (let i = 1; i < timedProducts.length; i++) {
+            const prev = timedProducts[i - 1].createdAtDate;
+            const curr = timedProducts[i].createdAtDate;
+            const diffMins = Math.max(0, (curr.getTime() - prev.getTime()) / 60000);
             gaps.push(diffMins);
             if (diffMins < 5) {
                 currentBatchCount++;
@@ -2527,7 +2537,14 @@ function BusinessIntelDialog({
         const minGapMins = gaps.length > 0 ? Math.min(...gaps) : 0;
         const bulkGaps = gaps.filter(g => g < 2).length;
         const isBulk = gaps.length > 0 && (bulkGaps / gaps.length) > 0.6;
-        return { type: isBulk ? 'bulk' : 'manual', batches, avgGapMins, maxGapMins, minGapMins };
+        return {
+            type: isBulk ? ('bulk' as const) : ('manual' as const),
+            batches,
+            avgGapMins,
+            maxGapMins,
+            minGapMins,
+            validTimedCount: timedProducts.length,
+        };
     }, [businessProducts]);
 
     if (!business) return null;
@@ -2617,7 +2634,7 @@ function BusinessIntelDialog({
                             </Badge>
                         </div>
 
-                        {productCount >= 2 ? (
+                        {uploadPattern.validTimedCount >= 2 ? (
                             <div className="space-y-3">
                                 <p className="text-xs text-muted-foreground">
                                     {uploadPattern.type === 'bulk'
@@ -2644,7 +2661,9 @@ function BusinessIntelDialog({
                                         <div className="space-y-1 pr-2">
                                             {uploadPattern.batches.map((batch, i) => (
                                                 <div key={i} className="flex items-center justify-between text-xs bg-muted/30 rounded-md px-3 py-1.5">
-                                                    <span className="text-muted-foreground">{format(batch.start, 'MMM d, yyyy • HH:mm')}</span>
+                                                    <span className="text-muted-foreground">
+                                                        {!isNaN(batch.start.getTime()) ? format(batch.start, 'MMM d, yyyy • HH:mm') : 'Unknown time'}
+                                                    </span>
                                                     <div className="flex items-center gap-2">
                                                         <Badge variant="outline" className="text-[10px] font-bold">{batch.count} product{batch.count !== 1 ? 's' : ''}</Badge>
                                                         {batch.gapMinutes !== null && (
@@ -2658,7 +2677,7 @@ function BusinessIntelDialog({
                                 </div>
                             </div>
                         ) : (
-                            <p className="text-xs text-muted-foreground italic">Need at least 2 products to analyse upload pattern.</p>
+                            <p className="text-xs text-muted-foreground italic">Need at least 2 products with valid timestamps to analyse upload pattern.</p>
                         )}
                     </div>
 
@@ -3526,6 +3545,52 @@ function AdminDashboardContent({
         const revenueGeneratingBusinessIds = new Set((convertedReceipts || []).map(r => r.businessId));
         const revenueGeneratingBusinessesCount = revenueGeneratingBusinessIds.size;
 
+        // Live operational proof metrics computed strictly from already-loaded receipts (0 extra reads)
+        let offlineSalesCount = 0;
+        let offlineSalesGmv = 0;
+        const offlineBusinessIds = new Set<string>();
+        let bankTransferSalesCount = 0;
+        let cardSalesCount = 0;
+        let cashSalesCount = 0;
+        let customerLinkedSalesCount = 0;
+        let backdatedSalesCount = 0;
+
+        for (const r of convertedReceipts || []) {
+            const receiptTotal = Number(r.total) || 0;
+            if (r.isOffline) {
+                offlineSalesCount += 1;
+                offlineSalesGmv += receiptTotal;
+                if (r.businessId) offlineBusinessIds.add(r.businessId);
+            }
+            if (r.isBackdated) {
+                backdatedSalesCount += 1;
+            }
+            const pm = String(r.paymentMethod || '');
+            if (pm === 'Bank Transfer') bankTransferSalesCount += 1;
+            else if (pm === 'Card') cardSalesCount += 1;
+            else if (pm === 'Cash') cashSalesCount += 1;
+
+            const rawCustomerName = String(r.customer?.name || r.customerName || '').trim().toLowerCase();
+            if (
+                rawCustomerName &&
+                rawCustomerName !== 'walk-in customer' &&
+                rawCustomerName !== 'walk-in' &&
+                rawCustomerName !== 'walk in' &&
+                rawCustomerName !== 'guest' &&
+                rawCustomerName !== 'n/a'
+            ) {
+                customerLinkedSalesCount += 1;
+            }
+        }
+
+        const offlineBusinessesCount = offlineBusinessIds.size;
+        const cashlessSalesCount = bankTransferSalesCount + cardSalesCount;
+        const offlineSalesPct = totalReceipts > 0 ? (offlineSalesCount / totalReceipts) * 100 : 0;
+        const cashlessSalesPct = totalReceipts > 0 ? (cashlessSalesCount / totalReceipts) * 100 : 0;
+        const customerLinkedSalesPct = totalReceipts > 0 ? (customerLinkedSalesCount / totalReceipts) * 100 : 0;
+        const backdatedSalesPct = totalReceipts > 0 ? (backdatedSalesCount / totalReceipts) * 100 : 0;
+        const avgUnitsPerSale = totalReceipts > 0 ? totalProductsSold / totalReceipts : 0;
+
         // The company's own accounts. Their payments are test transactions and the
         // plans they sit on are not subscriptions, so both are left out of every
         // revenue figure below. The address list lives in `@/lib/platform-revenue`
@@ -3901,7 +3966,21 @@ function AdminDashboardContent({
             averageUsageSeconds,
             weeklyRetentionRate,
             onlineNowUsers,
-            onlineTodayUsers
+            onlineTodayUsers,
+            offlineSalesCount,
+            offlineSalesGmv,
+            offlineSalesPct,
+            offlineBusinessesCount,
+            bankTransferSalesCount,
+            cardSalesCount,
+            cashSalesCount,
+            cashlessSalesCount,
+            cashlessSalesPct,
+            customerLinkedSalesCount,
+            customerLinkedSalesPct,
+            backdatedSalesCount,
+            backdatedSalesPct,
+            avgUnitsPerSale,
         };
     }, [users, businesses, products, convertedReceipts, purchases, downloadClicks, velocityFilter]);
 
@@ -5008,6 +5087,39 @@ function AdminDashboardContent({
                             </Card>
                         </CardContent>
                     </Card>
+
+                    {/* Editorial Operational Proof & Traction Story Cards */}
+                    <PlatformProofCards
+                        stats={{
+                            totalReceipts: analyticsData.totalReceipts,
+                            platformGmv: analyticsData.platformGmv,
+                            platformAOV: analyticsData.platformAOV,
+                            totalProductsSold: analyticsData.totalProductsSold,
+                            revenueGeneratingBusinessesCount: analyticsData.revenueGeneratingBusinessesCount,
+                            offlineSalesCount: analyticsData.offlineSalesCount,
+                            offlineSalesGmv: analyticsData.offlineSalesGmv,
+                            offlineSalesPct: analyticsData.offlineSalesPct,
+                            offlineBusinessesCount: analyticsData.offlineBusinessesCount,
+                            bankTransferSalesCount: analyticsData.bankTransferSalesCount,
+                            cardSalesCount: analyticsData.cardSalesCount,
+                            cashSalesCount: analyticsData.cashSalesCount,
+                            cashlessSalesCount: analyticsData.cashlessSalesCount,
+                            cashlessSalesPct: analyticsData.cashlessSalesPct,
+                            customerLinkedSalesCount: analyticsData.customerLinkedSalesCount,
+                            customerLinkedSalesPct: analyticsData.customerLinkedSalesPct,
+                            backdatedSalesCount: analyticsData.backdatedSalesCount,
+                            backdatedSalesPct: analyticsData.backdatedSalesPct,
+                            avgUnitsPerSale: analyticsData.avgUnitsPerSale,
+                        }}
+                        onDownloadVisual={(payload) => setCertificateModalState({ open: true, ...payload })}
+                        onCopyStatement={(_statement, label) => {
+                            toast({
+                                title: 'Proof copied',
+                                description: `${label} statement copied to your clipboard.`,
+                            });
+                        }}
+                    />
+
                     <div className="mb-8">
 
 

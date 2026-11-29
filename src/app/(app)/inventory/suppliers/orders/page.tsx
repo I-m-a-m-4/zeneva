@@ -220,38 +220,33 @@ export default function PurchaseOrdersPage() {
     if (!business?.id || !firestore || !products) return;
 
     try {
-      // 1. Restock products in queue / batch update
+      // 1. Restock products via atomic relative `adjust-stock` (+qty) so concurrent sales are preserved
       order.items.forEach(item => {
         if (item.productId) {
           const currentProd = products.find(p => p.id === item.productId);
           if (currentProd) {
-            const newStock = (currentProd.stock || 0) + (item.quantityOrdered || 0);
-            addToQueue({
-              type: 'update-product',
-              payload: {
-                productId: item.productId,
-                values: {
-                  stock: newStock,
-                  costPrice: item.unitCost || currentProd.costPrice || 0
+            const qtyOrdered = Number(item.quantityOrdered) || 0;
+            if (qtyOrdered !== 0) {
+              addToQueue({
+                type: 'adjust-stock',
+                payload: {
+                  productId: item.productId,
+                  productName: currentProd.name,
+                  delta: qtyOrdered,
                 }
-              }
-            }, `PO Restocked ${currentProd.name} (+${item.quantityOrdered})`);
-
-            addToQueue({
-              type: 'add-inventory-transaction',
-              payload: {
-                businessId: business.id,
-                productId: item.productId,
-                productName: currentProd.name,
-                type: 'in',
-                quantity: item.quantityOrdered || 0,
-                closingStock: newStock,
-                notes: `Restock (PO #${order.purchaseNumber})`,
-                referenceId: order.id,
-                createdBy: 'System',
-                date: new Date()
-              }
-            }, `Logging inventory transaction for ${currentProd.name}`);
+              }, `Restock (PO #${order.purchaseNumber}) (+${qtyOrdered})`);
+            }
+            if (item.unitCost && item.unitCost !== currentProd.costPrice) {
+              addToQueue({
+                type: 'update-product',
+                payload: {
+                  productId: item.productId,
+                  values: {
+                    costPrice: item.unitCost,
+                  }
+                }
+              }, `PO cost update for ${currentProd.name}`);
+            }
           }
         }
       });
@@ -309,36 +304,21 @@ export default function PurchaseOrdersPage() {
         } catch (e) {}
       }
 
-      // 4. If it was already received and products exist, revert stock
+      // 4. If it was already received and products exist, revert stock atomically via delta
       if (orderToDelete.status === 'received' && orderToDelete.items?.length > 0 && products) {
         orderToDelete.items.forEach(item => {
           if (item.productId) {
             const currentProd = products.find(p => p.id === item.productId);
-            if (currentProd) {
-              const newStock = Math.max(0, (currentProd.stock || 0) - (item.quantityOrdered || 0));
+            const qtyOrdered = Number(item.quantityOrdered) || 0;
+            if (currentProd && qtyOrdered > 0) {
               addToQueue({
-                type: 'update-product',
+                type: 'adjust-stock',
                 payload: {
-                  productId: item.productId,
-                  values: { stock: newStock }
-                }
-              }, `Reversal of deleted PO #${orderToDelete.purchaseNumber} for ${currentProd.name}`);
-
-              addToQueue({
-                type: 'add-inventory-transaction',
-                payload: {
-                  businessId: business.id,
                   productId: item.productId,
                   productName: currentProd.name,
-                  type: 'out',
-                  quantity: item.quantityOrdered || 0,
-                  closingStock: newStock,
-                  notes: `Reversal of deleted PO #${orderToDelete.purchaseNumber}`,
-                  referenceId: orderToDelete.id,
-                  createdBy: currentUserProfile?.name || 'System',
-                  date: new Date()
+                  delta: -qtyOrdered,
                 }
-              }, `Logging stock reversal transaction for ${currentProd.name}`);
+              }, `Reversal of deleted PO #${orderToDelete.purchaseNumber} (-${qtyOrdered})`);
             }
           }
         });

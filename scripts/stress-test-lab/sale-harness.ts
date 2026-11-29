@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { safeToDate } from '../../src/lib/utils';
+import { resolveQueuedProductUpdate } from '../../src/lib/product-write-guards';
 import { loadCallback, productionSourceHash } from './source-functions';
 
 export const LAB_PROJECT_ID = 'demo-zeneva-lab' as const;
@@ -65,7 +66,14 @@ export async function createSaleHarness(caseName: string) {
   const ownPath = (collection: LabCollection, documentId: string) => {
     assert.ok(['products', 'customers', 'receipts', 'inventory_transactions'].includes(collection));
     assert.ok(!documentId.includes('/'), 'Nested fixture paths are forbidden');
-    assert.ok(documentId.startsWith(collection === 'inventory_transactions' ? `sale_${namespace}_` : `${namespace}_`), 'Only this case\'s synthetic UUID IDs are permitted');
+    const validTxPrefix =
+      documentId.startsWith(`sale_${namespace}_`) ||
+      documentId.startsWith(`adjust_${namespace}_`) ||
+      documentId.startsWith(`inv_auto_${namespace}_`);
+    assert.ok(
+      collection === 'inventory_transactions' ? validTxPrefix : documentId.startsWith(`${namespace}_`),
+      'Only this case\'s synthetic UUID IDs are permitted',
+    );
     return `${collection}/${documentId}`;
   };
   const reference = (collection: LabCollection, documentId: string) => {
@@ -154,6 +162,107 @@ export async function createSaleHarness(caseName: string) {
         });
       }, { maxAttempts: 10 });
       return { ...result, attempts };
+    },
+    /** Executes the exact atomic `adjust-stock` transaction from pos-context.tsx. */
+    async adjustStock(actionId: string, productId: string, delta: number, description = 'Synthetic restock') {
+      check();
+      reference('products', productId);
+      const journalId = `adjust_${actionId}`;
+      const journalPath = ownPath('inventory_transactions', journalId);
+      paths.add(journalPath);
+      return firestore.runTransaction(async (transaction) => {
+        check();
+        const journalRef = firestore.doc(journalPath);
+        const productRef = reference('products', productId);
+        const [journalSnap, productSnap] = await Promise.all([
+          transaction.get(journalRef),
+          transaction.get(productRef),
+        ]);
+        if (journalSnap.exists) return { applied: false, idempotentSkip: true };
+        const liveStock = productSnap.exists ? Number(productSnap.data()?.stock) || 0 : 0;
+        transaction.update(productRef, {
+          stock: FieldValue.increment(delta),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        transaction.set(journalRef, {
+          businessId,
+          productId,
+          productName: String(productSnap.data()?.name || 'Product'),
+          type: delta > 0 ? 'in' : 'out',
+          quantity: Math.abs(delta),
+          previousStock: liveStock,
+          closingStock: liveStock + delta,
+          date: FieldValue.serverTimestamp(),
+          recordedAt: FieldValue.serverTimestamp(),
+          notes: description,
+          referenceId: actionId,
+          createdBy: user.displayName,
+        });
+        return { applied: true, previousStock: liveStock, closingStock: liveStock + delta };
+      }, { maxAttempts: 10 });
+    },
+    /** Executes the exact guarded `update-product` transaction using resolveQueuedProductUpdate. */
+    async updateProduct(
+      actionId: string,
+      productId: string,
+      values: Record<string, any>,
+      options: { actionTimestampMs?: number; forceAbsoluteStock?: boolean; description?: string } = {},
+    ) {
+      check();
+      reference('products', productId);
+      const invId = `inv_auto_${actionId}`;
+      const invPath = ownPath('inventory_transactions', invId);
+      paths.add(invPath);
+      return firestore.runTransaction(async (transaction) => {
+        check();
+        const productRef = reference('products', productId);
+        const invRef = firestore.doc(invPath);
+        const [productSnap, invSnap] = await Promise.all([
+          transaction.get(productRef),
+          transaction.get(invRef),
+        ]);
+        if (!productSnap.exists) {
+          return {
+            written: false,
+            fieldsToWrite: {} as Record<string, any>,
+            droppedStaleStock: false,
+            appliedStock: undefined as number | undefined,
+            ledgerDiff: 0,
+            liveStock: 0,
+          };
+        }
+        const serverData = productSnap.data() || {};
+        const resolution = resolveQueuedProductUpdate({
+          actionValues: values,
+          actionTimestampMs: options.actionTimestampMs,
+          serverProduct: serverData,
+          forceAbsoluteStock: options.forceAbsoluteStock,
+        });
+        if (Object.keys(resolution.fieldsToWrite).length > 0) {
+          transaction.update(productRef, {
+            ...resolution.fieldsToWrite,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+        if (!invSnap.exists && resolution.ledgerDiff !== 0 && resolution.appliedStock !== undefined) {
+          const diff = resolution.ledgerDiff;
+          transaction.set(invRef, {
+            businessId,
+            productId,
+            productName: String(serverData.name || 'Product'),
+            type: diff > 0 ? 'in' : 'out',
+            quantity: Math.abs(diff),
+            previousStock: resolution.liveStock,
+            closingStock: resolution.appliedStock,
+            date: FieldValue.serverTimestamp(),
+            recordedAt: FieldValue.serverTimestamp(),
+            notes: options.description || `Stock update (${diff > 0 ? '+' : ''}${diff})`,
+            referenceId: actionId,
+            createdBy: user.displayName,
+          });
+        }
+        return { written: Object.keys(resolution.fieldsToWrite).length > 0, ...resolution };
+      }, { maxAttempts: 10 });
     },
     async read(collection: LabCollection, documentId: string) {
       return (await reference(collection, documentId).get()).data();

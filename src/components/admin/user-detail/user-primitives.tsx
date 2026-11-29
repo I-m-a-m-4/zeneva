@@ -23,7 +23,20 @@ import { resolveLocale, getLocaleDefinition } from '@/lib/i18n/config';
 export function toDate(value: any): Date | null {
     if (!value) return null;
     try {
-        const d = typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+        let d: Date;
+        if (value instanceof Date) {
+            d = value;
+        } else if (typeof value.toDate === 'function') {
+            d = value.toDate();
+        } else if (typeof value === 'object' && typeof value.seconds === 'number') {
+            d = new Date(value.seconds * 1000);
+        } else if (typeof value === 'object' && typeof value._seconds === 'number') {
+            d = new Date(value._seconds * 1000);
+        } else if (typeof value === 'number' || typeof value === 'string') {
+            d = new Date(value);
+        } else {
+            return null;
+        }
         return isNaN(d.getTime()) ? null : d;
     } catch {
         return null;

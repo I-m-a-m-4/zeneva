@@ -1,23 +1,67 @@
 import { adminFirestore } from '@/firebase/admin';
 import { sendEmail } from '@/lib/mailer';
+import { AppConfig } from '@/lib/config';
+import { resolveLocale, getLocaleDefinition, type LocaleCode } from '@/lib/i18n/config';
 import { logZenGtmActivity } from './zengtm-campaigns';
 import { decodeEmailSnippet, isAutomatedAckOrModeration } from './imap-replies';
+
+export type ActivationIntentTier =
+  | 'high_intent_dropoff'
+  | 'first_sale_friction'
+  | 'catalog_stuck'
+  | 'quick_bounce'
+  | 'active';
+
+export interface WhatsAppRescueQueueItem {
+  status: 'queued' | 'sent' | 'skipped';
+  phone: string | null;
+  message: string;
+  language: string;
+  touchNumber: number;
+  queuedAt: string;
+  sentAt?: string | null;
+}
 
 export interface ActivationMerchant {
   businessId: string;
   businessName: string;
+  businessCategory: string | null;
   ownerName: string;
   ownerEmail: string;
   ownerPhone: string | null;
+  country: string | null;
+  state: string | null;
+  currency: string;
+  currencySymbol: string;
+  language: LocaleCode;
+  languageLabel: string;
+  plan: string;
+  userStatus: string;
   createdAt: string;
   hoursSinceSignup: number;
+  totalUsageSeconds: number;
+  lastSeenAt: string | null;
+  hoursSinceLastSeen: number | null;
+  lastPage: string | null;
+  topPages: Array<{ page: string; views: number }>;
+  platform: string | null;
+  appVersion: string | null;
+  isOutdatedVersion: boolean;
+  marketingOptOut: boolean;
   productsCount: number;
   salesCount: number;
   stage: 'signed_up' | 'catalog_added' | 'first_sale' | 'activated';
   stalled: boolean;
   stallReason: string | null;
+  intentTier: ActivationIntentTier;
+  intentScore: number;
   attributionSource: string | null;
   lastNudgedAt: string | null;
+  rescueTouchCount: number;
+  lastRescuedAt: string | null;
+  lastRescueLanguage: string | null;
+  lastRescueSubject: string | null;
+  whatsappRescueQueue: WhatsAppRescueQueueItem | null;
 }
 
 export interface ConversionCandidate {
@@ -103,6 +147,8 @@ export interface LifecycleSnapshot {
   generatedAt: string;
   summary: {
     stalledActivation: number;
+    highIntentDropoffs: number;
+    whatsappQueued: number;
     activatedRecent: number;
     failedPaymentsPending: number;
     hotReplies: number;
@@ -134,14 +180,171 @@ function toMs(val: any): number {
   return 0;
 }
 
-function currencySymbolFor(code?: string): string {
-  if (code === 'USD') return '$';
-  if (code === 'GBP') return '£';
-  if (code === 'EUR') return '€';
-  if (code === 'GHS') return 'GH₵';
-  if (code === 'KES') return 'KSh';
-  if (code === 'ZAR') return 'R';
-  return '₦';
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  NGN: '₦',
+  USD: '$',
+  GBP: '£',
+  EUR: '€',
+  GHS: 'GH₵',
+  KES: 'KSh',
+  ZAR: 'R',
+  HTG: 'G',
+  XOF: 'CFA',
+  XAF: 'FCFA',
+  CAD: 'CA$',
+  AUD: 'A$',
+  INR: '₹',
+  PKR: 'Rs',
+  AED: 'AED ',
+  SAR: 'SAR ',
+  EGP: 'E£',
+  MAD: 'MAD ',
+  BRL: 'R$',
+  MXN: 'MX$',
+  JPY: '¥',
+  CNY: '¥',
+  KRW: '₩',
+  PHP: '₱',
+  TRY: '₺',
+  TZS: 'TSh',
+  UGX: 'USh',
+  RWF: 'RF',
+  ETB: 'Br',
+  DOP: 'RD$',
+  JMD: 'J$',
+  TTD: 'TT$',
+};
+
+export function currencySymbolFor(code?: string | null): string {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return '₦';
+  if (CURRENCY_SYMBOLS[clean]) return CURRENCY_SYMBOLS[clean];
+  return `${clean} `;
+}
+
+export function inferLocaleFromCountry(country?: string | null): LocaleCode | null {
+  const c = String(country || '').trim().toLowerCase();
+  if (!c) return null;
+  if (
+    /haiti|haïti|france|senegal|sénégal|ivory coast|côte d'ivoire|cote d'ivoire|cameroon|cameroun|benin|bénin|togo|mali|burkina|niger|guinea|guinée|congo|gabon|madagascar|morocco|maroc|tunisia|tunisie|algeria|algérie|belgium|belgique|martinique|guadeloupe|reunion|réunion|mauritius|burundi|rwanda/i.test(
+      c,
+    )
+  ) {
+    return 'fr';
+  }
+  if (
+    /spain|españa|mexico|méxico|colombia|argentina|peru|perú|chile|dominican|venezuela|ecuador|guatemala|honduras|bolivia|paraguay|uruguay|costa rica|panama|panamá|el salvador|nicaragua|puerto rico|cuba/i.test(
+      c,
+    )
+  ) {
+    return 'es';
+  }
+  if (/brazil|brasil|portugal|angola|mozambique|moçambique|cape verde|cabo verde/i.test(c)) {
+    return 'pt';
+  }
+  if (/saudi|united arab emirates|uae|egypt|qatar|kuwait|oman|bahrain|jordan|lebanon|iraq|yemen|libya|sudan/i.test(c)) {
+    return 'ar';
+  }
+  if (/germany|deutschland|austria|österreich/i.test(c)) return 'de';
+  if (/italy|italia/i.test(c)) return 'it';
+  if (/japan/i.test(c)) return 'ja';
+  if (/korea/i.test(c)) return 'ko';
+  if (/china|taiwan/i.test(c)) return 'zh';
+  return null;
+}
+
+export function formatUsageMinutesLabel(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds || 0));
+  if (s < 60) return `${s}s`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  return `${m}m`;
+}
+
+/**
+ * Pure deterministic activation drop-off classifier.
+ * Surfaces high-intent signups who invested real time (e.g. 55m in Zeneva) and paused
+ * right at the top of Stage 02 so founder follow-ups catch them before they leave for good.
+ */
+export function classifyActivationIntent(input: {
+  totalUsageSeconds: number;
+  productsCount: number;
+  salesCount: number;
+  hoursSinceSignup: number;
+  hoursSinceLastSeen: number | null;
+  stage: ActivationMerchant['stage'];
+}): {
+  intentTier: ActivationIntentTier;
+  intentScore: number;
+  stalled: boolean;
+  stallReason: string | null;
+} {
+  const usageSec = Math.max(0, Number(input.totalUsageSeconds || 0));
+  const products = Math.max(0, Number(input.productsCount || 0));
+  const sales = Math.max(0, Number(input.salesCount || 0));
+  const signupHrs = Math.max(0, Number(input.hoursSinceSignup || 0));
+  const inactiveHrs = input.hoursSinceLastSeen !== null ? Math.max(0, input.hoursSinceLastSeen) : signupHrs;
+
+  if (input.stage === 'activated') {
+    return {
+      intentTier: 'active',
+      intentScore: 20,
+      stalled: false,
+      stallReason: null,
+    };
+  }
+
+  // Tier 1: High-intent drop-off — invested 10+ minutes in Zeneva, fewer than 5 sales, inactive >= 8h
+  if (usageSec >= 600 && sales < 5 && inactiveHrs >= 8) {
+    const score = Math.min(100, 88 + Math.min(12, Math.floor(usageSec / 300)));
+    return {
+      intentTier: 'high_intent_dropoff',
+      intentScore: score,
+      stalled: true,
+      stallReason: `Invested ${formatUsageMinutesLabel(usageSec)} in Zeneva (${products} SKUs, ${sales} sales) then paused ${inactiveHrs}h ago — likely hit a missing workflow`,
+    };
+  }
+
+  // Tier 2: Loaded products (>= 5 SKUs) but 0 sales after >= 10h inactive or >= 24h since signup
+  if (products >= 5 && sales === 0 && (inactiveHrs >= 10 || signupHrs >= 24)) {
+    const score = Math.min(87, 74 + Math.min(13, Math.floor(products / 3) + Math.floor(usageSec / 300)));
+    return {
+      intentTier: 'first_sale_friction',
+      intentScore: score,
+      stalled: true,
+      stallReason: `${products} SKUs loaded (${formatUsageMinutesLabel(usageSec)} usage), 0 sales rung up after ${inactiveHrs}h — send first-receipt / custom setup offer`,
+    };
+  }
+
+  // Tier 3: Spent >= 2 mins exploring, < 5 SKUs, paused >= 8h
+  if (products < 5 && usageSec >= 120 && inactiveHrs >= 8) {
+    const score = Math.min(73, 56 + Math.min(17, Math.floor(usageSec / 120)));
+    return {
+      intentTier: 'catalog_stuck',
+      intentScore: score,
+      stalled: true,
+      stallReason: `Spent ${formatUsageMinutesLabel(usageSec)} with ${products} SKUs, inactive ${inactiveHrs}h — offer 3-min catalog import or custom feature check`,
+    };
+  }
+
+  // Tier 4: Quick bounce (signed up >= 2h ago with < 5 SKUs and < 2 mins usage)
+  if (input.stage === 'signed_up' && signupHrs >= 2) {
+    const score = Math.min(54, 35 + Math.min(19, Math.floor(usageSec / 30)));
+    return {
+      intentTier: 'quick_bounce',
+      intentScore: score,
+      stalled: true,
+      stallReason: `${products} SKUs added after ${signupHrs}h (${formatUsageMinutesLabel(usageSec)} usage) — offer 3-min Concierge Import`,
+    };
+  }
+
+  return {
+    intentTier: 'active',
+    intentScore: 25,
+    stalled: false,
+    stallReason: null,
+  };
 }
 
 function isPaidPlan(plan?: string): boolean {
@@ -164,6 +367,8 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
     generatedAt: new Date().toISOString(),
     summary: {
       stalledActivation: 0,
+      highIntentDropoffs: 0,
+      whatsappQueued: 0,
       activatedRecent: 0,
       failedPaymentsPending: 0,
       hotReplies: 0,
@@ -206,7 +411,29 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
   // Fetch lean collections in parallel (NEVER full-scan the global products collection!)
   const [bizSnap, usersSnap, receiptsSnap, leadsSnap, outreachSnap, failedPaySnap] = await Promise.all([
     adminFirestore.collection('businessInstances').get().catch(() => null),
-    adminFirestore.collection('users').select('businessId', 'email', 'name', 'phone', 'role').get().catch(() => null),
+    adminFirestore
+      .collection('users')
+      .select(
+        'businessId',
+        'email',
+        'name',
+        'phone',
+        'role',
+        'status',
+        'totalUsageSeconds',
+        'lastSeen',
+        'lastPage',
+        'pagesVisited',
+        'pageViews',
+        'language',
+        'country',
+        'deviceType',
+        'platformsUsed',
+        'appVersion',
+        'marketingOptOut',
+      )
+      .get()
+      .catch(() => null),
     adminFirestore
       .collection('receipts')
       .where('createdAt', '>=', days17Ago)
@@ -294,21 +521,25 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
     });
   }
 
-  // Fast server-side Firestore count() ONLY for recent signups (<30d) & active stores (max 40)
+  // Fast server-side Firestore count() ONLY for recent signups (<30d) & active stores (newest first, max 60)
   const productsCountByBiz = new Map<string, number>();
   if (bizSnap && adminFirestore) {
-    const targetBizIds: string[] = [];
+    const targetBizCandidates: Array<{ id: string; createdMs: number; isRecent: boolean }> = [];
     bizSnap.forEach((doc: any) => {
       const biz = doc.data();
       if (!biz || biz.status === 'deleted') return;
       const createdMs = toMs(biz.createdAt);
       const isRecent = createdMs > 0 && nowMs - createdMs <= days30Ms;
       const isActive = receiptStatsByBiz.has(doc.id);
-      if (isRecent || isActive) targetBizIds.push(doc.id);
+      if (isRecent || isActive) targetBizCandidates.push({ id: doc.id, createdMs, isRecent });
     });
 
+    targetBizCandidates.sort(
+      (a, b) => Number(b.isRecent) - Number(a.isRecent) || b.createdMs - a.createdMs,
+    );
+
     await Promise.all(
-      targetBizIds.slice(0, 40).map(async (bId) => {
+      targetBizCandidates.slice(0, 60).map(async ({ id: bId }) => {
         try {
           const agg = await adminFirestore!.collection('products').where('businessId', '==', bId).count().get();
           productsCountByBiz.set(bId, agg.data().count || 0);
@@ -420,6 +651,8 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
   // 2. Analyze every real Business Instance across Activation, PQL Conversion, Retention & Expansion
   let pqlTrialsCount = 0;
   let stalledActivation = 0;
+  let highIntentDropoffs = 0;
+  let whatsappQueued = 0;
   let activatedRecent = 0;
   let criticalChurn = 0;
   let slippingChurn = 0;
@@ -486,35 +719,130 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
         else if (recentSales >= 1) stage = 'first_sale';
         else if (productsCount >= 5) stage = 'catalog_added';
 
-        const stalled =
-          (stage === 'signed_up' && hoursSinceSignup >= 2) ||
-          (stage === 'catalog_added' && hoursSinceSignup >= 24);
+        const totalUsageSeconds = Math.max(0, Number(owner?.totalUsageSeconds || 0));
+        const lastSeenMs = toMs(owner?.lastSeen);
+        const lastSeenAt = lastSeenMs > 0 ? new Date(lastSeenMs).toISOString() : null;
+        const hoursSinceLastSeen =
+          lastSeenMs > 0 ? Math.max(0, Math.round((nowMs - lastSeenMs) / 3600000)) : null;
 
-        const stallReason =
-          stage === 'signed_up' && hoursSinceSignup >= 2
-            ? `0–${productsCount} products added after ${hoursSinceSignup}h — offer 3-min Concierge Excel Import`
-            : stage === 'catalog_added' && hoursSinceSignup >= 24
-              ? `${productsCount} products loaded, 0 sales rung up after ${hoursSinceSignup}h — send first-receipt walkthrough`
+        const businessCategory =
+          String(biz.settings?.industry || biz.category || biz.industry || '').trim() || null;
+        const country =
+          String(biz.settings?.country || biz.country || owner?.country || '').trim() || null;
+        const state = String(biz.settings?.state || biz.state || '').trim() || null;
+        const currency = String(biz.settings?.currency || 'NGN').trim().toUpperCase();
+        const resolvedCurrencySymbol = currencySymbolFor(currency);
+
+        const resolvedLang: LocaleCode =
+          resolveLocale(owner?.language) ||
+          resolveLocale(biz.settings?.language) ||
+          inferLocaleFromCountry(country) ||
+          'en';
+        const languageLabel = getLocaleDefinition(resolvedLang).nativeLabel;
+
+        const platformsList = Array.isArray(owner?.platformsUsed)
+          ? owner.platformsUsed.filter(Boolean).map(String)
+          : [];
+        const platform =
+          platformsList.length > 0
+            ? platformsList[platformsList.length - 1]
+            : owner?.deviceType
+              ? String(owner.deviceType)
               : null;
 
-        if (stalled) stalledActivation++;
+        const appVersion = owner?.appVersion ? String(owner.appVersion).trim() : null;
+        const isOutdatedVersion = Boolean(appVersion && appVersion !== AppConfig.version);
+        const marketingOptOut = Boolean(owner?.marketingOptOut);
+        const userStatus = String(owner?.status || 'active').toLowerCase();
+
+        const rawPageViews =
+          owner?.pageViews && typeof owner.pageViews === 'object' ? owner.pageViews : {};
+        const topPages = Object.entries(rawPageViews)
+          .map(([k, v]) => ({
+            page: k === 'root' ? '/' : '/' + String(k).split('_').join('/'),
+            views: Number(v || 0),
+          }))
+          .filter((p) => p.views > 0)
+          .sort((a, b) => b.views - a.views)
+          .slice(0, 4);
+
+        const lastPage = owner?.lastPage ? String(owner.lastPage) : topPages[0]?.page || null;
+
+        const intent = classifyActivationIntent({
+          totalUsageSeconds,
+          productsCount,
+          salesCount: recentSales,
+          hoursSinceSignup,
+          hoursSinceLastSeen,
+          stage,
+        });
+
+        const lifecycle = biz.gtmLifecycle || {};
+        const rescueTouchCount = Math.max(0, Number(lifecycle.rescueTouchCount || 0));
+        const lastRescuedAt =
+          lifecycle.lastRescueTouchAt || lifecycle.lastActivationNudgeAt || null;
+        const waQueueRaw = lifecycle.whatsappRescueQueue || null;
+        const whatsappRescueQueue: WhatsAppRescueQueueItem | null =
+          waQueueRaw && typeof waQueueRaw === 'object' && waQueueRaw.message
+            ? {
+                status:
+                  waQueueRaw.status === 'sent' || waQueueRaw.status === 'skipped'
+                    ? waQueueRaw.status
+                    : 'queued',
+                phone: waQueueRaw.phone || ownerPhone || null,
+                message: String(waQueueRaw.message),
+                language: String(waQueueRaw.language || resolvedLang),
+                touchNumber: Number(waQueueRaw.touchNumber || rescueTouchCount || 1),
+                queuedAt: String(waQueueRaw.queuedAt || lastRescuedAt || new Date(nowMs).toISOString()),
+                sentAt: waQueueRaw.sentAt || null,
+              }
+            : null;
+
+        if (intent.stalled) stalledActivation++;
+        if (intent.intentTier === 'high_intent_dropoff') highIntentDropoffs++;
+        if (whatsappRescueQueue?.status === 'queued') whatsappQueued++;
         if (stage === 'activated') activatedRecent++;
 
         activation.push({
           businessId,
           businessName,
+          businessCategory,
           ownerName,
           ownerEmail,
           ownerPhone,
+          country,
+          state,
+          currency,
+          currencySymbol: resolvedCurrencySymbol,
+          language: resolvedLang,
+          languageLabel,
+          plan,
+          userStatus,
           createdAt: new Date(createdMs).toISOString(),
           hoursSinceSignup,
+          totalUsageSeconds,
+          lastSeenAt,
+          hoursSinceLastSeen,
+          lastPage,
+          topPages,
+          platform,
+          appVersion,
+          isOutdatedVersion,
+          marketingOptOut,
           productsCount,
           salesCount: recentSales,
           stage,
-          stalled,
-          stallReason,
+          stalled: intent.stalled,
+          stallReason: intent.stallReason,
+          intentTier: intent.intentTier,
+          intentScore: intent.intentScore,
           attributionSource: biz.gtmAttribution?.source || biz.gtmAttribution?.refLead || null,
           lastNudgedAt: biz.gtmLifecycle?.lastActivationNudgeAt || null,
+          rescueTouchCount,
+          lastRescuedAt,
+          lastRescueLanguage: lifecycle.lastRescueLanguage || null,
+          lastRescueSubject: lifecycle.lastRescueSubject || null,
+          whatsappRescueQueue,
         });
       }
 
@@ -655,8 +983,14 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
     });
   }
 
-  // Sort each queue by highest priority first
-  activation.sort((a, b) => Number(b.stalled) - Number(a.stalled) || a.hoursSinceSignup - b.hoursSinceSignup);
+  // Sort each queue by highest priority first (High-Intent Drop-Offs like 55m usage ALWAYS float to #1!)
+  activation.sort(
+    (a, b) =>
+      Number(b.stalled) - Number(a.stalled) ||
+      b.intentScore - a.intentScore ||
+      b.totalUsageSeconds - a.totalUsageSeconds ||
+      a.hoursSinceSignup - b.hoursSinceSignup,
+  );
   conversion.sort((a, b) => b.score - a.score);
   const riskRank = { critical: 0, slipping: 1, healthy: 2 };
   retention.sort((a, b) => riskRank[a.riskLevel] - riskRank[b.riskLevel] || b.receiptsPrior14d - a.receiptsPrior14d);
@@ -680,6 +1014,8 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
     generatedAt: new Date().toISOString(),
     summary: {
       stalledActivation,
+      highIntentDropoffs,
+      whatsappQueued,
       activatedRecent,
       failedPaymentsPending,
       hotReplies: hotRepliesCount,
@@ -704,7 +1040,7 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
       failedPaymentsPending,
       recoveredPaymentsCount,
     },
-    activation: activation.slice(0, 60),
+    activation: activation.slice(0, 100),
     conversion: conversion.slice(0, 60),
     retention: retention.slice(0, 60),
     expansion: expansion.slice(0, 60),
@@ -791,11 +1127,16 @@ export async function sendLifecycleActionEmail(params: {
   ownerName?: string;
   statsSummary?: string;
   referralCode?: string | null;
+  country?: string | null;
+  currency?: string | null;
 }): Promise<{ success: boolean; error?: string }> {
   const to = String(params.email || '').trim().toLowerCase();
   if (!to.includes('@')) return { success: false, error: 'Merchant has no email address on file.' };
 
   const firstName = (params.ownerName || '').trim().split(' ')[0] || `${params.businessName} Team`;
+  const isNigeria =
+    String(params.currency || '').toUpperCase() === 'NGN' ||
+    /nigeria/i.test(String(params.country || ''));
   let subject = '';
   let html = '';
   let fieldKey = 'lastLifecycleEmailAt';
@@ -806,7 +1147,10 @@ export async function sendLifecycleActionEmail(params: {
     fieldKey = 'lastActivationNudgeAt';
   } else if (params.stage === 'payment_recovery') {
     subject = `Quick hand completing ${params.businessName}'s Zeneva upgrade`;
-    html = `<p>Hi ${firstName},</p><p>Saw your Zeneva upgrade checkout for <strong>${params.businessName}</strong> hit a quick bank/card hiccup (${params.statsSummary || 'card declined / OTP timeout'}).</p><p>Nothing was charged and your workspace is completely safe. You can retry directly here: <a href="https://zeneva.space/settings?tab=billing">Complete Zeneva Upgrade &rarr;</a></p><p>If you'd prefer a quick direct Nigerian bank transfer instead, just reply here or message me on WhatsApp and I'll activate <strong>${params.businessName}</strong> within 2 minutes.<br><br>Best,<br>Bello Imam<br>Founder, Zeneva Retail OS</p>`;
+    const altPaymentNote = isNigeria
+      ? `If you'd prefer a quick direct bank transfer instead, just reply here or message me on WhatsApp and I'll activate <strong>${params.businessName}</strong> within 2 minutes.`
+      : `If your card was blocked for international checkout or you'd like an alternate payment link, just reply here or message me on WhatsApp and I'll help activate <strong>${params.businessName}</strong> right away.`;
+    html = `<p>Hi ${firstName},</p><p>Saw your Zeneva upgrade checkout for <strong>${params.businessName}</strong> hit a quick bank/card hiccup (${params.statsSummary || 'card declined / OTP timeout'}).</p><p>Nothing was charged and your workspace is completely safe. You can retry directly here: <a href="https://zeneva.space/settings?tab=billing">Complete Zeneva Upgrade &rarr;</a></p><p>${altPaymentNote}<br><br>Best,<br>Bello Imam<br>Founder, Zeneva Retail OS</p>`;
     fieldKey = 'lastPaymentRecoveryAt';
   } else if (params.stage === 'convert') {
     subject = `${params.businessName} is flying on Zeneva — unlock full Pro control`;

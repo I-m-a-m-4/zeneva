@@ -15,6 +15,12 @@ import {
   FileText,
   Copy,
   CreditCard,
+  Zap,
+  Send,
+  Smartphone,
+  Clock,
+  Globe,
+  Check,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
@@ -45,6 +51,8 @@ export interface LifecycleData {
   generatedAt: string;
   summary: {
     stalledActivation: number;
+    highIntentDropoffs?: number;
+    whatsappQueued?: number;
     activatedRecent: number;
     failedPaymentsPending: number;
     hotReplies: number;
@@ -72,18 +80,51 @@ export interface LifecycleData {
   activation: Array<{
     businessId: string;
     businessName: string;
+    businessCategory?: string | null;
     ownerName: string;
     ownerEmail: string;
     ownerPhone: string | null;
+    country?: string | null;
+    state?: string | null;
+    currency?: string;
+    currencySymbol?: string;
+    language?: string;
+    languageLabel?: string;
+    plan?: string;
+    userStatus?: string;
     createdAt: string;
     hoursSinceSignup: number;
+    totalUsageSeconds?: number;
+    lastSeenAt?: string | null;
+    hoursSinceLastSeen?: number | null;
+    lastPage?: string | null;
+    topPages?: Array<{ page: string; views: number }>;
+    platform?: string | null;
+    appVersion?: string | null;
+    isOutdatedVersion?: boolean;
+    marketingOptOut?: boolean;
     productsCount: number;
     salesCount: number;
     stage: 'signed_up' | 'catalog_added' | 'first_sale' | 'activated';
     stalled: boolean;
     stallReason: string | null;
+    intentTier?: 'high_intent_dropoff' | 'first_sale_friction' | 'catalog_stuck' | 'quick_bounce' | 'active';
+    intentScore?: number;
     attributionSource: string | null;
     lastNudgedAt: string | null;
+    rescueTouchCount?: number;
+    lastRescuedAt?: string | null;
+    lastRescueLanguage?: string | null;
+    lastRescueSubject?: string | null;
+    whatsappRescueQueue?: {
+      status: 'queued' | 'sent' | 'skipped';
+      phone: string | null;
+      message: string;
+      language: string;
+      touchNumber: number;
+      queuedAt: string;
+      sentAt?: string | null;
+    } | null;
   }>;
   conversion: Array<{
     id: string;
@@ -160,6 +201,29 @@ function formatAge(iso?: string | null): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function formatUsageShort(seconds?: number): string {
+  const s = Math.max(0, Math.round(seconds || 0));
+  if (s < 60) return `${s}s`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  const remS = s % 60;
+  return remS > 0 && m < 10 ? `${m}m ${remS}s` : `${m}m`;
+}
+
+interface RescuePackPreview {
+  touchNumber: 1 | 2;
+  language: string;
+  languageLabel: string;
+  subject: string;
+  emailText: string;
+  whatsappMessage: string;
+  angleSummary: string;
+  provider: string;
+  model: string;
+  usedFallback: boolean;
+}
+
 export function ZenGtmLifecycleViews({
   stage,
   data,
@@ -174,10 +238,209 @@ export function ZenGtmLifecycleViews({
   const { toast } = useToast();
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [retentionFilter, setRetentionFilter] = useState<'at_risk' | 'all'>('at_risk');
-  const [activationFilter, setActivationFilter] = useState<'stalled' | 'all'>('stalled');
+  const [activationFilter, setActivationFilter] = useState<'high_intent' | 'stalled' | 'wa_queue' | 'all'>('stalled');
   const [briefDialogOpen, setBriefDialogOpen] = useState(false);
   const [loadingBriefFor, setLoadingBriefFor] = useState<string | null>(null);
   const [activeBrief, setActiveBrief] = useState<AccountResearchBrief | null>(null);
+
+  // Hyper-Personalized Multilingual Drop-Off Rescue State
+  const [autopilotRunning, setAutopilotRunning] = useState(false);
+  const [rescueModalOpen, setRescueModalOpen] = useState(false);
+  const [rescueMerchant, setRescueMerchant] = useState<LifecycleData['activation'][number] | null>(null);
+  const [rescueLoading, setRescueLoading] = useState(false);
+  const [rescuePack, setRescuePack] = useState<RescuePackPreview | null>(null);
+  const [rescueEligibilityReason, setRescueEligibilityReason] = useState<string | null>(null);
+  const [editSubject, setEditSubject] = useState('');
+  const [editEmailText, setEditEmailText] = useState('');
+  const [editWhatsAppText, setEditWhatsAppText] = useState('');
+  const [dispatchingRescueEmail, setDispatchingRescueEmail] = useState(false);
+  const [dispatchingAdbId, setDispatchingAdbId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const openRescueModal = async (
+    merchant: LifecycleData['activation'][number],
+    touchNumber?: 1 | 2,
+  ) => {
+    setRescueMerchant(merchant);
+    setRescuePack(null);
+    setRescueEligibilityReason(null);
+    setEditSubject('');
+    setEditEmailText('');
+    setEditWhatsAppText(merchant.whatsappRescueQueue?.message || '');
+    setRescueModalOpen(true);
+    setRescueLoading(true);
+    try {
+      const res = await fetch('/api/admin/seo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'preview_merchant_rescue',
+          businessId: merchant.businessId,
+          ...(touchNumber ? { touchNumber } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (json.success && json.pack) {
+        setRescuePack(json.pack);
+        setEditSubject(json.pack.subject || '');
+        setEditEmailText(json.pack.emailText || '');
+        setEditWhatsAppText(json.pack.whatsappMessage || '');
+        setRescueEligibilityReason(json.eligibility?.reason || null);
+      } else {
+        toast({
+          title: 'Preview Failed',
+          description: json.error || 'Could not generate personalized rescue draft',
+          variant: 'destructive',
+        });
+      }
+    } catch (e: any) {
+      toast({ title: 'Error', description: e.message, variant: 'destructive' });
+    } finally {
+      setRescueLoading(false);
+    }
+  };
+
+  const sendPersonalizedRescueEmail = async () => {
+    if (!rescueMerchant) return;
+    setDispatchingRescueEmail(true);
+    try {
+      const res = await fetch('/api/admin/seo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_merchant_rescue',
+          businessId: rescueMerchant.businessId,
+          touchNumber: rescuePack?.touchNumber || 1,
+          sendEmailNow: true,
+          queueWhatsApp: true,
+          customSubject: editSubject,
+          customEmailText: editEmailText,
+          customWhatsAppMessage: editWhatsAppText,
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast({
+          title: 'Personalized Rescue Sent',
+          description: `Sent in ${(rescuePack?.languageLabel || rescueMerchant.languageLabel || 'their language')} to ${rescueMerchant.ownerEmail}${json.whatsappQueued ? ' + WhatsApp queued' : ''}`,
+        });
+        setRescueModalOpen(false);
+        onRefresh();
+      } else {
+        toast({
+          title: 'Send Failed',
+          description: json.error || 'Could not send personalized rescue',
+          variant: 'destructive',
+        });
+      }
+    } catch (e: any) {
+      toast({ title: 'Error', description: e.message, variant: 'destructive' });
+    } finally {
+      setDispatchingRescueEmail(false);
+    }
+  };
+
+  const runAutopilotRescueNow = async (dryRun = false) => {
+    setAutopilotRunning(true);
+    try {
+      const res = await fetch('/api/admin/seo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'run_merchant_rescue_autopilot',
+          maxSends: 12,
+          dryRun,
+        }),
+      });
+      const json = await res.json();
+      if (json.success && json.run) {
+        const r = json.run;
+        toast({
+          title: dryRun ? 'Autopilot Dry-Run Complete' : 'Autopilot Rescue Complete',
+          description: dryRun
+            ? `${r.eligible} eligible drop-offs found (${r.sent} previewed, ${r.whatsappQueued} WhatsApp ready).`
+            : `Sent ${r.sent} localized emails, queued ${r.whatsappQueued} WhatsApp drafts (${r.highIntentRescued} high-intent, ${r.skipped} skipped).`,
+        });
+        if (!dryRun) onRefresh();
+      } else {
+        toast({
+          title: 'Autopilot Failed',
+          description: json.error || 'Could not run autopilot pass',
+          variant: 'destructive',
+        });
+      }
+    } catch (e: any) {
+      toast({ title: 'Error', description: e.message, variant: 'destructive' });
+    } finally {
+      setAutopilotRunning(false);
+    }
+  };
+
+  const sendRescueWhatsAppViaPhone = async (
+    merchant: LifecycleData['activation'][number],
+    message: string,
+    mode: 'auto_send' | 'stage_on_phone' = 'auto_send',
+  ) => {
+    if (!merchant.ownerPhone) {
+      toast({ title: 'No Phone on File', description: 'Use Email instead.', variant: 'destructive' });
+      return;
+    }
+    setDispatchingAdbId(merchant.businessId);
+    try {
+      const res = await fetch('/api/admin/seo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_merchant_rescue_whatsapp_adb',
+          businessId: merchant.businessId,
+          phone: merchant.ownerPhone,
+          message,
+          mode,
+          country: merchant.country || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast({
+          title: mode === 'auto_send' ? 'WhatsApp Sent via USB Phone' : 'Staged on Phone',
+          description: json.reason || `Dispatched to ${merchant.ownerPhone}`,
+        });
+        onRefresh();
+      } else {
+        toast({
+          title: 'USB Phone Unavailable — Opening wa.me',
+          description: json.reason || 'Falling back to WhatsApp Web / Desktop link.',
+        });
+        launchWhatsApp(merchant.ownerPhone, message);
+      }
+    } catch (e: any) {
+      toast({ title: 'USB Error — Opening wa.me', description: e.message });
+      launchWhatsApp(merchant.ownerPhone, message);
+    } finally {
+      setDispatchingAdbId(null);
+    }
+  };
+
+  const markManualWaSent = async (businessId: string) => {
+    try {
+      await fetch('/api/admin/seo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_merchant_rescue_whatsapp_adb',
+          businessId,
+          markOnly: true,
+        }),
+      });
+      onRefresh();
+    } catch (_) {}
+  };
+
+  const copyTextToClipboard = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1600);
+  };
 
   const openAccountBrief = async (row: LifecycleData['conversion'][number]) => {
     setLoadingBriefFor(row.id);
@@ -315,25 +578,49 @@ export function ZenGtmLifecycleViews({
   ) : null;
 
   // ───────────────────────────────────────────────────────────────────────────
-  // STAGE 02: ACTIVATION (NEW SIGNUPS & STALLED ONBOARDING CONCIERGE)
+  // STAGE 02: ACTIVATION (NEW SIGNUPS, HIGH-INTENT DROP-OFF RESCUE & AUTOPILOT)
   // ───────────────────────────────────────────────────────────────────────────
   if (stage === 'activate') {
-    const rows = (data?.activation || []).filter((r) => (activationFilter === 'stalled' ? r.stalled : true));
+    const allActivation = data?.activation || [];
+    const highIntentCount =
+      data?.summary.highIntentDropoffs ??
+      allActivation.filter((r) => r.intentTier === 'high_intent_dropoff').length;
+    const waQueuedCount =
+      data?.summary.whatsappQueued ??
+      allActivation.filter((r) => r.whatsappRescueQueue?.status === 'queued').length;
+
+    const rows = allActivation.filter((r) => {
+      if (activationFilter === 'high_intent') return r.intentTier === 'high_intent_dropoff';
+      if (activationFilter === 'wa_queue') return r.whatsappRescueQueue?.status === 'queued';
+      if (activationFilter === 'stalled') return r.stalled;
+      return true;
+    });
+
     return (
       <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#09090b]">
         {funnelStrip}
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-zinc-900/40 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#FBFBFA] dark:bg-zinc-900/40 shrink-0">
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-orange-500" />
-              <span>02 Activate &mdash; New Signups &amp; Concierge Onboarding</span>
+              <span>02 Activate &mdash; Drop-Off Rescue Autopilot &amp; Concierge Onboarding</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Signups from the last 30 days &bull; <strong className="text-amber-600">{data?.summary.stalledActivation || 0} stalled</strong> needing 3-min Excel import concierge &bull; <strong className="text-emerald-600">{data?.summary.activatedRecent || 0} activated (5+ sales)</strong>.
+              Daily 11:00 UTC autopilot emails dropped-off signups in their native language + queues localized WhatsApp drafts &bull;{' '}
+              <strong className="text-orange-600">{highIntentCount} high-intent (&ge;10m)</strong> &bull;{' '}
+              <strong className="text-amber-600">{data?.summary.stalledActivation || 0} stalled</strong> &bull;{' '}
+              <strong className="text-emerald-600">{waQueuedCount} WA queued</strong>.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="inline-flex bg-slate-100 dark:bg-[#111113] p-0.5 rounded-lg text-xs">
+              <button
+                type="button"
+                onClick={() => setActivationFilter('high_intent')}
+                className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'high_intent' ? 'bg-orange-600 text-white' : 'text-slate-500'}`}
+              >
+                🔥 High-Intent ({highIntentCount})
+              </button>
               <button
                 type="button"
                 onClick={() => setActivationFilter('stalled')}
@@ -343,12 +630,29 @@ export function ZenGtmLifecycleViews({
               </button>
               <button
                 type="button"
+                onClick={() => setActivationFilter('wa_queue')}
+                className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'wa_queue' ? 'bg-[#25D366] text-white' : 'text-slate-500'}`}
+              >
+                WA Queue ({waQueuedCount})
+              </button>
+              <button
+                type="button"
                 onClick={() => setActivationFilter('all')}
                 className={`px-2.5 py-1 rounded-md font-bold ${activationFilter === 'all' ? 'bg-slate-900 text-white dark:bg-white dark:text-zinc-900' : 'text-slate-500'}`}
               >
-                All 30d ({data?.activation.length || 0})
+                All 30d ({allActivation.length})
               </button>
             </div>
+            <Button
+              size="sm"
+              onClick={() => runAutopilotRescueNow(false)}
+              disabled={autopilotRunning || loading}
+              className="h-8 text-xs font-bold gap-1.5 bg-orange-600 hover:bg-orange-700 text-white"
+              title="Run the hyper-personalized multilingual rescue pass right now for eligible drop-offs (max 12)"
+            >
+              <Zap className={`w-3.5 h-3.5 ${autopilotRunning ? 'animate-pulse' : ''}`} />
+              <span>{autopilotRunning ? 'Running Autopilot...' : 'Run Autopilot Now'}</span>
+            </Button>
             <Button size="sm" variant="outline" onClick={onRefresh} disabled={loading} className="h-8 text-xs gap-1.5">
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -360,97 +664,345 @@ export function ZenGtmLifecycleViews({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#09090b] text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                <th className="py-3 px-6">Store &amp; Owner</th>
-                <th className="py-3 px-6">Milestone</th>
+                <th className="py-3 px-6">Store &amp; Global Profile</th>
+                <th className="py-3 px-6">Intent &amp; Telemetry</th>
                 <th className="py-3 px-6">Progress (SKUs / Sales)</th>
-                <th className="py-3 px-6">Diagnostic / Attribution</th>
-                <th className="py-3 px-6 text-right">Concierge Action</th>
+                <th className="py-3 px-6">Diagnostic &amp; Rescue Status</th>
+                <th className="py-3 px-6 text-right">Multilingual Rescue</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-xs">
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-16 text-center text-slate-400">
-                    No {activationFilter === 'stalled' ? 'stalled ' : ''}signups found in the last 30 days.
+                    No merchants matching this filter in the last 30 days.
                   </td>
                 </tr>
               ) : (
-                rows.map((m) => (
-                  <tr key={m.businessId} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
-                    <td className="py-3.5 px-6">
-                      <p className="font-bold text-slate-900 dark:text-white">{m.businessName}</p>
-                      <p className="text-[11px] text-slate-500">{m.ownerName} &bull; <span className="font-mono">{m.ownerEmail || 'No email'}</span></p>
-                      <p className="text-[10px] font-mono text-slate-400">Signed up {formatAge(m.createdAt)}</p>
-                    </td>
-                    <td className="py-3.5 px-6 whitespace-nowrap">
-                      {m.stage === 'activated' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                          <CheckCircle2 className="w-3 h-3" /> Activated
-                        </span>
-                      ) : m.stalled ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                          <AlertTriangle className="w-3 h-3" /> Stalled ({m.stage.replace('_', ' ')})
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700">
-                          {m.stage.replace('_', ' ')}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-6 font-mono text-xs text-slate-700 dark:text-zinc-300">
-                      <strong>{m.productsCount}</strong> SKUs &bull; <strong>{m.salesCount}</strong> sales
-                    </td>
-                    <td className="py-3.5 px-6 max-w-sm">
-                      <p className="text-xs text-slate-600 dark:text-zinc-300">{m.stallReason || 'Onboarding smoothly'}</p>
-                      {m.attributionSource && (
-                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 text-[10px] font-mono font-bold">
-                          Source: {m.attributionSource}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={sendingId === m.businessId || !m.ownerEmail}
-                          onClick={() =>
-                            dispatchLifecycleEmail(m.businessId, {
-                              stage: 'activate',
-                              businessId: m.businessId,
-                              email: m.ownerEmail,
-                              businessName: m.businessName,
-                              ownerName: m.ownerName,
-                            })
-                          }
-                          className="h-7 text-[11px] font-bold gap-1"
-                        >
-                          <Mail className="w-3 h-3 text-blue-500" />
-                          <span>{sendingId === m.businessId ? 'Sending...' : m.lastNudgedAt ? 'Nudged ✓' : 'Email Concierge'}</span>
-                        </Button>
-                        {m.ownerPhone && (
+                rows.map((m) => {
+                  const hasQueuedWa = m.whatsappRescueQueue?.status === 'queued';
+                  const hasSentWa = m.whatsappRescueQueue?.status === 'sent';
+                  const waText =
+                    m.whatsappRescueQueue?.message ||
+                    `Hi ${m.ownerName.split(' ')[0]}, Bello here (founder of Zeneva). Saw you explored Zeneva for ${m.businessName} — was there one specific feature missing for your store? Reply and I can set it up or build a custom workflow for you.`;
+
+                  return (
+                    <tr key={m.businessId} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
+                      <td className="py-3.5 px-6">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-bold text-slate-900 dark:text-white">{m.businessName}</p>
+                          {m.language && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-[10px] font-mono font-bold uppercase">
+                              {m.language}
+                            </span>
+                          )}
+                          {m.marketingOptOut && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">
+                              Opted Out
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {m.ownerName} &bull; <span className="font-mono">{m.ownerEmail || 'No email'}</span>
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-500">
+                          {m.businessCategory && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-500/10 text-orange-700 dark:text-orange-300 font-semibold">
+                              {m.businessCategory}
+                            </span>
+                          )}
+                          {(m.country || m.currency) && (
+                            <span className="inline-flex items-center gap-0.5 font-mono text-slate-500">
+                              <Globe className="w-2.5 h-2.5" />
+                              {[m.country, m.currency].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                          <span className="font-mono text-slate-400">Joined {formatAge(m.createdAt)}</span>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-6 whitespace-nowrap">
+                        <div className="flex flex-col gap-1 items-start">
+                          {m.intentTier === 'high_intent_dropoff' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-orange-100 text-orange-800 border border-orange-200">
+                              <Flame className="w-3 h-3 text-orange-600" />
+                              High-Intent ({formatUsageShort(m.totalUsageSeconds)})
+                            </span>
+                          ) : m.stage === 'activated' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              <CheckCircle2 className="w-3 h-3" /> Activated
+                            </span>
+                          ) : m.intentTier === 'first_sale_friction' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                              <AlertTriangle className="w-3 h-3" /> 1st-Sale Friction
+                            </span>
+                          ) : m.stalled ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              <AlertTriangle className="w-3 h-3" /> {(m.intentTier || m.stage).replace(/_/g, ' ')}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700">
+                              {m.stage.replace('_', ' ')}
+                            </span>
+                          )}
+                          <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
+                            <span className="inline-flex items-center gap-0.5">
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatUsageShort(m.totalUsageSeconds)}
+                            </span>
+                            <span>&bull;</span>
+                            <span>Seen {m.lastSeenAt ? formatAge(m.lastSeenAt) : '—'}</span>
+                          </div>
+                          {(m.platform || m.appVersion) && (
+                            <div className="text-[10px] font-mono text-slate-400">
+                              {m.platform || 'App'}
+                              {m.appVersion && (
+                                <span className={m.isOutdatedVersion ? ' text-amber-600 font-bold' : ''}>
+                                  {' '}v{m.appVersion}{m.isOutdatedVersion ? ' (outdated)' : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-6 font-mono text-xs text-slate-700 dark:text-zinc-300">
+                        <div>
+                          <strong>{m.productsCount}</strong> SKUs &bull; <strong>{m.salesCount}</strong> sales
+                        </div>
+                        {m.lastPage && (
+                          <p className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[140px]" title={m.lastPage}>
+                            Last: {m.lastPage}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-6 max-w-sm">
+                        <p className="text-xs text-slate-600 dark:text-zinc-300">{m.stallReason || 'Onboarding smoothly'}</p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {(m.rescueTouchCount || 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-mono font-bold">
+                              Rescue T{m.rescueTouchCount}/2 &bull; {formatAge(m.lastRescuedAt)}
+                            </span>
+                          )}
+                          {hasQueuedWa && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                              WA Draft Queued ({(m.whatsappRescueQueue?.language || m.language || 'en').toUpperCase()})
+                            </span>
+                          )}
+                          {hasSentWa && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                              WA Sent ✓
+                            </span>
+                          )}
+                          {m.attributionSource && (
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 text-[10px] font-mono font-bold">
+                              Source: {m.attributionSource}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
                           <Button
                             size="sm"
-                            onClick={() =>
-                              launchWhatsApp(
-                                m.ownerPhone,
-                                `Hi ${m.ownerName.split(' ')[0]}, Bello from Zeneva here! Saw you just set up ${m.businessName}. Send me your Excel stock sheet or a photo of a supplier invoice right here and I'll import all your products for you in 3 minutes!`,
-                              )
-                            }
-                            className="h-7 text-[11px] font-bold bg-[#25D366] hover:bg-[#1EBE5D] text-white gap-1"
+                            variant="outline"
+                            disabled={m.marketingOptOut}
+                            onClick={() => openRescueModal(m)}
+                            className="h-7 text-[11px] font-bold gap-1 border-orange-200 text-orange-700 hover:bg-orange-50 dark:border-orange-500/30 dark:text-orange-400"
+                            title="Preview & send hyper-personalized Email + WhatsApp in the merchant's language"
                           >
-                            <WhatsAppIcon className="w-3 h-3" />
-                            <span>WA</span>
+                            <Sparkles className="w-3 h-3 text-orange-500" />
+                            <span>{(m.rescueTouchCount || 0) >= 1 ? `AI Rescue T${Math.min(2, (m.rescueTouchCount || 0) + 1)}` : 'AI Rescue'}</span>
                           </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          {m.ownerPhone && (
+                            <Button
+                              size="sm"
+                              disabled={dispatchingAdbId === m.businessId}
+                              onClick={() =>
+                                hasQueuedWa
+                                  ? sendRescueWhatsAppViaPhone(m, waText, 'auto_send')
+                                  : openRescueModal(m)
+                              }
+                              className="h-7 text-[11px] font-bold bg-[#25D366] hover:bg-[#1EBE5D] text-white gap-1"
+                              title={hasQueuedWa ? 'Send queued localized WhatsApp via USB Android Phone (falls back to wa.me)' : 'Generate & send localized WhatsApp'}
+                            >
+                              <WhatsAppIcon className="w-3 h-3" />
+                              <span>{dispatchingAdbId === m.businessId ? 'Sending...' : hasQueuedWa ? 'Send WA' : 'WA'}</span>
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+
+        {/* Hyper-Personalized Multilingual Rescue Preview & Dispatch Dialog */}
+        <Dialog open={rescueModalOpen} onOpenChange={setRescueModalOpen}>
+          <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="w-4 h-4 text-orange-500" />
+                <span>Hyper-Personalized Drop-Off Rescue &mdash; {rescueMerchant?.businessName}</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                {rescueMerchant && (
+                  <span>
+                    {rescueMerchant.businessCategory || 'Retail'} &bull;{' '}
+                    {[rescueMerchant.country, rescueMerchant.currency].filter(Boolean).join(' · ')} &bull;{' '}
+                    Language: <strong>{rescueMerchant.languageLabel || rescueMerchant.language || 'English'}</strong> &bull;{' '}
+                    Time in app: <strong>{formatUsageShort(rescueMerchant.totalUsageSeconds)}</strong>
+                    {rescueMerchant.appVersion ? ` · v${rescueMerchant.appVersion}` : ''}
+                  </span>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+
+            {rescueLoading ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+                <RefreshCw className="w-5 h-5 animate-spin text-orange-500" />
+                <span>Crafting native {rescueMerchant?.languageLabel || ''} founder email + WhatsApp with custom-workflow hook...</span>
+              </div>
+            ) : (
+              <div className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-zinc-900 px-3 py-2 border border-slate-200/70 dark:border-zinc-800">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-slate-700 dark:text-zinc-200">
+                      Touch {rescuePack?.touchNumber || 1} of 2
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-mono text-[10px] font-bold">
+                      {(rescuePack?.language || rescueMerchant?.language || 'en').toUpperCase()} &middot; {rescuePack?.provider || 'ai'}
+                    </span>
+                    {rescueEligibilityReason && (
+                      <span className="text-[11px] text-slate-500">{rescueEligibilityReason}</span>
+                    )}
+                  </div>
+                  {rescueMerchant && (
+                    <div className="inline-flex gap-1">
+                      <Button
+                        size="sm"
+                        variant={rescuePack?.touchNumber === 1 ? 'default' : 'outline'}
+                        onClick={() => openRescueModal(rescueMerchant, 1)}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        Touch 1
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={rescuePack?.touchNumber === 2 ? 'default' : 'outline'}
+                        onClick={() => openRescueModal(rescueMerchant, 2)}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        Touch 2
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Email Editor */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-slate-700 dark:text-zinc-200 flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-blue-500" />
+                      Founder Email ({rescueMerchant?.ownerEmail || 'No email'})
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => copyTextToClipboard('email', `Subject: ${editSubject}\n\n${editEmailText}`)}
+                      className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
+                    >
+                      {copiedKey === 'email' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      {copiedKey === 'email' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={editSubject}
+                    onChange={(e) => setEditSubject(e.target.value)}
+                    placeholder="Email subject"
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs font-semibold"
+                  />
+                  <textarea
+                    rows={8}
+                    value={editEmailText}
+                    onChange={(e) => setEditEmailText(e.target.value)}
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs leading-relaxed font-sans"
+                  />
+                </div>
+
+                {/* WhatsApp Editor */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-slate-700 dark:text-zinc-200 flex items-center gap-1.5">
+                      <WhatsAppIcon className="w-3.5 h-3.5 text-[#25D366]" />
+                      Localized WhatsApp ({rescueMerchant?.ownerPhone || 'No phone on file'})
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => copyTextToClipboard('wa', editWhatsAppText)}
+                      className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
+                    >
+                      {copiedKey === 'wa' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      {copiedKey === 'wa' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={editWhatsAppText}
+                    onChange={(e) => setEditWhatsAppText(e.target.value)}
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs leading-relaxed"
+                  />
+                </div>
+
+                {/* Action Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {rescueMerchant?.ownerPhone && (
+                      <>
+                        <Button
+                          size="sm"
+                          disabled={dispatchingAdbId === rescueMerchant.businessId || !editWhatsAppText.trim()}
+                          onClick={() => sendRescueWhatsAppViaPhone(rescueMerchant, editWhatsAppText, 'auto_send')}
+                          className="h-8 text-xs font-bold bg-[#25D366] hover:bg-[#1EBE5D] text-white gap-1.5"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>{dispatchingAdbId === rescueMerchant.businessId ? 'Sending via USB...' : 'Send WA via USB Phone'}</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!editWhatsAppText.trim()}
+                          onClick={() => {
+                            launchWhatsApp(rescueMerchant.ownerPhone, editWhatsAppText);
+                            markManualWaSent(rescueMerchant.businessId);
+                          }}
+                          className="h-8 text-xs font-bold gap-1.5"
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5 text-[#25D366]" />
+                          <span>Open wa.me</span>
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={dispatchingRescueEmail || !rescueMerchant?.ownerEmail || !editSubject.trim() || !editEmailText.trim()}
+                    onClick={sendPersonalizedRescueEmail}
+                    className="h-8 text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{dispatchingRescueEmail ? 'Sending...' : 'Send Email + Queue WA'}</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     );
   }

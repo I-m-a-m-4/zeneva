@@ -72,6 +72,7 @@ import { Calendar } from '@/components/ui/calendar';
 import { format, subMonths, subDays, startOfMonth, parseISO } from 'date-fns';
 import { LineChart, Line, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 import { isCoreFeatureBlocked } from '@/lib/plan';
+import { diffChangedProductFields } from '@/lib/product-write-guards';
 import { apiBase } from '@/lib/platform';
 import { UpgradeOverlay } from '@/components/shared/upgrade-overlay';
 import {
@@ -616,7 +617,7 @@ function EditProductContent() {
             .filter(a => {
                 const actionType = (a as any).action?.type || (a as any).type;
                 const actionPayload = (a as any).action?.payload || (a as any).payload;
-                if (actionType === 'add-inventory-transaction') {
+                if (actionType === 'add-inventory-transaction' || actionType === 'adjust-stock') {
                     return actionPayload?.productId === product.id;
                 }
                 if (actionType === 'update-product') {
@@ -627,6 +628,21 @@ function EditProductContent() {
             .map(a => {
                 const actionType = (a as any).action?.type || (a as any).type;
                 const actionPayload = (a as any).action?.payload || (a as any).payload;
+                if (actionType === 'adjust-stock') {
+                    const p = actionPayload || {};
+                    const delta = Number(p.delta) || 0;
+                    return {
+                        id: `pending-${a.id}`,
+                        businessId: business?.id,
+                        productId: p.productId,
+                        type: delta >= 0 ? 'in' : 'out',
+                        quantity: Math.abs(delta),
+                        date: new Date((a as any).timestamp || (a as any).createdAt || Date.now()),
+                        notes: a.description || `Pending Stock Adjustment (${delta > 0 ? '+' : ''}${delta})`,
+                        createdBy: currentUserProfile?.name || 'Local User',
+                        _isPending: true,
+                    };
+                }
                 if (actionType === 'add-inventory-transaction') {
                     const p = actionPayload || {};
                     return {
@@ -708,10 +724,10 @@ function EditProductContent() {
                     quantity: Math.abs(unloggedDiff),
                     closingStock: liveStock,
                     date: (product as any)?.updatedAt || new Date(),
-                    notes: `Catalogue Adjustment / Stock Take (${unloggedDiff > 0 ? '+' : ''}${unloggedDiff})`,
-                    createdBy: 'System Reconciliation',
+                    notes: `Unlogged Stock Drift (${unloggedDiff > 0 ? '+' : ''}${unloggedDiff})`,
+                    createdBy: 'Unlogged Sync Gap',
                     _isReconciled: true,
-                    anomalies: ['Unlogged stock adjustment detected between ledger transactions and live catalogue.']
+                    anomalies: ['Live catalog stock differs from the last logged ledger balance — likely caused by an older offline update or external stock change.']
                 });
             }
         }
@@ -1054,68 +1070,46 @@ function EditProductContent() {
                 ? values.serialNumbersInput.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
                 : [];
             
-            const { serialNumbersInput: _, ...pureValues } = values;
+            const { serialNumbersInput: _, stock: submittedStock, ...pureNonStockValues } = values;
 
-            const updatedValues = {
-                ...pureValues,
+            const candidateValues: Record<string, any> = {
+                ...pureNonStockValues,
                 imageUrl,
                 isSerializable: rawSerials.length > 0 || !!values.isSerializable || !!industryConfig.hasSerialNumbers,
                 serialNumbers: rawSerials,
             };
-            const cleanData = Object.fromEntries(
-                Object.entries(updatedValues).filter(([_, v]) => v !== undefined)
-            );
 
-            // 2. Queue the update instead of direct write
-            addToQueue({
-                type: 'update-product',
-                payload: {
-                    productId: product.id,
-                    values: cleanData
-                }
-            }, `Updating product: ${values.name}`);
+            // Only send fields that ACTUALLY changed compared to `product`.
+            // Sending the entire form snapshot (`price`, `stock`, etc.) causes a stale
+            // or delayed offline save to silently clobber later price updates and sales
+            // made on other devices.
+            const changedFields = diffChangedProductFields(product as any, candidateValues);
 
-            // 3. Log stock adjustment if changed via queue for offline support
-            if (values.stock !== product.stock) {
-                const adjustment = values.stock - (product.stock || 0);
-                
+            // 2. Queue non-stock field updates ONLY when at least one non-stock field changed
+            if (Object.keys(changedFields).length > 0) {
                 addToQueue({
-                    type: 'add-audit-log',
+                    type: 'update-product',
                     payload: {
-                        businessId: business.id,
-                        userId: currentUserProfile.id,
-                        userName: currentUserProfile.name,
-                        userEmail: currentUserProfile.email,
-                        userRole: currentUserProfile.role,
-                        action: 'product.stock_adjustment',
-                        entityType: 'Product',
-                        entityId: product.id,
-                        details: { 
-                            entityName: product.name,
-                            oldStock: product.stock, 
-                            newStock: values.stock, 
-                            adjustment,
-                            reason: 'Full Edit Page'
-                        }
-                    }
-                }, `Logging stock adjustment for ${product.name}`);
-
-                const txRefId = `adj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-                addToQueue({
-                    type: 'add-inventory-transaction',
-                    payload: {
-                        businessId: business.id,
                         productId: product.id,
-                        productName: product.name,
-                        type: adjustment > 0 ? 'in' : 'out',
-                        quantity: Math.abs(adjustment),
-                        closingStock: values.stock,
-                        notes: `Manual adjustment from ${product.stock} to ${values.stock} (${adjustment > 0 ? '+' : ''}${adjustment})`,
-                        createdBy: currentUserProfile.name,
-                        referenceId: txRefId,
-                        date: new Date()
+                        values: changedFields
                     }
-                }, `Logging inventory transaction for ${product.name}`);
+                }, `Updating product: ${values.name}`);
+            }
+
+            // 3. Apply stock changes via atomic relative `adjust-stock` (`increment(delta)`),
+            // NEVER via an absolute `stock: N` overwrite in `update-product`.
+            // This composes cleanly with concurrent cashier sales and writes the matching
+            // `inventory_transactions` + `auditLogs` rows atomically using Firestore's live stock.
+            if (submittedStock !== product.stock) {
+                const adjustment = submittedStock - (product.stock || 0);
+                addToQueue({
+                    type: 'adjust-stock',
+                    payload: {
+                        productId: product.id,
+                        productName: values.name || product.name,
+                        delta: adjustment,
+                    }
+                }, `Full Edit Page stock adjustment for ${values.name || product.name} (${adjustment > 0 ? '+' : ''}${adjustment})`);
             }
 
             // 4. Log price and cost movements as a before/after pair.

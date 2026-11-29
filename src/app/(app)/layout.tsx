@@ -545,10 +545,13 @@ export default function AuthenticatedLayout({
 
   // Tiny per-user role snapshot so desktop/mobile sidebars keep rendering
   // authorized links immediately when relaunched offline before Firestore responds.
+  // Never write or read this cache while impersonating another user, or an earlier
+  // impersonated cashier's `permissions: { view_reports: false, ... }` will bleed
+  // into the next impersonated owner's sidebar.
   const sidebarRoleStorageKey = user?.uid ? `zeneva_sidebar_role_${user.uid}` : null;
 
   React.useEffect(() => {
-    if (typeof window === 'undefined' || !sidebarRoleStorageKey || !currentUserProfile?.role) return;
+    if (typeof window === 'undefined' || !sidebarRoleStorageKey || !currentUserProfile?.role || isImpersonating) return;
     try {
       window.localStorage.setItem(
         sidebarRoleStorageKey,
@@ -560,10 +563,10 @@ export default function AuthenticatedLayout({
     } catch {
       // Ignore storage quota errors; SQLite/IDB remain primary caches.
     }
-  }, [sidebarRoleStorageKey, currentUserProfile?.role, currentUserProfile?.permissions]);
+  }, [sidebarRoleStorageKey, currentUserProfile?.role, currentUserProfile?.permissions, isImpersonating]);
 
   const cachedOfflineRole = React.useMemo(() => {
-    if (!isMounted || !sidebarRoleStorageKey) return null;
+    if (!isMounted || !sidebarRoleStorageKey || isImpersonating) return null;
     try {
       const raw = window.localStorage.getItem(sidebarRoleStorageKey);
       if (!raw) return null;
@@ -574,7 +577,7 @@ export default function AuthenticatedLayout({
     } catch {
       return null;
     }
-  }, [isMounted, sidebarRoleStorageKey]);
+  }, [isMounted, sidebarRoleStorageKey, isImpersonating]);
 
   // Helper: resolve a navigation link for each notification.
   //
@@ -1333,8 +1336,8 @@ export default function AuthenticatedLayout({
 
   const userRole =
     currentUserProfile?.role ||
-    (!isOnline ? cachedOfflineRole?.role : undefined) ||
-    (!isOnline && isMounted && user
+    (!isOnline && !isImpersonating ? cachedOfflineRole?.role : undefined) ||
+    (!isOnline && !isImpersonating && isMounted && user
       ? (businessInstance?.ownerId && businessInstance.ownerId === user.uid ? 'admin' : 'vendor_operator')
       : undefined);
   const plan = businessInstance?.plan || 'starter';
@@ -1355,7 +1358,12 @@ export default function AuthenticatedLayout({
   const filterNavByRole = (items: any[]) => {
     if (!userRole) return [];
     const effectiveRole = userRole === 'owner' || userRole === 'super-admin' ? 'admin' : userRole;
-    const permissions = currentUserProfile?.permissions || cachedOfflineRole?.permissions || {};
+    // Once `currentUserProfile` has loaded, use ONLY its own permissions (an admin owner
+    // has `permissions === undefined`, which means full role access — NEVER fall back to
+    // `cachedOfflineRole.permissions` from localStorage!).
+    const permissions = currentUserProfile
+      ? (currentUserProfile.permissions || {})
+      : (!isOnline && !isImpersonating ? (cachedOfflineRole?.permissions || {}) : {});
     
     return items.filter(item => {
       // 1. Explicitly Enabled Override

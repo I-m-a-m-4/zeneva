@@ -68,6 +68,7 @@ import { DashboardCarousel } from '@/components/home/dashboard-carousel';
 import { ZenAIInsights } from '@/components/home/zen-ai-insights';
 import { PricingPlans } from '@/components/home/pricing-plans';
 import { SecurityBadges } from '@/components/home/security-badges';
+import { PlatformTraction } from '@/components/home/platform-traction';
 import { NativeRedirectHandler } from '@/components/home/native-redirect-handler';
 
 // `question`/`answer` stay English on purpose: they are what the FAQPage
@@ -202,6 +203,17 @@ export default function Home() {
                             {/* Left Column: Copy & Form */}
                             <div className="max-w-xl z-10 mx-auto lg:mx-0 text-center lg:text-start">
 
+                                <a
+                                    href="#traction"
+                                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-50/90 border border-orange-200/80 text-xs font-medium text-slate-800 mb-5 hover:bg-orange-100/80 transition-colors shadow-sm font-dm-sans"
+                                >
+                                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                                    <span>
+                                        <strong className="font-bold text-primary">₦500M+ GMV</strong> processed &middot; 81,500+ units sold
+                                    </span>
+                                    <ArrowRight className="w-3.5 h-3.5 text-primary shrink-0" />
+                                </a>
+
                                 <p className="uppercase text-xs font-semibold tracking-tight font-dm-sans mb-6 text-slate-900"><T k="landing.heroEyebrow" /></p>
                                 <h1 className="leading-[0.95] lg:text-6xl xl:text-7xl text-4xl md:text-5xl font-medium text-foreground tracking-tighter font-display mb-8">
                                     <T k="landing.heroLine1" /><br />
@@ -287,6 +299,9 @@ export default function Home() {
                     </main>
 
                     <MarqueeSection />
+
+                    {/* Live Platform Traction & ₦500M+ GMV Milestone */}
+                    <PlatformTraction />
 
                     {/* Dashboard Preview Section - Carousel */}
                     <DashboardCarousel />

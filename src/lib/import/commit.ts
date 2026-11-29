@@ -25,7 +25,7 @@ import type { CommitPlan, DraftProduct, ImportField, StagedRow } from './types';
 /** One queued write, in the shape `pos-context`'s queue expects. */
 export type CommitWrite =
   | { type: 'add-product'; payload: Record<string, any>; description: string }
-  | { type: 'update-product'; payload: { productId: string; values: Record<string, any> }; description: string }
+  | { type: 'update-product'; payload: { productId: string; values: Record<string, any>; forceAbsoluteStock?: boolean }; description: string }
   | { type: 'bulk-update-products'; payload: { productIds: string[]; values: Record<string, any> }; description: string };
 
 export type CommitBundle = {
@@ -222,7 +222,11 @@ export function buildWrites(
 
     writes.push({
       type: 'update-product',
-      payload: { productId: existing.id, values },
+      payload: {
+        productId: existing.id,
+        values,
+        ...(values.stock !== undefined ? { forceAbsoluteStock: true } : {}),
+      },
       description: `Updating ${existing.name}`,
     });
   }
