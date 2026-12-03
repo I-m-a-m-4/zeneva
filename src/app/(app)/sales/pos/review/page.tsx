@@ -25,12 +25,19 @@ import { trackFeature } from '@/lib/product-telemetry';
 import { formatNumber, formatDateTime } from '@/lib/i18n/format';
 import { qualifyReferralOnSale } from '@/actions/referral';
 import { getSynchronizedNow } from '@/lib/server-time';
+import {
+    formatCartItemDisplayName,
+    getProductCartBaseUnits,
+    normalizeMultiplier,
+    resolveCatalogUnitPrice,
+    resolveUomCost,
+} from '@/lib/uom';
 
 
 function ReviewPageContent() {
     const router = useRouter();
     const { toast } = useToast();
-    const { cart, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, currencySymbol, resetPOS, products, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
+    const { cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, currencySymbol, resetPOS, products, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
     const firestore = useFirestore();
     const business = useBusiness();
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
@@ -84,25 +91,35 @@ function ReviewPageContent() {
         id: 'temp-id',
         businessId: business?.id || 'temp-biz-id',
         receiptNumber: stableReceiptNumber,
-        items: cart.map(item => ({
-            productId: item.product.id,
-            name: item.product.name,
-            quantity: item.quantity,
-            price: item.product.price,
-            costPrice: item.costPriceOverride ?? item.product.costPrice ?? 0,
-            priceOverridden: !!item.isPriceOverride,
-            priceOverrideNote: item.priceOverrideNote || null
-        })),
+        items: cart.map(item => {
+            const mult = normalizeMultiplier(item.multiplier);
+            const lineTier = item.priceTier || pricingTier || 'retail';
+            return {
+                productId: item.product.id,
+                name: formatCartItemDisplayName(item.product.name, item.unit),
+                quantity: item.quantity,
+                unit: item.unit || null,
+                multiplier: mult,
+                priceTier: lineTier,
+                price: item.product.price,
+                costPrice: item.costPriceOverride ?? resolveUomCost(item.product.costPrice, mult),
+                unitCostIncludesMultiplier: true,
+                priceOverridden: !!item.isPriceOverride,
+                listPrice: item.originalPrice ?? item.product.price,
+                priceOverrideNote: item.priceOverrideNote || null
+            };
+        }),
         customer: selectedCustomer || undefined,
         subtotal,
         tax,
         discount,
         total,
+        priceTier: pricingTier || 'retail',
         paymentMethod: paymentMethod as 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split',
         splitPayments: paymentMethod === 'Split' ? splitPayments : undefined,
         status: (paymentMethod === 'Invoice' ? 'unpaid' : 'paid') as 'pending' | 'unpaid' | 'paid',
         createdAt: backdatedAt || getSynchronizedNow(), // Synchronized server-clock time
-    }), [stableReceiptNumber, business?.id, cart, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments, backdatedAt]);
+    }), [stableReceiptNumber, business?.id, cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments, backdatedAt]);
 
     const isAutoPromptedRef = React.useRef(false);
     const [showUpgradeOverlay, setShowUpgradeOverlay] = React.useState(false);
@@ -149,10 +166,26 @@ function ReviewPageContent() {
 
         try {
         // 1. Validations (Backorder & Operating Hours)
+        // Check combined base units per product across all lines (e.g., 1 Pack + 5 Sachets = 15 Sachets).
+        const allowBackorders = business.settings?.allowBackorders ?? true;
+        const checkedProductIds = new Set<string>();
         for (const cartItem of cart) {
+            if (checkedProductIds.has(cartItem.product.id)) continue;
+            checkedProductIds.add(cartItem.product.id);
             const productFromCache = products.find(p => p.id === cartItem.product.id);
             const isService = productFromCache?.categoryType === 'service';
-            if (!isService && (!productFromCache || (productFromCache.stock || 0) < cartItem.quantity)) {
+            const totalBaseUnitsNeeded = getProductCartBaseUnits(cart, cartItem.product.id);
+            if (!isService && (!productFromCache || (productFromCache.stock || 0) < totalBaseUnitsNeeded)) {
+                if (!allowBackorders) {
+                    checkoutStartedRef.current = false;
+                    setIsCompleting(false);
+                    toast({
+                        variant: 'destructive',
+                        title: 'Out of stock',
+                        description: `${cartItem.product.name} requires ${totalBaseUnitsNeeded} ${productFromCache?.baseUnit || 'units'}, but only ${productFromCache?.stock || 0} available. Backorders are disabled.`
+                    });
+                    return;
+                }
                 toast({
                     variant: 'backorder' as any,
                     title: t('pos.backorderTitle'),
@@ -199,39 +232,48 @@ function ReviewPageContent() {
 
         const itemsForReceipt = cart.map(cartItem => {
             const masterProduct = products.find(p => p.id === cartItem.product.id);
-            const costPrice = cartItem.costPriceOverride ?? (masterProduct?.costPrice || 0);
+            const mult = normalizeMultiplier(cartItem.multiplier);
+            const lineTier = cartItem.priceTier || pricingTier || 'retail';
+            const catalogUnitPrice = masterProduct
+                ? resolveCatalogUnitPrice(masterProduct, cartItem.unit, mult, lineTier)
+                : (cartItem.originalPrice ?? cartItem.product.price);
 
-            // SECURITY: If not a manual override, use the price from the master product list
+            // Cost is ALWAYS stored per sold unit (e.g., Pack cost = sachetCost × multiplier)
+            // so `costPrice * quantity` equals true COGS across reports, rating, and forensics.
+            const unitCostPrice =
+                cartItem.costPriceOverride !== undefined
+                    ? cartItem.costPriceOverride
+                    : resolveUomCost(masterProduct?.costPrice ?? cartItem.product.costPrice, mult);
+
+            // SECURITY: If not a manual override, use the catalog unit price from the master product list
             let finalPrice = cartItem.product.price;
             if (!cartItem.isPriceOverride && masterProduct) {
-                if (cartItem.unit) {
-                    // Check if there's a unit conversion with a specific price override
-                    const conversion = masterProduct.uomConversions?.find(u => u.unitName === cartItem.unit);
-                    finalPrice = conversion?.price ?? (masterProduct.price * (cartItem.multiplier || 1));
-                } else {
-                    finalPrice = masterProduct.price;
-                }
+                finalPrice = catalogUnitPrice;
             }
 
             // Detect if the price in cart was tampered with (different from expected)
-            if (finalPrice !== cartItem.product.price) {
+            if (Math.abs(finalPrice - cartItem.product.price) > 0.001) {
                 console.warn(`Price mismatch detected for ${cartItem.product.name}. Expected ${finalPrice}, got ${cartItem.product.price}. Reverting to secure price.`);
             }
 
+            const isTrulyOverridden = !!cartItem.isPriceOverride && Math.abs(finalPrice - catalogUnitPrice) > 0.001;
+
             secureSubtotal += finalPrice * cartItem.quantity;
-            secureTotalCost += costPrice * cartItem.quantity;
+            secureTotalCost += unitCostPrice * cartItem.quantity;
 
             return {
                 productId: cartItem.product.id,
-                name: cartItem.unit ? `${cartItem.product.name} (${cartItem.unit})` : cartItem.product.name,
+                name: formatCartItemDisplayName(cartItem.product.name, cartItem.unit),
                 quantity: cartItem.quantity,
                 unit: cartItem.unit || null,
-                multiplier: cartItem.multiplier || 1,
+                multiplier: mult,
+                priceTier: lineTier,
                 price: finalPrice,
-                costPrice: costPrice,
+                costPrice: unitCostPrice,
+                unitCostIncludesMultiplier: true,
                 /*
                  * Whether the cashier typed this price in, and what the shelf
-                 * said at the time.
+                 * said at the time (for THIS sold unit, e.g., Pack list price for a Pack).
                  *
                  * A manual price is the most direct way to under-charge without
                  * a discount showing on the receipt total — the customer can pay
@@ -242,8 +284,8 @@ function ReviewPageContent() {
                  * later flags every honest price rise as an override.
                  * See src/lib/forensics.ts, check D4.
                  */
-                priceOverridden: !!cartItem.isPriceOverride,
-                listPrice: masterProduct?.price ?? cartItem.originalPrice ?? finalPrice,
+                priceOverridden: isTrulyOverridden,
+                listPrice: catalogUnitPrice,
                 priceOverrideNote: cartItem.priceOverrideNote,
             };
         });
@@ -287,6 +329,7 @@ function ReviewPageContent() {
             total: secureTotal,
             totalCost: secureTotalCost,
             profit,
+            priceTier: pricingTier || 'retail',
             paymentMethod,
             ...(paymentMethod === 'Split' && splitPayments.length > 0 ? { splitPayments } : {}),
             status,
@@ -433,7 +476,7 @@ function ReviewPageContent() {
                 const items_html = cart.map(item =>
                     `<tr>
                         <td style="padding: 5px; border-bottom: 1px solid #eee;">
-                            <div style="font-weight: bold;">${item.product.name}</div>
+                            <div style="font-weight: bold;">${formatCartItemDisplayName(item.product.name, item.unit)}</div>
                             <div style="color: #666; font-size: 12px;">${item.quantity} x ${currencySymbol}${money(item.product.price)}</div>
                         </td>
                         <td style="padding: 5px; text-align: right; border-bottom: 1px solid #eee;">
@@ -537,7 +580,7 @@ function ReviewPageContent() {
             toast({ variant: 'destructive', title: t('errors.genericTitle'), description: t('pos.completeSaleFailed') });
         }
 
-    }, [business, user, cart, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
+    }, [business, user, cart, pricingTier, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
 
     // **Auto-Submit Logic**
     // We only want to trigger this ONCE when auto-prompted

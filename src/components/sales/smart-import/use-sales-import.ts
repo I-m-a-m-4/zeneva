@@ -45,7 +45,7 @@ import {
 } from '@/lib/import/sales';
 
 export type SalesImportStage = 'pick' | 'reading' | 'map' | 'review' | 'committing' | 'done';
-export type SalesImportSource = 'spreadsheet' | 'paste' | 'document' | 'text';
+export type SalesImportSource = 'spreadsheet' | 'paste' | 'document' | 'text' | 'desktop';
 
 export function useSalesImport(mode: SalesImportMode, onFinished: () => void) {
   const { toast } = useToast();
@@ -228,6 +228,15 @@ export function useSalesImport(mode: SalesImportMode, onFinished: () => void) {
         return;
       }
       acceptTable(parsed.table, 'paste');
+    },
+    [acceptTable],
+  );
+
+  const loadCaptured = React.useCallback(
+    (captured: RawTable, captureNotes: string[] = []) => {
+      setError(null);
+      setNotes([]);
+      acceptTable(captured, 'desktop', captureNotes);
     },
     [acceptTable],
   );
@@ -504,6 +513,7 @@ export function useSalesImport(mode: SalesImportMode, onFinished: () => void) {
     loadAnyFile,
     loadSpreadsheetFile,
     loadPaste,
+    loadCaptured,
     loadDocument,
     loadText,
     chooseSheet,

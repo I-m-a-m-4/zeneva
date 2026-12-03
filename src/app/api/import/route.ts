@@ -46,13 +46,17 @@
 
 import { NextResponse } from 'next/server';
 import {
+  AI_CONFIG,
   callOpenRouterDocumentJson,
+  extractJsonFromText,
   generateObjectWithCascade,
   getVisionModel,
+  groq,
+  hasGroqKey,
   hasOpenRouterKey,
   isAIConfigured,
 } from '@/ai/provider';
-import { generateObject } from 'ai';
+import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminFirestore } from '@/firebase/admin';
@@ -292,6 +296,26 @@ const ParseSalesSchema = z.object({
     .nullable()
     .optional()
     .describe('One short sentence about anything unreadable. Empty if all was clear.'),
+});
+
+const OrganizeShadowSchema = z.object({
+  products: z
+    .array(AiRowSchema)
+    .describe('Clean, deduplicated retail products extracted from the legacy POS text, with OCR typos fixed and a clean retail category assigned to every product.'),
+  categories: z
+    .array(z.string())
+    .describe('Distinct clean store category names used across the extracted products (reusing existing store categories when appropriate).'),
+  customers: z
+    .array(AiCustomerSchema)
+    .describe('Clean, deduplicated customers found in the legacy POS text. Put any credit/debt balance owed inside notes (e.g. "Balance owed: 15,000").'),
+  sales: z
+    .array(AiSaleRecordSchema)
+    .describe('Distinct checkout receipts, invoices, or historical sales rows extracted from the legacy POS text.'),
+  note: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('One short helpful summary sentence of what was organized or skipped.'),
 });
 
 /**
@@ -611,6 +635,22 @@ Rules:
 - Do NOT include subtotal, tax, discount, or grand total rows inside the "items" array.
 - If unreadable or blank, return an empty records array and explain briefly in "note".`;
 
+const ORGANIZE_SHADOW_PROMPT = `You are Zeneva's Desktop Migration Organizer. You receive raw text snippets captured locally (via Windows UI Automation and Windows OCR) from a merchant's OLD desktop or web POS/accounting program.
+
+Your job is to turn messy screen dumps into clean, deduplicated Zeneva records across four buckets:
+1. "products" — every real product/item shown in inventory lists, product cards, or checkout screens.
+2. "categories" — clean retail category names covering those products.
+3. "customers" — every real customer/client (with phone, email, code, totalSpent, and any credit/debt balance owed recorded in "notes").
+4. "sales" — every real checkout receipt, invoice, or historical sales log row (both single receipt screens AND multi-row sales history tables).
+
+Critical Rules:
+- MULTI-LINE FORMS: Legacy POS screens often stack labels above values (e.g., "Selling Price" on one line, "4,500" on the next). Rejoin them cleanly.
+- OCR HEALING: Fix obvious OCR character errors in numbers and common product words (e.g., "4,5O0" -> "4500", "08O3" -> "0803"), while preserving leading zeros on phone numbers and never inventing prices, stock counts, phone numbers, or emails that were not present.
+- AUTO-CATEGORIZATION: Assign every product a clean, sensible retail category. Reuse the merchant's existing store categories whenever one fits; otherwise choose concise, consistent retail categories (e.g., "Beverages", "Groceries", "Snacks", "Personal Care", "Pharmacy", "Electronics", "Household"). List all distinct categories used in "categories".
+- DEDUPLICATE: If the same product or customer appears across multiple captured screens, merge their details into ONE entry (e.g., Day 1 selling price + Day 2 cost price, stock, and SKU).
+- REJECT NOISE: Ignore menus, window titles, buttons, pagination ("Page 1 of 40"), column headers, and UI chrome ("File", "Edit", "Save", "Search", "Logout").
+- PRIVACY: If any snippet looks like login credentials, passwords, OTPs, or personal banking, ignore it completely.`;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Handler
 // ─────────────────────────────────────────────────────────────────────────────
@@ -701,7 +741,17 @@ export async function POST(req: Request) {
     action === 'parse-sales-text' ||
     action === 'parse-sales-document';
 
-  if (needsCustomerPermission) {
+  const isShadowOrganize = action === 'organize-shadow-capture';
+
+  if (isShadowOrganize) {
+    const canAny =
+      caller?.permissions?.manage_inventory !== false ||
+      caller?.permissions?.view_customers !== false ||
+      caller?.permissions?.record_sales !== false;
+    if (!canAny) {
+      return fail(403, 'You do not have permission to import store records.');
+    }
+  } else if (needsCustomerPermission) {
     if (caller?.permissions?.view_customers === false) {
       return fail(403, 'You do not have permission to manage customers.');
     }
@@ -845,6 +895,8 @@ async function runAction(action: ImportAiAction, body: any): Promise<ActionResul
       return parseSalesTextAction(body);
     case 'parse-sales-document':
       return parseSalesDocumentAction(body);
+    case 'organize-shadow-capture':
+      return organizeShadowCapture(body);
   }
 }
 
@@ -1296,6 +1348,164 @@ async function bulkOp(body: any): Promise<ActionResult> {
   if ('error' in built) return { data: { refusal: built.error }, usage };
 
   return { data: { op: built.op, explanation: object.explanation }, usage };
+}
+
+const SHADOW_SENSITIVE_LINE_RE = /\b(password|passcode|pin\s*code|cvv|seed\s*phrase|secret\s*key|bearer\s+[a-z0-9._-]{16,})\b/i;
+
+const SHADOW_JSON_CONTRACT = `
+Return ONLY a valid JSON object (no markdown fences, no commentary) with this exact shape:
+{
+  "products": [{ "name": "string", "sku": "optional", "category": "clean category", "price": "optional", "costPrice": "optional", "stock": "optional", "unit": "optional", "expiryDate": "optional" }],
+  "categories": ["string"],
+  "customers": [{ "name": "string", "phone": "optional", "email": "optional", "code": "optional", "notes": "optional", "totalSpent": "optional" }],
+  "sales": [{ "reference": "optional", "date": "YYYY-MM-DD optional", "customerName": "optional", "paymentMethod": "Cash|Card|Bank Transfer|Invoice optional", "status": "paid|unpaid|pending optional", "total": "string", "notes": "optional", "items": [{ "name": "string", "quantity": "optional", "unitPrice": "optional" }] }],
+  "note": "one short summary sentence or null"
+}
+All numeric fields MUST be strings (never drop leading zeros on phone numbers). Omit fields not found; return empty arrays when a bucket has no entries.`;
+
+/**
+ * Groq-first text-only organizer for local Desktop / 48-Hour Shadow Watch snippets.
+ *
+ * Engineered specifically around Groq's ~8K TPM free/fast tier:
+ *  - Caps each batch cleanly at 5,200 chars (~1,350 input tokens) so input + output
+ *    stays safely under ~4,000 tokens per call (the client chunks larger 48h captures).
+ *  - Calls Groq directly via `generateText` + `extractJsonFromText` + Zod coercion first
+ *    (avoiding strict-schema tool_use rejections on deeply nested optional arrays),
+ *    falling back to `generateObjectWithCascade` only if Groq fails.
+ *  - Never receives screenshots and never writes to Firestore (Law 3).
+ */
+async function organizeShadowCapture(body: any): Promise<ActionResult> {
+  const rawSnippets: any[] = Array.isArray(body?.snippets) ? body.snippets.slice(0, 20) : [];
+  if (rawSnippets.length === 0) {
+    throw new Error('No captured screen text was supplied to organize.');
+  }
+
+  const currency = String(body?.currency ?? '').slice(0, 8);
+  const existingCategories: string[] = Array.isArray(body?.categories)
+    ? body.categories
+        .slice(0, LIMITS.categories)
+        .map((c: any) => String(c ?? '').trim().slice(0, 60))
+        .filter(Boolean)
+    : [];
+
+  // Safely sized for Groq's 8K TPM budget (~1,350 input tokens + ~1,800 output tokens)
+  const MAX_TOTAL_CHARS = 5_200;
+  let usedChars = 0;
+  const formattedBlocks: string[] = [];
+
+  for (let i = 0; i < rawSnippets.length; i++) {
+    const s = rawSnippets[i];
+    const appName = String(s?.appName ?? 'Legacy POS').trim().slice(0, 60);
+    const windowTitle = String(s?.windowTitle ?? '').trim().slice(0, 100);
+    const safeLines = String(s?.text ?? '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !SHADOW_SENSITIVE_LINE_RE.test(l));
+
+    if (safeLines.length === 0) continue;
+    const block = `--- Screen ${i + 1} (${appName}${windowTitle ? ` · ${windowTitle}` : ''}) ---\n${safeLines.join('\n')}`;
+    if (usedChars + block.length > MAX_TOTAL_CHARS) {
+      const remaining = MAX_TOTAL_CHARS - usedChars;
+      if (remaining > 200) {
+        formattedBlocks.push(block.slice(0, remaining));
+      }
+      break;
+    }
+    formattedBlocks.push(block);
+    usedChars += block.length;
+  }
+
+  if (formattedBlocks.length === 0) {
+    return {
+      data: {
+        products: [],
+        categories: [],
+        customers: [],
+        sales: [],
+        note: 'No readable business records were found in those captured screens.',
+      },
+      usage: {},
+    };
+  }
+
+  const contextLines = [
+    currency ? `Store currency symbol: ${currency}` : '',
+    existingCategories.length > 0
+      ? `Existing Zeneva store categories (reuse these when fitting): ${existingCategories.join(', ')}`
+      : 'This store has no categories set up yet — assign clean, consistent retail categories to every product.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const fullPrompt = `${contextLines}\n\nCaptured Legacy App Screens:\n\n${formattedBlocks.join('\n\n')}`;
+
+  let object: z.infer<typeof OrganizeShadowSchema> | null = null;
+  let usage: any = {};
+
+  // Primary lane: Groq direct JSON mode (exploits fast Groq quota without strict-schema rejections)
+  if (hasGroqKey()) {
+    const groqModelId =
+      process.env.GROQ_FAST_MODEL || process.env.GROQ_MODEL || AI_CONFIG.groq.defaultFastModel;
+    try {
+      const res = await generateText({
+        model: groq(groqModelId) as any,
+        system: `${ORGANIZE_SHADOW_PROMPT}\n${SHADOW_JSON_CONTRACT}`,
+        prompt: fullPrompt,
+        temperature: 0.1,
+      });
+      const rawJson = extractJsonFromText(res.text);
+      const coerced = {
+        products: Array.isArray(rawJson?.products) ? rawJson.products : [],
+        categories: Array.isArray(rawJson?.categories)
+          ? rawJson.categories.map((c: any) => String(c ?? '')).filter(Boolean)
+          : [],
+        customers: Array.isArray(rawJson?.customers) ? rawJson.customers : [],
+        sales: Array.isArray(rawJson?.sales) ? rawJson.sales : [],
+        note: typeof rawJson?.note === 'string' ? rawJson.note : null,
+      };
+      const parsed = OrganizeShadowSchema.safeParse(coerced);
+      if (parsed.success) {
+        object = parsed.data;
+        usage = res.usage ?? {};
+      }
+    } catch (groqErr) {
+      console.warn('[import/organize-shadow-capture] Groq direct pass fell back:', groqErr);
+    }
+  }
+
+  // Fallback lane: cascade across OpenRouter / Gemini if Groq was unavailable or rate-limited
+  if (!object) {
+    const fallback = await generateObjectWithCascade({
+      task: 'fast-json',
+      schema: OrganizeShadowSchema,
+      system: ORGANIZE_SHADOW_PROMPT,
+      prompt: fullPrompt,
+    });
+    object = fallback.object;
+    usage = fallback.usage;
+  }
+
+  const cleanCategories = Array.from(
+    new Set(
+      [
+        ...(object.categories ?? []),
+        ...(object.products ?? []).map((p) => p.category ?? ''),
+      ]
+        .map((c) => String(c ?? '').trim())
+        .filter((c) => c.length >= 2 && c.length <= 60 && c.toLowerCase() !== 'uncategorized'),
+    ),
+  );
+
+  return {
+    data: {
+      products: (object.products ?? []).filter((p) => p?.name && p.name.trim().length >= 2),
+      categories: cleanCategories,
+      customers: (object.customers ?? []).filter((c) => c?.name && c.name.trim().length >= 2),
+      sales: (object.sales ?? []).filter((s) => Boolean(s?.total || (s?.items && s.items.length > 0))),
+      note: object.note ?? null,
+    },
+    usage,
+  };
 }
 
 /**

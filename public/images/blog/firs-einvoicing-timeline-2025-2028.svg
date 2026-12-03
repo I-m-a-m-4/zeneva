@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" fill="none" role="img" aria-label="Nigeria NRS FIRS Merchant Buyer Solution e-invoicing rollout timeline from November 2025 through January 2028 by business turnover tier">
+  <rect width="960" height="380" rx="24" fill="#F9F8F6"/>
+  <rect x="16" y="16" width="928" height="348" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="48" y="56" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#F47125" letter-spacing="1.6">NRS (FIRS) MERCHANT BUYER SOLUTION · PEPPOL BIS BILLING 3.0 UBL</text>
+  <text x="48" y="84" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#0F172A">Nigeria E-Invoicing Mandatory Rollout &amp; Enforcement Schedule</text>
+
+  <!-- Phase 1 -->
+  <rect x="48" y="114" width="268" height="176" rx="16" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2"/>
+  <rect x="66" y="132" width="108" height="24" rx="12" fill="#059669"/>
+  <text x="120" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">PHASE 1 · LIVE</text>
+  <text x="66" y="182" font-family="system-ui, sans-serif" font-size="17" font-weight="800" fill="#064E3B">₦5B+ Turnover</text>
+  <text x="66" y="206" font-family="system-ui, sans-serif" font-size="12" fill="#065F46">Mandatory: Nov 2025</text>
+  <text x="66" y="226" font-family="system-ui, sans-serif" font-size="12" fill="#065F46">Enforcement: Active</text>
+  <text x="66" y="256" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#047857">Large taxpayers + IRN/QR clearance</text>
+
+  <!-- Arrow 1 -->
+  <path d="M324 202 H340" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Phase 2 -->
+  <rect x="346" y="114" width="268" height="176" rx="16" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
+  <rect x="364" y="132" width="132" height="24" rx="12" fill="#F47125"/>
+  <text x="430" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">PHASE 2 · NEXT UP</text>
+  <text x="364" y="182" font-family="system-ui, sans-serif" font-size="17" font-weight="800" fill="#0F172A">₦1B – ₦5B Turnover</text>
+  <text x="364" y="206" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Mandatory: 1 Jul 2026</text>
+  <text x="364" y="226" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#EA580C">Enforcement: Jan 2027</text>
+  <text x="364" y="256" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#9A3412">Penalty: ₦200k + 100% VAT due</text>
+
+  <!-- Arrow 2 -->
+  <path d="M622 202 H638" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Phase 3 -->
+  <rect x="644" y="114" width="268" height="176" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="662" y="132" width="128" height="24" rx="12" fill="#1E293B"/>
+  <text x="726" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">PHASE 3 · SMES</text>
+  <text x="662" y="182" font-family="system-ui, sans-serif" font-size="17" font-weight="800" fill="#0F172A">Under ₦1B Turnover</text>
+  <text x="662" y="206" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Mandatory: Jul 2027</text>
+  <text x="662" y="226" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Enforcement: Jan 2028</text>
+  <text x="662" y="256" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#334155">Build itemised digital sales trail now</text>
+
+  <rect x="48" y="308" width="864" height="38" rx="10" fill="#F1F5F9"/>
+  <text x="66" y="331" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#334155">Small-Business Triple Test (Nigeria Tax Act 2025): Turnover ≤ ₦100M + Fixed Assets ≤ ₦250M + Non-Professional Services = 0% CIT</text>
+</svg>

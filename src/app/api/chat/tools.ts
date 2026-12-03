@@ -11,6 +11,13 @@ import { buildProductIndex } from '@/lib/import/match';
 import { resolveOne } from '@/lib/import/cost-prices';
 import { describeBulkOp, previewBulkOp } from '@/lib/import/bulk-ops';
 import { performImageSearch } from '../images/search/route';
+import {
+  checkMarketPricesFromWeb,
+  discoverWholesaleSuppliersFromWeb,
+  lookupProductSpecFromWeb,
+  resolveProductAlternativesFromWeb,
+  scanNafdacSafetyAlertsFromWeb,
+} from '@/lib/server/web-intelligence';
 
 /**
  * Zen AI's toolkit.
@@ -344,10 +351,13 @@ type Stat = { label: string; value: any; format?: 'currency' | 'percent' | 'numb
  * are marked `deleted` so the card can say so instead of showing a real product
  * priced at zero with no stock.
  */
-function productCards(entries: Array<{ p?: any; name?: string; stats: Stat[] }>) {
-  return entries.map(({ p, name, stats }) =>
-    p
-      ? { ...slimProduct(p), stats }
+function productCards(
+  entries: Array<{ p?: any; name?: string; stats: Stat[]; sources?: Array<{ title: string; url: string }> }>,
+) {
+  return entries.map(({ p, name, stats, sources }) => {
+    const cleanSources = Array.isArray(sources) && sources.length > 0 ? sources.slice(0, 3) : undefined;
+    return p
+      ? { ...slimProduct(p), stats, ...(cleanSources ? { sources: cleanSources } : {}) }
       : {
           id: `deleted:${name ?? 'unknown'}`,
           name: name ?? 'Unnamed',
@@ -355,8 +365,9 @@ function productCards(entries: Array<{ p?: any; name?: string; stats: Stat[] }>)
           price: null, costPrice: null, stock: null, lowStockThreshold: 5,
           imageUrl: null, baseUnit: null, expiryDate: null,
           deleted: true, stats,
-        },
-  );
+          ...(cleanSources ? { sources: cleanSources } : {}),
+        };
+  });
 }
 
 type Ctx = {
@@ -557,7 +568,19 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
   // Per-request caches. A single turn can call six tools that all need the
   // same receipts; without this that is six identical Firestore reads.
   let productCache: any[] | null = null;
+  let businessCache: any | null = null;
   const receiptCache = new Map<number, any[]>();
+
+  async function loadBusinessSettings(): Promise<any> {
+    if (businessCache !== null) return businessCache;
+    try {
+      const snap = await db.collection('businessInstances').doc(businessId).get();
+      businessCache = snap?.exists ? (snap.data()?.settings ?? {}) : {};
+    } catch {
+      businessCache = {};
+    }
+    return businessCache;
+  }
 
   async function allProducts(): Promise<any[]> {
     if (productCache) return productCache;
@@ -2982,6 +3005,420 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
         } catch (e: any) { return fail('Failed to forecast stockouts', e); }
       },
     }),
+    // ═══════════════════════════════════════════════════════════════════════
+    // LIVE WEB & PHARMACY INTELLIGENCE — read-only, Redis-cached
+    // ═══════════════════════════════════════════════════════════════════════
+
+    lookupProductSpecs: tool({
+      description:
+        'Look up official product specifications from live web sources by name or barcode: brand, manufacturer, size/strength/dosage, key specs or ingredients, category, suggested base unit & pack size, and concise description.',
+      inputSchema: z.object({
+        productName: z.string().describe('Product name to look up (e.g. "Peak Milk 400g", "iPhone 15 128GB", "Augmentin 625mg").'),
+        barcode: z.string().optional().describe('Optional barcode / EAN / SKU printed on the pack.'),
+      }),
+      execute: async ({ productName, barcode }) => {
+        try {
+          const settings = await loadBusinessSettings();
+          const spec = await lookupProductSpecFromWeb({
+            query: productName,
+            barcode,
+            industry: settings?.industry,
+            availableCategories: Array.isArray(settings?.productCategories) ? settings.productCategories : [],
+          });
+          const rows = [
+            { Field: 'Product Name', Value: spec.canonicalName },
+            ...(spec.manufacturer ? [{ Field: 'Manufacturer', Value: spec.manufacturer }] : []),
+            ...(spec.brand ? [{ Field: 'Brand', Value: spec.brand }] : []),
+            ...(spec.dosage ? [{ Field: 'Dosage / Strength', Value: spec.dosage }] : []),
+            ...(spec.activeIngredients.length > 0
+              ? [{ Field: 'Active Ingredients', Value: spec.activeIngredients.join(', ') }]
+              : []),
+            ...(spec.category ? [{ Field: 'Suggested Category', Value: spec.category }] : []),
+            { Field: 'Base Unit', Value: spec.baseUnit },
+            ...(spec.suggestedUom
+              ? [{ Field: 'Suggested Pack UoM', Value: `1 ${spec.suggestedUom.unitName} = ${spec.suggestedUom.multiplier} ${spec.baseUnit}` }]
+              : []),
+            { Field: 'Description', Value: spec.description },
+          ];
+          return {
+            type: 'TABLE',
+            title: `Product Specs — ${spec.canonicalName}`,
+            columns: ['Field', 'Value'],
+            rows,
+            spec,
+            sources: spec.sources,
+          };
+        } catch (e: any) {
+          return fail('Failed to look up product specifications', e);
+        }
+      },
+    }),
+
+    checkLiveMarketPrices: tool({
+      description:
+        'Compare store Retail, Wholesale, and Cost prices against live online retail listings for any store type (FMCG, electronics, beauty, groceries, pharmacy, wholesale). Flags underpriced or below-cost items so you can follow up with proposePriceChange cards.',
+      inputSchema: z.object({
+        productNames: z
+          .array(z.string())
+          .max(8)
+          .optional()
+          .describe('Specific product names to benchmark. Omit to benchmark your top-selling catalog items automatically.'),
+        limit: z.number().min(1).max(8).default(6).describe('Number of top products to check when productNames is omitted (max 8).'),
+      }),
+      execute: async ({ productNames, limit }) => {
+        try {
+          const [products, settings] = await Promise.all([allProducts(), loadBusinessSettings()]);
+          const nonService = products.filter((p) => !isServiceItem(p) && (p.price ?? 0) > 0);
+          if (nonService.length === 0) {
+            return {
+              type: 'METRICS',
+              title: 'Live Market Price Check',
+              currency,
+              tiles: [count('Products checked', 0)],
+              caveat: 'No priced physical products found in inventory to benchmark.',
+            };
+          }
+
+          let selected: any[] = [];
+          if (productNames && productNames.length > 0) {
+            const byIdAll = new Map(nonService.map((p) => [p.id, p]));
+            const index = buildProductIndex(nonService as any);
+            const seenIds = new Set<string>();
+            for (const raw of productNames.slice(0, 8)) {
+              const verdict = resolveOne(raw, index, seenIds);
+              const matchedId =
+                verdict.kind === 'certain'
+                  ? verdict.match.productId
+                  : verdict.kind === 'possible'
+                    ? verdict.candidates[0]?.productId
+                    : undefined;
+              const matched =
+                (matchedId ? byIdAll.get(matchedId) : undefined) ??
+                nonService.find((p) => String(p.name || '').toLowerCase().includes(raw.toLowerCase().trim()));
+              if (matched && !seenIds.has(matched.id)) {
+                seenIds.add(matched.id);
+                selected.push(matched);
+              }
+            }
+          } else {
+            const sold = await unitsSold(30);
+            selected = [...nonService]
+              .sort((a, b) => (sold.get(b.id) ?? 0) - (sold.get(a.id) ?? 0) || (b.stock ?? 0) - (a.stock ?? 0))
+              .slice(0, Math.min(8, limit ?? 6));
+          }
+
+          if (selected.length === 0) {
+            return {
+              type: 'METRICS',
+              title: 'Live Market Price Check',
+              currency,
+              tiles: [count('Products checked', 0)],
+              caveat: 'None of the requested product names matched your catalog.',
+            };
+          }
+
+          const report = await checkMarketPricesFromWeb({
+            items: selected.map((p) => ({
+              id: p.id,
+              name: p.name,
+              price: Number(p.price) || 0,
+              wholesalePrice: p.wholesalePrice ?? null,
+              costPrice: p.costPrice ?? null,
+              baseUnit: p.baseUnit ?? null,
+            })),
+            currency,
+            country: settings?.country || (currency === 'NGN' ? 'Nigeria' : ''),
+            industry: settings?.industry,
+          });
+
+          const byId = new Map(selected.map((p) => [p.id, p]));
+          const statusLabel: Record<string, string> = {
+            below_cost: 'Below Cost',
+            underpriced: 'Underpriced',
+            competitive: 'Competitive',
+            above_market: 'Above Market',
+            no_market_data: 'No Live Listing',
+          };
+
+          const dedupSources = new Map<string, { title: string; url: string }>();
+          for (const item of report.items) {
+            for (const src of item.sources || []) {
+              if (src?.url && !dedupSources.has(src.url) && dedupSources.size < 8) {
+                dedupSources.set(src.url, { title: src.title || src.url, url: src.url });
+              }
+            }
+          }
+
+          return {
+            type: 'PRODUCT_TABLE',
+            title: `Live Market Price Check (${report.country})`,
+            currency,
+            checkedCount: report.checkedCount,
+            underpricedCount: report.underpricedCount,
+            belowCostCount: report.belowCostCount,
+            products: productCards(
+              report.items.map((item) => {
+                const isCostFloor =
+                  item.status === 'below_cost' &&
+                  item.suggestedRetailPrice != null &&
+                  item.storeCostPrice != null &&
+                  (item.marketMedian == null || item.suggestedRetailPrice > item.marketMedian);
+                return {
+                  p: byId.get(item.productId),
+                  name: item.productName,
+                  sources: item.sources,
+                  stats: [
+                    ...(item.status === 'below_cost' && item.storeCostPrice
+                      ? [{ label: 'Cost Price', value: item.storeCostPrice, format: 'currency' as const }]
+                      : []),
+                    { label: 'Market Median', value: item.marketMedian ?? '—', format: item.marketMedian ? 'currency' : 'text' },
+                    { label: 'Status', value: statusLabel[item.status] || item.status, format: 'text' },
+                    ...(item.suggestedRetailPrice
+                      ? [{
+                          label: isCostFloor ? 'Suggested (Cost +12%)' : 'Suggested',
+                          value: item.suggestedRetailPrice,
+                          format: 'currency' as const,
+                        }]
+                      : []),
+                  ],
+                };
+              }),
+            ),
+            columns: ['Product', 'Your Price', 'Market Median', 'Gap', 'Status', 'Suggested', 'Source'],
+            rows: report.items.map((item) => ({
+              Product: item.productName,
+              'Your Price': item.storeRetailPrice,
+              'Market Median': item.marketMedian ?? 'No listing found',
+              Gap: item.retailGapPct !== null ? `${item.retailGapPct > 0 ? '+' : ''}${item.retailGapPct}%` : '—',
+              Status: statusLabel[item.status] || item.status,
+              Suggested: item.suggestedRetailPrice ?? '—',
+              Source: item.sources[0]?.url || '—',
+            })),
+            sources: Array.from(dedupSources.values()),
+            links: [{ label: 'Open Inventory', href: '/inventory' }],
+            note: 'Live public listings vary by pack size and location. Tap any product to open it in Inventory, or ask me to propose a price change to approve safely.',
+          };
+        } catch (e: any) {
+          return fail('Failed to check live market prices', e);
+        }
+      },
+    }),
+
+    scanNafdacSafetyAlerts: tool({
+      description:
+        'Sweep active store inventory (or a specific product/brand) against live public product recalls, counterfeit/falsified warnings, and regulatory safety notices (including NAFDAC alerts for food, beverages, cosmetics, and health products).',
+      inputSchema: z.object({
+        productQuery: z.string().optional().describe('Optional specific product, brand, or manufacturer to focus on.'),
+      }),
+      execute: async ({ productQuery }) => {
+        try {
+          const [products, settings] = await Promise.all([
+            allProducts().then((rows) => rows.filter((p) => !isServiceItem(p))),
+            loadBusinessSettings(),
+          ]);
+          const report = await scanNafdacSafetyAlertsFromWeb({
+            products: products.map((p) => ({
+              id: p.id,
+              name: p.name,
+              sku: p.sku ?? null,
+              manufacturer: p.manufacturer ?? null,
+              brand: p.brand ?? null,
+              category: p.category ?? null,
+            })),
+            focusQuery: productQuery,
+            industry: settings?.industry,
+          });
+
+          if (report.matches.length === 0) {
+            return {
+              type: 'METRICS',
+              title: productQuery ? `Product Recall & Safety Check — "${productQuery}"` : 'Product Recall & Safety Scan',
+              currency,
+              tiles: [
+                count('Catalog items checked', report.scannedProducts),
+                count('Bulletins reviewed', report.alertsReviewed),
+                count('Catalog matches', 0),
+              ],
+              recentBulletins: report.recentBulletins,
+              sources: report.recentBulletins
+                .filter((b) => b.url)
+                .slice(0, 6)
+                .map((b) => ({ title: b.title || b.url, url: b.url })),
+              caveat: `No direct catalog matches found across ${report.alertsReviewed} recent safety alerts. ${report.disclaimer}`,
+            };
+          }
+
+          return {
+            type: 'TABLE',
+            title: `Product Recall & Safety Alerts — ${report.matches.length} Potential Match(es)`,
+            columns: ['Product', 'Severity', 'Matched Alert', 'Date', 'Source'],
+            rows: report.matches.map((m) => ({
+              Product: m.productName,
+              Severity: m.severity === 'high' ? 'HIGH — Verify Batch' : 'Watch',
+              'Matched Alert': m.alertTitle,
+              Date: m.alertDate ? m.alertDate.slice(0, 10) : 'Recent',
+              Source: m.alertUrl || '—',
+            })),
+            scannedProducts: report.scannedProducts,
+            alertsReviewed: report.alertsReviewed,
+            matches: report.matches,
+            sources: report.matches
+              .filter((m) => m.alertUrl)
+              .slice(0, 6)
+              .map((m) => ({ title: m.alertTitle || m.productName, url: m.alertUrl })),
+            note: report.disclaimer,
+          };
+        } catch (e: any) {
+          return fail('Failed to scan recall & safety alerts', e);
+        }
+      },
+    }),
+
+    findInStockAlternatives: tool({
+      description:
+        'When any product or brand is out of stock, resolve its specs, active ingredients, or comparable equivalents via live web intelligence and return matching IN-STOCK products from the store catalog.',
+      inputSchema: z.object({
+        productName: z.string().describe('The out-of-stock or requested product name.'),
+      }),
+      execute: async ({ productName }) => {
+        try {
+          const [products, settings] = await Promise.all([allProducts(), loadBusinessSettings()]);
+          const result = await resolveProductAlternativesFromWeb({
+            productName,
+            industry: settings?.industry,
+            catalogProducts: products.map((p) => ({
+              id: p.id,
+              name: p.name,
+              price: Number(p.price) || 0,
+              stock: Number(p.stock) || 0,
+              category: p.category ?? null,
+              categoryType: p.categoryType ?? null,
+              dosage: p.dosage ?? null,
+              manufacturer: p.manufacturer ?? null,
+              description: p.description ?? null,
+              baseUnit: p.baseUnit ?? null,
+              imageUrl: p.imageUrl ?? null,
+            })),
+          });
+
+          const byId = new Map(products.map((p) => [p.id, p]));
+          if (result.inStockMatches.length > 0) {
+            return {
+              type: 'PRODUCT_TABLE',
+              title: `In-Stock Alternatives for ${result.requestedProduct}`,
+              currency,
+              activeIngredients: result.activeIngredients,
+              therapeuticClass: result.therapeuticClass,
+              commonEquivalentBrands: result.commonEquivalentBrands,
+              products: productCards(
+                result.inStockMatches.map((m) => ({
+                  p: byId.get(m.id),
+                  name: m.name,
+                  stats: [
+                    { label: 'In stock', value: m.stock, format: 'number' },
+                    { label: 'Match', value: `${m.matchScore}%`, format: 'text' },
+                  ],
+                })),
+              ),
+              columns: ['Product', 'In Stock', 'Price', 'Match Reason'],
+              rows: result.inStockMatches.map((m) => ({
+                Product: m.name,
+                'In Stock': `${m.stock} ${m.baseUnit || ''}`.trim(),
+                Price: m.price,
+                'Match Reason': m.matchReason,
+              })),
+              sources: result.sources,
+              links: [{ label: 'Open Inventory', href: '/inventory' }],
+              note: result.disclaimer,
+            };
+          }
+
+          return {
+            type: 'TABLE',
+            title: `Equivalents for ${result.requestedProduct} (None Currently in Stock)`,
+            columns: ['Detail', 'Value'],
+            rows: [
+              { Detail: 'Active Ingredients', Value: result.activeIngredients.join(', ') || 'Not identified' },
+              ...(result.therapeuticClass ? [{ Detail: 'Class / Purpose', Value: result.therapeuticClass }] : []),
+              {
+                Detail: 'Common Equivalent Brands to Restock',
+                Value: result.commonEquivalentBrands.join(', ') || 'No standard equivalents listed',
+              },
+              { Detail: 'In-Stock Catalog Matches', Value: '0 items currently in stock' },
+            ],
+            sources: result.sources,
+            note: result.disclaimer,
+          };
+        } catch (e: any) {
+          return fail('Failed to find in-stock alternatives', e);
+        }
+      },
+    }),
+
+    findWholesaleSuppliers: tool({
+      description:
+        'Discover verified regional wholesale distributors and suppliers for low-stock or hard-to-source products across any retail vertical.',
+      inputSchema: z.object({
+        productNames: z
+          .array(z.string())
+          .max(5)
+          .optional()
+          .describe('Specific product names to source. Omit to use your lowest-stock catalog items automatically.'),
+        state: z.string().optional().describe('Optional city or state to prioritize (e.g. Lagos, Abuja, Kano).'),
+      }),
+      execute: async ({ productNames, state }) => {
+        try {
+          const [products, settings] = await Promise.all([allProducts(), loadBusinessSettings()]);
+          let targets = (productNames || []).map((s) => s.trim()).filter(Boolean);
+          if (targets.length === 0) {
+            targets = products
+              .filter((p) => !isServiceItem(p) && (p.stock ?? 0) <= (p.lowStockThreshold ?? 5))
+              .sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0))
+              .slice(0, 3)
+              .map((p) => p.name);
+          }
+
+          const discovered = await discoverWholesaleSuppliersFromWeb({
+            productNames: targets,
+            industry: settings?.industry,
+            country: settings?.country || (currency === 'NGN' ? 'Nigeria' : ''),
+            state: state || settings?.state,
+          });
+
+          if (discovered.suppliers.length === 0) {
+            return {
+              type: 'METRICS',
+              title: 'Wholesale Distributor Search',
+              currency,
+              tiles: [count('Distributors found', 0)],
+              caveat: `No verified public distributor listings matched "${discovered.querySummary}". Try specifying the drug/brand name or city.`,
+            };
+          }
+
+          return {
+            type: 'TABLE',
+            title: `Wholesale Suppliers — ${discovered.querySummary}`,
+            columns: ['Distributor', 'Location', 'Specialty', 'Contact', 'Website'],
+            rows: discovered.suppliers.map((s) => ({
+              Distributor: s.name,
+              Location: s.location || 'Regional',
+              Specialty: s.specialty || 'Wholesale Supply',
+              Contact: [s.phone, s.email].filter(Boolean).join(' · ') || 'See website',
+              Website: s.website,
+            })),
+            suppliers: discovered.suppliers,
+            sources: discovered.suppliers
+              .filter((s) => s.website)
+              .slice(0, 6)
+              .map((s) => ({ title: s.name, url: s.website })),
+            note: 'Verify supplier registration and live wholesale quotes directly before placing purchase orders.',
+          };
+        } catch (e: any) {
+          return fail('Failed to discover wholesale suppliers', e);
+        }
+      },
+    }),
+
     setPageTimeRange: tool({
       description: 'Change the date range filter on the active page to a specified number of days (e.g. 1 for today, 7, 30).',
       parameters: z.object({

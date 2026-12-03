@@ -70,6 +70,7 @@
 
 import type { Customer, Product, Receipt } from '@/types';
 import { safeToDate } from '@/lib/utils';
+import { resolveReceiptLineUnitCost } from '@/lib/uom';
 
 /**
  * Sales window. 60 days so that momentum can compare two clean 30-day halves.
@@ -272,9 +273,8 @@ function inWindow(receipts: Receipt[], from: number): Receipt[] {
  * receipts written before the POS captured it.
  */
 function unitCost(item: Receipt['items'][number], byId: Map<string, Product>, byName: Map<string, Product>): number {
-  if (num(item.costPrice) > 0) return num(item.costPrice);
   const product = byId.get(item.productId) ?? byName.get(item.name);
-  return num(product?.costPrice);
+  return resolveReceiptLineUnitCost(item, product, { treatZeroAsMissing: true }) ?? 0;
 }
 
 function countFacts(input: {

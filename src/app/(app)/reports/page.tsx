@@ -44,15 +44,20 @@ import BusinessRatingPanel from '@/components/reports/business-rating-panel';
 import StaffPerformance from '@/components/reports/staff-performance';
 import CategoryPerformance from '@/components/reports/category-performance';
 import MarginLeaksPanel from '@/components/reports/margin-leaks';
+import WholesaleAnalyticsCard from '@/components/reports/wholesale-analytics-card';
 import {
     aggregateCategories,
     aggregateItems,
     aggregateStaff,
+    filterReceiptsByTier,
+    isWholesaleReceipt,
     periodDelta,
     previousWindow,
     summarisePeriod,
     type KpiDelta,
+    type ReceiptTierFilter,
 } from '@/lib/reports-aggregates';
+import { resolveBaseUnitsSold, resolveReceiptLineUnitCost } from '@/lib/uom';
 import { downloadCsv } from '@/lib/csv';
 import { logExportEvent } from '@/lib/export-telemetry';
 import { trackFeature } from '@/lib/product-telemetry';
@@ -843,8 +848,27 @@ export default function ReportsDashboard() {
     const hasDataToDisplay = (reportBatchReceipts && reportBatchReceipts.length > 0) || (receipts && receipts.length > 0);
     const showBlankScreenSpinner = (isBaseLoading || isFetchingBatch) && !hasDataToDisplay;
 
+    // Opt-in Retail / Wholesale reporting controls (shown when Wholesale Mode is enabled
+    // in Settings -> Appearance, or when wholesale receipts already exist in the store).
+    const [tierFilter, setTierFilter] = React.useState<ReceiptTierFilter>('all');
+    const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
+    const rawDeepReceipts = React.useMemo(
+        () => (reportBatchReceipts.length > 0 ? reportBatchReceipts : (receipts || [])),
+        [reportBatchReceipts, receipts],
+    );
+    const hasWholesaleReceipts = React.useMemo(
+        () => rawDeepReceipts.some(isWholesaleReceipt) || (allReceipts || []).some(isWholesaleReceipt),
+        [rawDeepReceipts, allReceipts],
+    );
+    const showWholesaleUi = isWholesaleEnabled || hasWholesaleReceipts;
+    const effectiveTierFilter: ReceiptTierFilter = showWholesaleUi ? tierFilter : 'all';
+    const deepReceipts = React.useMemo(
+        () => filterReceiptsByTier(rawDeepReceipts, effectiveTierFilter),
+        [rawDeepReceipts, effectiveTierFilter],
+    );
+
     const reportData = React.useMemo(() => {
-        const targetReceipts = reportBatchReceipts.length > 0 ? reportBatchReceipts : (receipts || []);
+        const targetReceipts = deepReceipts;
         if (!targetReceipts || !products || !customers) return { totalRevenue: 0, totalSales: 0, averageOrderValue: 0, inventoryValue: 0, totalCustomers: 0, buyersInRange: 0, totalProductsSold: 0, totalServicesSold: 0, totalItemsSold: 0, totalProductRevenue: 0, totalServiceRevenue: 0, uniqueProductsSold: 0, catalogSize: 0, dailyAverageSales: 0, dailyAverageRevenue: 0, totalProfit: 0, totalCost: 0, receiptCost: 0, totalPurchases: 0, totalOperatingExpenses: 0, grossProfit: 0 };
 
         const totalRevenue = targetReceipts.reduce((sum, r) => sum + r.total, 0);
@@ -874,7 +898,7 @@ export default function ReportsDashboard() {
                     totalServicesSold += i.quantity;
                     receiptServiceSum += itemRevenue;
                 } else {
-                    totalProductsSold += i.quantity;
+                    totalProductsSold += resolveBaseUnitsSold(i);
                     receiptProductSum += itemRevenue;
                 }
             });
@@ -897,7 +921,14 @@ export default function ReportsDashboard() {
             return d.toISOString().split('T')[0];
         })).size || 1;
 
-        const receiptCost = targetReceipts.reduce((sum, r) => sum + (r.totalCost ?? r.items?.reduce((sumCost, item) => sumCost + ((item.costPrice || 0) * (item.quantity || 0)), 0) ?? 0), 0);
+        const receiptCost = targetReceipts.reduce((sum, r) => {
+            if (typeof r.totalCost === 'number' && Number.isFinite(r.totalCost)) return sum + r.totalCost;
+            return sum + (r.items?.reduce((sumCost, item) => {
+                const prod = products.find(p => p.id === item.productId);
+                const uCost = resolveReceiptLineUnitCost(item, prod, { treatZeroAsMissing: false }) ?? 0;
+                return sumCost + (uCost * (Number(item.quantity) || 0));
+            }, 0) ?? 0);
+        }, 0);
         
         const isPurchaseExpense = (e: Expense) => {
             if (!e) return false;
@@ -1007,7 +1038,7 @@ export default function ReportsDashboard() {
             totalOutflows,
             netCashInHand
         };
-    }, [reportBatchReceipts, receipts, products, customers, reportBatchExpenses, activeBranchId, stats?.totalCustomers]);
+    }, [deepReceipts, products, customers, reportBatchExpenses, activeBranchId, stats?.totalCustomers]);
 
 
     // Surgical Analytics
@@ -1263,7 +1294,10 @@ export default function ReportsDashboard() {
         }
     };
 
-    const deepReceipts = reportBatchReceipts.length > 0 ? reportBatchReceipts : receipts;
+    const filteredPreviousReceipts = React.useMemo(
+        () => (previousReceipts ? filterReceiptsByTier(previousReceipts, effectiveTierFilter) : null),
+        [previousReceipts, effectiveTierFilter],
+    );
 
     /**
      * The widest receipt set available, for the two panels whose conclusions get
@@ -1276,36 +1310,41 @@ export default function ReportsDashboard() {
      * therefore had healthy sellers reported as dead stock, and any day older than
      * its last 200 sales read as empty.
      *
-     * The union rather than a straight swap: `deepReceipts` follows the page's date
+     * The union rather than a straight swap: `rawDeepReceipts` follows the page's date
      * range, so narrowing the range on the Analytics tab would otherwise hide days
      * from the Daily Sales tab, which has its own independent date picker and does
      * not show the range control at all.
      */
     const widestReceipts = React.useMemo(() => {
         const seen = new Set<string>();
-        const merged: typeof deepReceipts = [];
-        for (const r of [...(deepReceipts || []), ...(allReceipts || [])]) {
+        const merged: typeof rawDeepReceipts = [];
+        for (const r of [...(rawDeepReceipts || []), ...(allReceipts || [])]) {
             if (!r?.id || seen.has(r.id)) continue;
             seen.add(r.id);
             merged.push(r);
         }
         return merged;
-    }, [deepReceipts, allReceipts]);
+    }, [rawDeepReceipts, allReceipts]);
+
+    const filteredWidestReceipts = React.useMemo(
+        () => filterReceiptsByTier(widestReceipts, effectiveTierFilter),
+        [widestReceipts, effectiveTierFilter],
+    );
 
     /**
      * Headline figures against the previous period. `null` when there is no previous
      * period to compare with, which the chips render as *nothing* rather than 0%.
      */
     const comparison = React.useMemo(() => {
-        if (!previousReceipts) return null;
+        if (!filteredPreviousReceipts) return null;
         const current = summarisePeriod(deepReceipts, products || [], reportBatchExpenses);
-        const prior = summarisePeriod(previousReceipts, products || [], previousExpenses);
+        const prior = summarisePeriod(filteredPreviousReceipts, products || [], previousExpenses);
 
         let priorProductRevenue = 0;
         let priorServiceRevenue = 0;
         let priorCost = 0;
 
-        previousReceipts.forEach(r => {
+        filteredPreviousReceipts.forEach(r => {
             let receiptProductSum = 0;
             let receiptServiceSum = 0;
             
@@ -1371,7 +1410,7 @@ export default function ReportsDashboard() {
             cost: periodDelta(finalReportData?.totalCost || 0, effectivePriorCost),
             netCashInHand: periodDelta(finalReportData?.netCashInHand ?? 0, (prior.revenue - (prior.totalExpenses + (priorPurchases > 0 ? priorPurchases : 0) + prior.totalProfitReinvested))),
         };
-    }, [previousReceipts, deepReceipts, products, previousExpenses, reportBatchExpenses, finalReportData]);
+    }, [filteredPreviousReceipts, deepReceipts, products, previousExpenses, reportBatchExpenses, finalReportData]);
 
     /**
      * Export the Analytics tab as data rather than as a picture.
@@ -1494,7 +1533,38 @@ export default function ReportsDashboard() {
                             <TabsTrigger value="business-rating" className="text-sm font-semibold w-full">{t('reports.tabBusinessRating')}</TabsTrigger>
                         )}
                     </TabsList>
-                    <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                        {showWholesaleUi && activeTab !== 'business-rating' && (
+                            <div
+                                role="radiogroup"
+                                aria-label={t('reports.tierFilterLabel')}
+                                className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5 h-9 shrink-0"
+                            >
+                                {(['all', 'retail', 'wholesale'] as ReceiptTierFilter[]).map((option) => (
+                                    <button
+                                        key={option}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={effectiveTierFilter === option}
+                                        onClick={() => setTierFilter(option)}
+                                        className={cn(
+                                            "px-2.5 h-7 rounded-md text-xs font-semibold transition-all cursor-pointer",
+                                            effectiveTierFilter === option
+                                                ? (option === 'wholesale'
+                                                    ? "bg-primary text-primary-foreground shadow-sm"
+                                                    : "bg-background text-foreground shadow-sm border border-border/60")
+                                                : "text-muted-foreground hover:text-foreground"
+                                        )}
+                                    >
+                                        {option === 'all'
+                                            ? t('reports.tierAll')
+                                            : option === 'retail'
+                                                ? t('pos.retailMode')
+                                                : t('pos.wholesaleMode')}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                         {(activeTab === 'analytics' || activeTab === 'profit-loss') && (
                             <>
                                 <DateRangePicker date={date} onDateChange={setDate} />
@@ -1547,7 +1617,7 @@ export default function ReportsDashboard() {
                                     </DialogHeader>
                                     <DataInsightModalContent 
                                         insightModal={insightModal} 
-                                        reportBatchReceipts={reportBatchReceipts}
+                                        reportBatchReceipts={deepReceipts}
                                         customers={customers || []}
                                         products={products || []}
                                         finalReportData={finalReportData}
@@ -1760,6 +1830,16 @@ export default function ReportsDashboard() {
                                     }
                                 />
                             </div>
+                            {showWholesaleUi && (
+                                <WholesaleAnalyticsCard
+                                    receipts={rawDeepReceipts}
+                                    products={products || []}
+                                    users={users || []}
+                                    currencySymbol={currencySymbol}
+                                    activeTier={effectiveTierFilter}
+                                    onSelectTier={setTierFilter}
+                                />
+                            )}
                             <FeatureGate
                                 requiredPlan="pro"
                                 currentPlan={business?.plan}
@@ -1775,7 +1855,7 @@ export default function ReportsDashboard() {
 
                                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 mt-6">
                                     <div className="lg:col-span-5">
-                                        <OverviewChart receipts={deepReceipts} currencySymbol={currencySymbol} data={monthlyStats || undefined} />
+                                        <OverviewChart receipts={deepReceipts} currencySymbol={currencySymbol} data={effectiveTierFilter === 'all' ? (monthlyStats || undefined) : undefined} />
                                     </div>
                                 </div>
 
@@ -1795,7 +1875,7 @@ export default function ReportsDashboard() {
                                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
                                     <CategoryPerformance
                                         receipts={deepReceipts}
-                                        previousReceipts={previousReceipts}
+                                        previousReceipts={filteredPreviousReceipts}
                                         products={products || []}
                                         currencySymbol={currencySymbol}
                                     />
@@ -1816,7 +1896,7 @@ export default function ReportsDashboard() {
 
                                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 mt-6">
                                     <div className="lg:col-span-3">
-                                        <SalesOverTimeChart receipts={deepReceipts} currencySymbol={currencySymbol} data={monthlyStats || undefined} />
+                                        <SalesOverTimeChart receipts={deepReceipts} currencySymbol={currencySymbol} data={effectiveTierFilter === 'all' ? (monthlyStats || undefined) : undefined} />
                                     </div>
                                     <div className="lg:col-span-2">
                                         <ProfitLossChart receipts={deepReceipts} currencySymbol={currencySymbol} />
@@ -1882,7 +1962,7 @@ export default function ReportsDashboard() {
                                 featureName={t('reports.tabDailySales')}
                                 featureDescription={t('reports.gateDailySalesBody')}
                             >
-                                <DailySalesItemsTable receipts={widestReceipts} products={products || []} currencySymbol={currencySymbol} />
+                                <DailySalesItemsTable receipts={filteredWidestReceipts} products={products || []} currencySymbol={currencySymbol} />
                             </FeatureGate>
                         </TabsContent>
                         {isOwnerOrAdmin && (

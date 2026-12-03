@@ -57,14 +57,14 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
         if (isInvoice) {
             return (
                 <div ref={ref}>
-                    <Card className="w-full max-w-2xl mx-auto relative overflow-hidden print-receipt p-6">
-                        <div className="flex justify-between items-start mb-8">
-                            <div>
+                    <Card className="w-full max-w-2xl mx-auto relative overflow-hidden print-receipt print-invoice p-6">
+                        <div className="flex justify-between items-start gap-6 mb-8">
+                            <div className="min-w-0 flex-1">
                                 <h1 className="text-xl font-bold text-primary">{businessName}</h1>
                                 <p className="text-muted-foreground whitespace-pre-wrap text-[11px]">{businessAddress}</p>
                                 {business?.settings?.phone && <p className="text-[10px]">Tel: {business.settings.phone}</p>}
                             </div>
-                            <div className="text-right">
+                            <div className="text-right shrink-0">
                                 <h2 className="text-lg font-bold uppercase text-primary">Invoice</h2>
                                 <p className="font-medium text-sm">#{receipt.receiptNumber || receipt.id.substring(0, 8).toUpperCase()}</p>
                                 <p className="text-[10px] text-muted-foreground">
@@ -96,6 +96,11 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                 <h3 className="text-[9px] font-bold uppercase text-muted-foreground mb-1">Payment Status:</h3>
                                 <p className="font-semibold capitalize text-sm">{receipt.status || (receipt.paymentMethod === 'Invoice' ? 'unpaid' : 'paid')}</p>
                                 <p className="text-[11px] text-muted-foreground">Via {formattedPaymentMethod}</p>
+                                {receipt.priceTier === 'wholesale' && (
+                                    <span className="inline-block mt-1 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200">
+                                        Wholesale Rate
+                                    </span>
+                                )}
                             </div>
                         </div>
 
@@ -135,8 +140,8 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                                 </div>
                                             )}
                                         </td>
-                                        <td className="py-3 text-center">{item.quantity}</td>
-                                        <td className="py-3 text-right">
+                                        <td className="py-3 text-center whitespace-nowrap">{item.quantity}</td>
+                                        <td className="py-3 text-right whitespace-nowrap">
                                             {showAdminDetails && item.priceOverridden && item.listPrice && item.listPrice !== item.price && (
                                                 <span className="text-muted-foreground line-through mr-1 text-[9px] no-print">
                                                     {currencySymbol}{item.listPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -144,7 +149,7 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                             )}
                                             {currencySymbol}{item.price.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                         </td>
-                                        <td className="py-3 text-right">{currencySymbol}{(item.quantity * item.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                                        <td className="py-3 text-right whitespace-nowrap">{currencySymbol}{(item.quantity * item.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -216,9 +221,15 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                             <span className="font-mono">{receipt.createdAt ? format(safeToDate(receipt.createdAt), 'dd/MM/yyyy HH:mm') : 'N/A'}</span>
                         </div>
                         {receipt.cashierName && (
-                            <div className="flex justify-between mb-3">
+                            <div className="flex justify-between mb-1">
                                 <span className="text-gray-500">Cashier:</span>
                                 <span className="font-medium text-gray-800">{receipt.cashierName}</span>
+                            </div>
+                        )}
+                        {receipt.priceTier === 'wholesale' && (
+                            <div className="flex justify-between mb-3">
+                                <span className="text-gray-500">Price Tier:</span>
+                                <span className="font-semibold uppercase text-orange-600">Wholesale</span>
                             </div>
                         )}
 

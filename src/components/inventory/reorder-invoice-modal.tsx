@@ -10,11 +10,13 @@ import { useToast } from '@/hooks/use-toast';
 import { usePOS } from '@/context/pos-context';
 import type { Product } from '@/types';
 import { useI18n } from '@/context/i18n-context';
-import { FileText, Send, Printer, Trash2, CheckCircle2, Package, Sparkles } from 'lucide-react';
+import { FileText, Send, Printer, Trash2, CheckCircle2, Package, Sparkles, Globe, ExternalLink, Loader2, Building2 } from 'lucide-react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import { useFirestore } from '@/firebase';
 import { calculateProductDemandForecast } from '@/lib/demand-forecasting';
 import { cn } from '@/lib/utils';
+import { apiBase } from '@/lib/platform';
 
 interface ReorderInvoiceModalProps {
     isOpen: boolean;
@@ -38,6 +40,17 @@ export function ReorderInvoiceModal({
     const [notes, setNotes] = React.useState('Automatic reorder for stock items reaching reorder point.');
     const [isSaving, setIsSaving] = React.useState(false);
     const [forecastHorizon, setForecastHorizon] = React.useState<7 | 14 | 30>(14);
+    const [isFindingSuppliers, setIsFindingSuppliers] = React.useState(false);
+    const [discoveredSuppliers, setDiscoveredSuppliers] = React.useState<Array<{
+        name: string;
+        location: string | null;
+        specialty: string | null;
+        website: string;
+        phone: string | null;
+        email: string | null;
+        whyRelevant: string;
+    }>>([]);
+    const [supplierSearchOpen, setSupplierSearchOpen] = React.useState(false);
 
     // Items list for the reorder invoice
     const [reorderItems, setReorderItems] = React.useState<{
@@ -109,6 +122,48 @@ export function ReorderInvoiceModal({
 
     const handleRemoveItem = (index: number) => {
         setReorderItems(prev => prev.filter((_, i) => i !== index));
+    };
+
+    const handleFindDistributors = async () => {
+        const productNames = reorderItems.map((i) => i.name).filter(Boolean).slice(0, 5);
+        if (productNames.length === 0) {
+            toast({ variant: 'destructive', title: 'No items to source', description: 'Add at least one low-stock item first.' });
+            return;
+        }
+        setIsFindingSuppliers(true);
+        setSupplierSearchOpen(true);
+        try {
+            const token = await getAuth().currentUser?.getIdToken();
+            if (!token) throw new Error('Please sign in again to search distributors.');
+            const res = await fetch(`${apiBase()}/api/ai/find-suppliers`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                    productNames,
+                    industry: business?.settings?.industry,
+                    country: business?.settings?.country || 'Nigeria',
+                    state: business?.settings?.state,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error || 'Could not search distributors right now.');
+            const list = Array.isArray(data?.suppliers) ? data.suppliers : [];
+            setDiscoveredSuppliers(list);
+            if (list.length === 0) {
+                toast({ title: 'No public distributors matched', description: 'Try entering a supplier directly or ask Zen AI with a specific city.' });
+            }
+        } catch (err: any) {
+            toast({
+                variant: 'destructive',
+                title: 'Distributor Lookup Failed',
+                description: err?.message || 'Could not load distributors right now.',
+            });
+        } finally {
+            setIsFindingSuppliers(false);
+        }
     };
 
     // Format invoice text for WhatsApp sharing
@@ -300,35 +355,135 @@ export function ReorderInvoiceModal({
                 </DialogHeader>
 
                 <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-                    {/* Supplier Meta Form */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-muted/40 rounded-xl border border-border/50">
-                        <div>
-                            <Label className="text-xs">Supplier Name</Label>
-                            <Input
-                                placeholder="e.g. Acme Wholesalers"
-                                value={supplierName}
-                                onChange={(e) => setSupplierName(e.target.value)}
-                                className="h-8 text-xs mt-1"
-                            />
+                    {/* Supplier Meta Form + Live Distributor Discovery */}
+                    <div className="p-3 bg-muted/40 rounded-xl border border-border/50 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                                <Building2 className="h-3.5 w-3.5 text-primary" />
+                                Supplier & Distributor Details
+                            </span>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={isFindingSuppliers || reorderItems.length === 0}
+                                onClick={handleFindDistributors}
+                                className="h-7 text-xs gap-1.5 bg-orange-50/80 dark:bg-orange-950/40 text-primary border-orange-200 dark:border-orange-500/30 hover:bg-orange-100/80 dark:hover:bg-orange-950/70 hover:text-primary font-semibold cursor-pointer"
+                            >
+                                {isFindingSuppliers ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <Globe className="h-3.5 w-3.5" />
+                                )}
+                                <span>{isFindingSuppliers ? 'Finding Distributors...' : 'Find Distributors'}</span>
+                            </Button>
                         </div>
-                        <div>
-                            <Label className="text-xs">Supplier WhatsApp/Phone</Label>
-                            <Input
-                                placeholder="e.g. +2348012345678"
-                                value={supplierPhone}
-                                onChange={(e) => setSupplierPhone(e.target.value)}
-                                className="h-8 text-xs mt-1"
-                            />
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                                <Label className="text-xs">Supplier Name</Label>
+                                <Input
+                                    placeholder="e.g. Acme Wholesalers"
+                                    value={supplierName}
+                                    onChange={(e) => setSupplierName(e.target.value)}
+                                    className="h-8 text-xs mt-1"
+                                />
+                            </div>
+                            <div>
+                                <Label className="text-xs">Supplier WhatsApp/Phone</Label>
+                                <Input
+                                    placeholder="e.g. +2348012345678"
+                                    value={supplierPhone}
+                                    onChange={(e) => setSupplierPhone(e.target.value)}
+                                    className="h-8 text-xs mt-1"
+                                />
+                            </div>
+                            <div>
+                                <Label className="text-xs">Supplier Email (Optional)</Label>
+                                <Input
+                                    placeholder="supplier@example.com"
+                                    value={supplierEmail}
+                                    onChange={(e) => setSupplierEmail(e.target.value)}
+                                    className="h-8 text-xs mt-1"
+                                />
+                            </div>
                         </div>
-                        <div>
-                            <Label className="text-xs">Supplier Email (Optional)</Label>
-                            <Input
-                                placeholder="supplier@example.com"
-                                value={supplierEmail}
-                                onChange={(e) => setSupplierEmail(e.target.value)}
-                                className="h-8 text-xs mt-1"
-                            />
-                        </div>
+
+                        {supplierSearchOpen && (
+                            <div className="pt-2 border-t border-border/60 space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-[11px] font-semibold text-muted-foreground">
+                                        {isFindingSuppliers
+                                            ? 'Searching verified regional wholesale distributors...'
+                                            : `Discovered Distributors (${discoveredSuppliers.length})`}
+                                    </p>
+                                    {!isFindingSuppliers && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSupplierSearchOpen(false)}
+                                            className="text-[11px] text-muted-foreground hover:text-foreground underline cursor-pointer"
+                                        >
+                                            Hide
+                                        </button>
+                                    )}
+                                </div>
+                                {!isFindingSuppliers && discoveredSuppliers.length > 0 && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                                        {discoveredSuppliers.map((sup, idx) => (
+                                            <div
+                                                key={`${sup.website}-${idx}`}
+                                                className="rounded-lg border border-border/70 bg-background p-2.5 flex flex-col justify-between gap-2"
+                                            >
+                                                <div className="min-w-0">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <p className="text-xs font-semibold text-foreground truncate">{sup.name}</p>
+                                                        {sup.location && (
+                                                            <Badge variant="outline" className="text-[10px] h-4 px-1.5 shrink-0">
+                                                                {sup.location}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
+                                                    {sup.whyRelevant && (
+                                                        <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">
+                                                            {sup.whyRelevant}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40">
+                                                    <a
+                                                        href={sup.website}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="text-[11px] text-primary hover:underline inline-flex items-center gap-1 truncate"
+                                                    >
+                                                        <span>Website</span>
+                                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                                    </a>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => {
+                                                            setSupplierName(sup.name);
+                                                            if (sup.phone) setSupplierPhone(sup.phone);
+                                                            if (sup.email) setSupplierEmail(sup.email);
+                                                            toast({
+                                                                variant: 'success',
+                                                                title: 'Supplier Applied',
+                                                                description: `Filled supplier details for ${sup.name}.`,
+                                                            });
+                                                        }}
+                                                        className="h-6 px-2 text-[11px] font-semibold border-orange-200 hover:bg-orange-50 hover:text-primary cursor-pointer"
+                                                    >
+                                                        Use Supplier
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
 
                     {/* Forecast Horizon Controls & Header */}

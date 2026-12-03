@@ -145,6 +145,8 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
       categoryType?: string;
       category?: string;
       customerName?: string;
+      customerId?: string;
+      priceTier?: 'retail' | 'wholesale';
     }[] = [];
 
     const targetDateStart = startOfDay(selectedDate).getTime();
@@ -178,7 +180,8 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
             categoryType: product?.categoryType || 'product',
             category: product?.category || undefined,
             customerName: r.customer?.name || undefined,
-            customerId: r.customerId || r.customer?.id || undefined
+            customerId: r.customerId || r.customer?.id || undefined,
+            priceTier: item.priceTier === 'wholesale' || r.priceTier === 'wholesale' ? 'wholesale' : 'retail',
           });
         });
       }
@@ -406,6 +409,7 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
       filePrefix = 'zeneva-daily-sales-by-receipt';
       rowsToExport = filteredReceiptsList.map(r => ({
         'Receipt Number': r.receiptNumber || `rec-${r.id.substring(0, 8)}`,
+        'Price Tier': (r.priceTier === 'wholesale' || (r.items || []).some(i => i.priceTier === 'wholesale')) ? 'Wholesale' : 'Retail',
         'Customer': r.customerName,
         'Items Count': r.itemCount,
         'Payment Method': r.paymentMethod || 'Walk-in',
@@ -416,6 +420,7 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
       rowsToExport = filteredItems.map(item => ({
         'Product/Service': item.name,
         'Type': item.categoryType === 'service' ? 'Service' : 'Product',
+        'Price Tier': item.priceTier === 'wholesale' ? 'Wholesale' : 'Retail',
         'Quantity': item.quantity,
         'Price': item.price,
         'Total Revenue': item.total,
@@ -1039,6 +1044,14 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
                           >
                             {item.categoryType === 'service' ? t('reports.colService') : t('reports.colProduct')}
                           </Badge>
+                          {item.priceTier === 'wholesale' && (
+                            <Badge
+                              variant="outline"
+                              className="text-[9px] h-3.5 bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/30 px-1 font-semibold"
+                            >
+                              {t('pos.wholesaleMode')}
+                            </Badge>
+                          )}
                           {item.category && <span className="text-[10px] text-muted-foreground font-normal">• {item.category}</span>}
                         </div>
                       </div>
@@ -1188,10 +1201,20 @@ export default function DailySalesItemsTable({ receipts, products, currencySymbo
                 paginatedReceiptsList.map((rec) => (
                   <TableRow key={rec.id} className="hover:bg-muted/10">
                     <TableCell className="font-medium py-3">
-                      <Link href={`/receipts/details?id=${rec.id}`} className="text-xs font-mono bg-muted hover:bg-primary/10 hover:text-primary py-1 px-2 rounded font-semibold text-foreground flex items-center gap-1.5 w-max border border-border transition-colors">
-                        <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-                        {rec.receiptNumber || `rec-${rec.id.substring(0, 8)}`}
-                      </Link>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Link href={`/receipts/details?id=${rec.id}`} className="text-xs font-mono bg-muted hover:bg-primary/10 hover:text-primary py-1 px-2 rounded font-semibold text-foreground flex items-center gap-1.5 w-max border border-border transition-colors">
+                          <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                          {rec.receiptNumber || `rec-${rec.id.substring(0, 8)}`}
+                        </Link>
+                        {(rec.priceTier === 'wholesale' || (rec.items || []).some((i) => i.priceTier === 'wholesale')) && (
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] h-4 bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/30 px-1.5 font-semibold"
+                          >
+                            {t('pos.wholesaleMode')}
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="py-3 font-semibold text-sm text-foreground">
                       {(rec.customerId || rec.customer?.id) ? (

@@ -2,17 +2,21 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, Minus, Square, Copy, ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
+import { X, Minus, Square, Copy, ArrowLeft, ArrowRight, RefreshCw, Pause, Play } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppConfig } from '@/lib/config';
 import { CachedImage } from '@/components/shared/cached-image';
 import { requestUpdateRestart, useUpdateStatus } from '@/lib/update-status';
+import { getShadowActions, openShadowInbox, useShadowStatus } from '@/lib/shadow-status';
 import { usePOS } from '@/context/pos-context';
 
 export function DesktopTitleBar() {
   const router = useRouter();
   const { business } = usePOS();
   const update = useUpdateStatus();
+  const shadow = useShadowStatus();
+  const totalShadowStaged = shadow.stagedProducts + shadow.stagedCustomers + shadow.stagedSales;
+  const showShadowPill = shadow.status !== 'idle' || totalShadowStaged > 0;
   const [isTauri, setIsTauri] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   
@@ -141,8 +145,82 @@ export function DesktopTitleBar() {
 
       <div
         data-tauri-drag-region
-        className="flex-1 h-full cursor-default flex items-center justify-center min-w-0 px-3"
+        className="flex-1 h-full cursor-default flex items-center justify-center gap-2 min-w-0 px-3"
       >
+        {showShadowPill && (
+          <div
+            className={cn(
+              'flex items-center gap-1.5 h-6 pl-2 pr-1 rounded-full border bg-muted/50 max-w-[340px]',
+              shadow.diagnostic ? 'border-amber-500/70 bg-amber-500/10' : 'border-border/60',
+            )}
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            title={shadow.diagnostic || undefined}
+          >
+            <span
+              className={cn(
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                shadow.diagnostic
+                  ? 'bg-amber-500 animate-pulse'
+                  : shadow.status === 'active'
+                    ? 'bg-emerald-500 animate-pulse'
+                    : shadow.status === 'paused'
+                      ? 'bg-amber-500'
+                      : 'bg-primary',
+              )}
+            />
+            {shadow.targetIcon && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={shadow.targetIcon}
+                alt=""
+                className="h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
+              />
+            )}
+            <span className="truncate text-[10px] font-semibold text-muted-foreground">
+              {shadow.status === 'active'
+                ? `Watching ${shadow.targetAppName || 'Old POS'}`
+                : shadow.status === 'paused'
+                  ? `Paused · ${shadow.targetAppName || 'Old POS'}`
+                  : shadow.status === 'completed'
+                    ? `48h Ready · ${shadow.targetAppName || 'Old POS'}`
+                    : 'Shadow Inbox'}
+              {' · '}
+              <span className="tabular-nums text-foreground">
+                {totalShadowStaged} {totalShadowStaged === 1 ? 'item' : 'items'}
+              </span>
+            </span>
+            {shadow.status === 'active' && (
+              <button
+                type="button"
+                onClick={() => void getShadowActions()?.pause()}
+                className="h-4 w-4 flex items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground transition-colors"
+                title="Pause 48h Shadow Watch"
+                aria-label="Pause Shadow Watch"
+              >
+                <Pause className="h-2.5 w-2.5" />
+              </button>
+            )}
+            {shadow.status === 'paused' && (
+              <button
+                type="button"
+                onClick={() => void getShadowActions()?.resume()}
+                className="h-4 w-4 flex items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground transition-colors"
+                title="Resume 48h Shadow Watch"
+                aria-label="Resume Shadow Watch"
+              >
+                <Play className="h-2.5 w-2.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openShadowInbox()}
+              className="h-5 rounded-full px-2 text-[10px] font-bold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shrink-0"
+            >
+              Review
+            </button>
+          </div>
+        )}
+
         {update.phase !== 'idle' && (
           <div
             className="flex items-center gap-2 h-6 pl-2.5 pr-1 rounded-full border border-border/60 bg-muted/50"

@@ -1,6 +1,6 @@
 {
   "name": "nextn",
-  "version": "3.5.14",
+  "version": "3.5.15",
   "private": true,
   "scripts": {
     "predev": "node scripts/clean-sw.mjs",
@@ -35,6 +35,7 @@
     "test:launch-funnel": "tsx scripts/check-launch-funnel.ts",
     "test:catalog-state": "tsx scripts/check-catalog-state.ts",
     "test:plan": "tsx scripts/test-plan-expiry.ts",
+    "test:uom": "tsx scripts/test-uom-variants.ts",
     "test:i18n": "tsx scripts/check-i18n.ts",
     "validate:android": "node scripts/validate-android-bundle.mjs",
     "audit:stock": "tsx scripts/reconcile-stock-ledger.ts",

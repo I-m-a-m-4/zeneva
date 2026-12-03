@@ -121,6 +121,9 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
       published: true,
       category: initialPostData.category,
       directAnswer: initialPostData.directAnswer,
+      heroStats: initialPostData.heroStats,
+      evidenceCards: initialPostData.evidenceCards,
+      methodology: initialPostData.methodology,
       faq: initialPostData.faq,
       tableData: initialPostData.tableData,
       publishedAt: initialPostData.publishedAt,
@@ -132,6 +135,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
   const [post, setPost] = React.useState<BlogPost | null>(getInitialPost());
   const [isLoading, setIsLoading] = React.useState(!initialPostData);
   const [activeSection, setActiveSection] = React.useState<string>('');
+  const [evidenceFilter, setEvidenceFilter] = React.useState<string>('All');
 
   const headings = React.useMemo(() => {
     if (!post?.content) return [];
@@ -355,12 +359,15 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                 [&_h1]:mt-12 [&_h2]:mt-12 [&_h3]:mt-12 [&_h4]:mt-12 
                 [&_h1]:mb-6 [&_h2]:mb-6 [&_h3]:mb-6 [&_h4]:mb-6
                 [&_p]:text-slate-600 [&_p]:text-base [&_p]:leading-loose [&_p]:mb-8
+                [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-8 [&_ul]:space-y-2.5
+                [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-8 [&_ol]:space-y-2.5
+                [&_li]:text-slate-600 [&_li]:text-base [&_li]:leading-relaxed
                 [&_strong]:text-slate-900 [&_strong]:font-semibold
                 [&_a]:text-orange-600 [&_a]:no-underline hover:[&_a]:underline [&_a]:transition-all
-                [&_blockquote]:border-l-2 [&_blockquote]:border-slate-200 [&_blockquote]:pl-6 [&_blockquote]:italic [&_blockquote]:text-slate-500
+                [&_blockquote]:my-8 [&_blockquote]:rounded-2xl [&_blockquote]:border [&_blockquote]:border-slate-200 [&_blockquote]:border-l-4 [&_blockquote]:border-l-orange-500 [&_blockquote]:bg-[#F9F8F6] [&_blockquote]:px-6 [&_blockquote]:py-5 [&_blockquote]:not-italic [&_blockquote]:text-slate-700 [&_blockquote_p]:mb-3 [&_blockquote_p:last-child]:mb-0 [&_blockquote_ul]:mb-0 [&_blockquote_ul]:mt-3
                 [&_img]:rounded-2xl [&_img]:border [&_img]:border-slate-200 [&_img]:bg-white [&_img]:p-1.5 [&_img]:shadow-sm [&_img]:my-8 [&_img]:w-full [&_img]:h-auto
                 [&_hr]:border-slate-100 [&_hr]:my-16
-                [&_table]:border-collapse [&_th]:text-left [&_th]:font-semibold [&_th]:text-slate-900 [&_th]:pb-4 [&_td]:py-4 [&_td]:border-t [&_td]:border-slate-100
+                [&_table]:w-full [&_table]:my-8 [&_table]:border-collapse [&_th]:text-left [&_th]:font-semibold [&_th]:text-slate-900 [&_th]:bg-slate-50 [&_th]:px-4 [&_th]:py-3 [&_td]:px-4 [&_td]:py-3.5 [&_td]:text-sm [&_td]:text-slate-600 [&_td]:border-t [&_td]:border-slate-100
               ">
                 {/* The straight answer was authored for all 37 posts but never
                     rendered, so answer engines had to infer it from 2,000 words
@@ -374,6 +381,25 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                     <p className="text-lg font-medium leading-relaxed text-slate-800 !mb-0">
                       {(post as any).directAnswer}
                     </p>
+                  </div>
+                )}
+
+                {/* Forensic KPI Stat Strip (AdLemur-grade proof metrics) */}
+                {Array.isArray((post as any).heroStats) && (post as any).heroStats.length > 0 && (
+                  <div className="mb-10 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                    {(post as any).heroStats.map((stat: { value: string; label: string }, idx: number) => (
+                      <div
+                        key={idx}
+                        className="relative rounded-2xl border-2 border-dashed border-slate-200 bg-[#F9F8F6] p-4 sm:p-5 transition-colors hover:border-orange-300"
+                      >
+                        <div className="text-2xl sm:text-3xl font-black tracking-tight text-slate-950 font-bricolage leading-none mb-2">
+                          {stat.value}
+                        </div>
+                        <p className="text-xs font-medium text-slate-600 leading-snug !mb-0">
+                          {stat.label}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -538,6 +564,98 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                     </div>
                   </div>
                 </div>
+
+                {/* Browseable Primary-Source Evidence & Proof Library */}
+                {Array.isArray((post as any).evidenceCards) && (post as any).evidenceCards.length > 0 && (() => {
+                  const cards = (post as any).evidenceCards as {
+                    category: string;
+                    meta: string;
+                    quote: string;
+                    sourceLabel: string;
+                    url: string;
+                  }[];
+                  const categories = ['All', ...Array.from(new Set(cards.map((c) => c.category)))];
+                  const visibleCards = evidenceFilter === 'All' ? cards : cards.filter((c) => c.category === evidenceFilter);
+                  return (
+                    <section className="mt-16 pt-12 border-t border-slate-100">
+                      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+                        <div>
+                          <p className="text-[11px] font-black uppercase tracking-widest text-orange-600 !mb-1">
+                            Verified Proof Library
+                          </p>
+                          <h3 className="text-2xl font-black text-slate-950 tracking-tight font-bricolage !mt-0 !mb-1">
+                            Browse Collected Primary Sources ({cards.length})
+                          </h3>
+                          <p className="text-sm text-slate-500 !mb-0">
+                            Every card links directly to the live pricing page, support doc, store listing, or regulatory filing inspected during this audit.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 mb-6">
+                        {categories.map((cat) => {
+                          const count = cat === 'All' ? cards.length : cards.filter((c) => c.category === cat).length;
+                          const active = evidenceFilter === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setEvidenceFilter(cat)}
+                              className={cn(
+                                'px-3.5 py-1.5 rounded-full text-xs font-bold transition-all border',
+                                active
+                                  ? 'bg-slate-950 text-white border-slate-950'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+                              )}
+                            >
+                              {cat} ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {visibleCards.map((card, idx) => (
+                          <a
+                            key={idx}
+                            href={card.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 hover:border-orange-300 hover:bg-[#FFF7ED]/40 hover:shadow-sm transition-all !no-underline"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-2.5">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-800 group-hover:bg-orange-100 group-hover:text-orange-800">
+                                  {card.category}
+                                </span>
+                                <span className="text-[11px] font-medium text-slate-400 truncate">
+                                  {card.meta}
+                                </span>
+                              </div>
+                              <p className="text-sm text-slate-700 leading-relaxed !mb-4">
+                                {card.quote}
+                              </p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs font-bold text-orange-600">
+                              <span className="truncate">{card.sourceLabel}</span>
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                            </div>
+                          </a>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })()}
+
+                {/* Transparent Methodology Box ("How we collected this") */}
+                {(post as any).methodology && (
+                  <div className="mt-12 rounded-2xl border border-slate-200 bg-slate-50/80 p-6">
+                    <p className="text-[11px] font-black uppercase tracking-widest text-slate-500 !mb-2">
+                      How we collected this
+                    </p>
+                    <p className="text-sm text-slate-600 leading-relaxed !mb-0">
+                      {(post as any).methodology}
+                    </p>
+                  </div>
+                )}
 
                 {/* FAQ Section */}
                 <div className="mt-24 pt-16 border-t border-slate-100">

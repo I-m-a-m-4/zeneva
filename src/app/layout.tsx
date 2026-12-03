@@ -21,6 +21,7 @@ import { UpdatePrompt } from '@/components/update-prompt';
 import { DesktopTitleBar } from '@/components/desktop/TitleBar';
 import { DesktopLauncher } from '@/components/desktop/DesktopLauncher';
 import { TauriLayoutWrapper } from '@/components/desktop/TauriWrapper';
+import { ShadowMigrationWatcher } from '@/components/ShadowMigrationWatcher';
 import { ChunkErrorListener } from '@/components/shared/chunk-error-listener';
 import { FirestoreRecovery } from '@/components/shared/firestore-recovery';
 import { ClientSideInitializer } from '@/components/shared/client-initializer';
@@ -510,6 +511,7 @@ export default function RootLayout({
                     <LocaleSync />
                     <TauriLayoutWrapper>
                        <DesktopTitleBar />
+                       <ShadowMigrationWatcher />
                        <DesktopLauncher />
                        <Suspense>
                          <NavigationEvents />

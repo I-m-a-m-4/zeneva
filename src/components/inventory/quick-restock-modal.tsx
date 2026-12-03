@@ -12,6 +12,7 @@ import type { Product } from '@/types';
 import { useI18n } from '@/context/i18n-context';
 import { Sparkles, TrendingUp } from 'lucide-react';
 import { calculateProductDemandForecast } from '@/lib/demand-forecasting';
+import { formatStockBreakdown, normalizeMultiplier } from '@/lib/uom';
 
 export function QuickRestockModal({ 
     product, 
@@ -25,6 +26,7 @@ export function QuickRestockModal({
     const { addToQueue, isReadOnly, business, receipts } = usePOS();
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
     const [quantityToAdd, setQuantityToAdd] = React.useState('');
+    const [selectedUnitKey, setSelectedUnitKey] = React.useState<string>('base');
     const [backdate, setBackdate] = React.useState('');
     const [isSaving, setIsSaving] = React.useState(false);
     const isSavingRef = React.useRef(false);
@@ -32,7 +34,26 @@ export function QuickRestockModal({
     React.useEffect(() => {
         isSavingRef.current = false;
         setIsSaving(false);
+        setQuantityToAdd('');
+        setSelectedUnitKey('base');
     }, [product]);
+
+    const uomOptions = React.useMemo(() => {
+        if (!product?.uomConversions || product.uomConversions.length === 0) return [];
+        return product.uomConversions
+            .filter((u) => u && u.unitName?.trim() && normalizeMultiplier(u.multiplier) > 1)
+            .map((u) => ({
+                unitName: u.unitName.trim(),
+                multiplier: normalizeMultiplier(u.multiplier),
+            }));
+    }, [product]);
+
+    const activeUom = React.useMemo(
+        () => uomOptions.find((u) => u.unitName === selectedUnitKey) || null,
+        [uomOptions, selectedUnitKey],
+    );
+    const activeMultiplier = activeUom ? activeUom.multiplier : 1;
+    const baseUnitLabel = product?.baseUnit?.trim() || 'units';
 
     // Demand Forecast Horizons (7d, 14d, 30d) calculated purely from store sales velocity
     const forecast7d = React.useMemo(() => {
@@ -51,8 +72,11 @@ export function QuickRestockModal({
     }, [product, receipts]);
 
     const currentStock = product?.stock || 0;
-    const addedAmount = parseInt(quantityToAdd) || 0;
+    const enteredQty = parseInt(quantityToAdd, 10) || 0;
+    const addedAmount = enteredQty * activeMultiplier;
     const newTotal = currentStock + addedAmount;
+    const currentBreakdown = formatStockBreakdown(currentStock, product?.baseUnit, product?.uomConversions);
+    const newTotalBreakdown = formatStockBreakdown(newTotal, product?.baseUnit, product?.uomConversions);
 
     const handleSave = () => {
         if (isSavingRef.current || isSaving) return;
@@ -74,6 +98,7 @@ export function QuickRestockModal({
         setIsSaving(true);
         const customDate = backdate ? new Date(backdate) : new Date();
         const dateDesc = backdate ? ` (Backdated to ${customDate.toLocaleDateString()})` : '';
+        const unitDesc = activeUom ? ` via ${enteredQty} ${activeUom.unitName}` : '';
 
         /*
          * Queue a *relative* adjustment, not an absolute `stock: newTotal`.
@@ -90,11 +115,11 @@ export function QuickRestockModal({
                 delta: addedAmount,
                 date: backdate ? customDate : undefined
             }
-        }, `Restocked ${product.name} (${addedAmount > 0 ? '+' : ''}${addedAmount})${dateDesc}`);
+        }, `Restocked ${product.name} (${addedAmount > 0 ? '+' : ''}${addedAmount} ${baseUnitLabel}${unitDesc})${dateDesc}`);
         
         toast({
             title: 'Stock Updated',
-            description: `Successfully added ${addedAmount} to ${product.name}. New total: ${newTotal}${dateDesc}`,
+            description: `Successfully added ${addedAmount} ${baseUnitLabel}${unitDesc} to ${product.name}. New total: ${newTotal}${newTotalBreakdown ? ` (${newTotalBreakdown})` : ''}${dateDesc}`,
         });
         
         setIsSaving(false);
@@ -113,16 +138,21 @@ export function QuickRestockModal({
                         <div className="text-center">
                             <p className="text-xs text-muted-foreground mb-1 uppercase tracking-wider font-semibold">Current Stock</p>
                             <p className="text-2xl font-bold">{currentStock}</p>
+                            {currentBreakdown && <p className="text-[10px] text-muted-foreground">{currentBreakdown}</p>}
                         </div>
                         <div className="text-2xl font-light text-muted-foreground">+</div>
                         <div className="text-center">
                             <p className="text-xs text-primary mb-1 uppercase tracking-wider font-semibold">Adding</p>
                             <p className="text-2xl font-bold text-primary">{addedAmount}</p>
+                            {activeUom && enteredQty !== 0 && (
+                                <p className="text-[10px] text-primary/80">{enteredQty} {activeUom.unitName} × {activeMultiplier}</p>
+                            )}
                         </div>
                         <div className="text-2xl font-light text-muted-foreground">=</div>
                         <div className="text-center">
                             <p className="text-xs text-green-600 mb-1 uppercase tracking-wider font-semibold">New Total</p>
                             <p className="text-2xl font-bold text-green-600">{newTotal}</p>
+                            {newTotalBreakdown && <p className="text-[10px] text-green-700/80 dark:text-green-400/80">{newTotalBreakdown}</p>}
                         </div>
                     </div>
 
@@ -136,7 +166,7 @@ export function QuickRestockModal({
                                 </span>
                                 <span className="text-[11px] text-muted-foreground font-mono">
                                     {forecast14d.dailyVelocity > 0 ? (
-                                        <>⚡ {forecast14d.dailyVelocity} / day • {forecast14d.daysRemaining === 0 ? 'Depleted' : `~${forecast14d.daysRemaining}d left`}</>
+                                        <>⚡ {forecast14d.dailyVelocity} {baseUnitLabel}/day • {forecast14d.daysRemaining === 0 ? 'Depleted' : `~${forecast14d.daysRemaining}d left`}</>
                                     ) : (
                                         <>No 30d sales</>
                                     )}
@@ -146,7 +176,10 @@ export function QuickRestockModal({
                             <div className="grid grid-cols-3 gap-1.5">
                                 <button
                                     type="button"
-                                    onClick={() => setQuantityToAdd(String(Math.max(1, forecast7d?.recommendedQty || 5)))}
+                                    onClick={() => {
+                                        setSelectedUnitKey('base');
+                                        setQuantityToAdd(String(Math.max(1, forecast7d?.recommendedQty || 5)));
+                                    }}
                                     className="px-2 py-1.5 rounded-md border text-left bg-background hover:bg-orange-500/10 hover:border-orange-500/30 transition-all text-xs"
                                     title="Restock for 7 days of projected sales"
                                 >
@@ -155,7 +188,10 @@ export function QuickRestockModal({
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setQuantityToAdd(String(Math.max(1, forecast14d?.recommendedQty || 10)))}
+                                    onClick={() => {
+                                        setSelectedUnitKey('base');
+                                        setQuantityToAdd(String(Math.max(1, forecast14d?.recommendedQty || 10)));
+                                    }}
                                     className="px-2 py-1.5 rounded-md border text-left bg-background hover:bg-orange-500/10 border-orange-500/40 transition-all text-xs"
                                     title="Recommended: Restock for 14 days of projected sales"
                                 >
@@ -164,7 +200,10 @@ export function QuickRestockModal({
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setQuantityToAdd(String(Math.max(1, forecast30d?.recommendedQty || 20)))}
+                                    onClick={() => {
+                                        setSelectedUnitKey('base');
+                                        setQuantityToAdd(String(Math.max(1, forecast30d?.recommendedQty || 20)));
+                                    }}
                                     className="px-2 py-1.5 rounded-md border text-left bg-background hover:bg-orange-500/10 hover:border-orange-500/30 transition-all text-xs"
                                     title="Restock for full month of projected sales"
                                 >
@@ -174,13 +213,48 @@ export function QuickRestockModal({
                             </div>
                         </div>
                     )}
+
+                    {uomOptions.length > 0 && (
+                        <div className="grid gap-1.5">
+                            <Label className="text-xs font-semibold">Restock Unit</Label>
+                            <div className="flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedUnitKey('base')}
+                                    className={`px-2.5 py-1.5 rounded-md border text-xs font-medium transition-all ${
+                                        selectedUnitKey === 'base'
+                                            ? 'border-primary bg-primary/10 text-primary'
+                                            : 'border-border bg-background hover:bg-muted'
+                                    }`}
+                                >
+                                    {baseUnitLabel} (×1)
+                                </button>
+                                {uomOptions.map((u) => (
+                                    <button
+                                        key={u.unitName}
+                                        type="button"
+                                        onClick={() => setSelectedUnitKey(u.unitName)}
+                                        className={`px-2.5 py-1.5 rounded-md border text-xs font-medium transition-all ${
+                                            selectedUnitKey === u.unitName
+                                                ? 'border-primary bg-primary/10 text-primary'
+                                                : 'border-border bg-background hover:bg-muted'
+                                        }`}
+                                    >
+                                        {u.unitName} (×{u.multiplier})
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                     
                     <div className="grid gap-2">
-                        <Label htmlFor="restockQty">Quantity to Add</Label>
+                        <Label htmlFor="restockQty">
+                            Quantity to Add ({activeUom ? activeUom.unitName : baseUnitLabel})
+                        </Label>
                         <Input
                             id="restockQty"
                             type="number"
-                            placeholder="e.g. 10"
+                            placeholder={activeUom ? `e.g. 5 (${5 * activeMultiplier} ${baseUnitLabel})` : 'e.g. 10'}
                             value={quantityToAdd}
                             onChange={(e) => setQuantityToAdd(e.target.value)}
                             onKeyDown={(e) => {
@@ -188,7 +262,11 @@ export function QuickRestockModal({
                             }}
                             autoFocus
                         />
-                        <p className="text-xs text-muted-foreground">Type a negative number to subtract stock.</p>
+                        <p className="text-xs text-muted-foreground">
+                            {activeUom
+                                ? `Adds ${addedAmount} ${baseUnitLabel} to inventory (${activeUom.multiplier} ${baseUnitLabel} per ${activeUom.unitName}). Type a negative number to subtract.`
+                                : 'Type a negative number to subtract stock.'}
+                        </p>
                     </div>
 
                     <div className="grid gap-2">

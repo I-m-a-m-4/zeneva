@@ -1,5 +1,6 @@
 import type { Product, Receipt } from '@/types';
 import { safeToDate } from './utils';
+import { resolveBaseUnitsSold } from './uom';
 
 export interface ProductDemandForecast {
   productId: string;
@@ -56,7 +57,7 @@ export function calculateProductDemandForecast(
         if (Array.isArray(r.items)) {
           for (const item of r.items) {
             if (item.productId === product.id) {
-              unitsSold += Math.max(0, item.quantity || 0);
+              unitsSold += resolveBaseUnitsSold(item);
             }
           }
         }

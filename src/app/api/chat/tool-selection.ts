@@ -66,6 +66,14 @@ const IMAGE_TOOLS = [
   'searchWebForImages',
 ] as const;
 
+const WEB_INTEL_TOOLS = [
+  'lookupProductSpecs',
+  'checkLiveMarketPrices',
+  'scanNafdacSafetyAlerts',
+  'findInStockAlternatives',
+  'findWholesaleSuppliers',
+] as const;
+
 const CUSTOMER_READ_TOOLS = [
   'getTopCustomers',
   'getCustomerPurchaseHistory',
@@ -161,6 +169,19 @@ export function selectActiveTools(
   // 3. Product Photos / Images (only when images or missing-media audit are mentioned)
   if (/\b(photo|photos|image|images|picture|pictures|pic|pics|visual|thumbnail|gallery|search\s+web)\b/.test(combined)) {
     add(IMAGE_TOOLS);
+  }
+
+  // 3b. Live Web & Pharmacy Intelligence (market prices, NAFDAC recalls, drug specs, alternatives, suppliers)
+  if (
+    /\b(market\s*prices?|competitors?|underpric\w*|overpric\w*|benchmarks?|nafdac|recalls?|recalled|counterfeits?|falsified|fake\s*drugs?|safety\s*alerts?|banned\s*drugs?|alternatives?|generics?|substitutes?|equivalents?|active\s*ingredients?|suppliers?|distributors?|wholesalers?|auto[- ]?fill|product\s*specs?|drug\s*specs?|manufacturers?|dosages?)\b/.test(
+      combined,
+    )
+  ) {
+    add(WEB_INTEL_TOOLS);
+    // Allow immediate price-update proposal chaining after a live market price check
+    if (/\b(market\s*prices?|competitors?|underpric\w*|overpric\w*|benchmarks?)\b/.test(combined)) {
+      chosen.add('proposePriceChange');
+    }
   }
 
   // 4. Customers, Credit/Debt & Loyalty (read)

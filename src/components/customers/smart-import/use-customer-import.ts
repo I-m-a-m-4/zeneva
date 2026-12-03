@@ -69,7 +69,7 @@ import type { RawTable } from '@/lib/import/types';
 export type CustomerImportStage = 'pick' | 'reading' | 'map' | 'review' | 'committing' | 'done';
 
 /** The four doors in. No barcode, no desktop capture, no supplier invoice. */
-export type CustomerImportSource = 'spreadsheet' | 'paste' | 'photo' | 'text';
+export type CustomerImportSource = 'spreadsheet' | 'paste' | 'photo' | 'text' | 'desktop';
 
 export function useCustomerImport(onFinished: () => void) {
   const { toast } = useToast();
@@ -205,6 +205,15 @@ export function useCustomerImport(onFinished: () => void) {
   // ───────────────────────────────────────────────────────────────────────────
   // Sources
   // ───────────────────────────────────────────────────────────────────────────
+
+  const loadCaptured = React.useCallback(
+    (captured: RawTable, captureNotes: string[] = []) => {
+      setError(null);
+      setNotes([]);
+      acceptTable(captured, 'desktop', captureNotes);
+    },
+    [acceptTable],
+  );
 
   const loadFile = React.useCallback(
     async (file: File) => {
@@ -542,7 +551,7 @@ export function useCustomerImport(onFinished: () => void) {
     // quotes
     mappingQuote: estimateCredits('map-customer-columns'),
     // sources
-    loadFile, loadPaste, loadText, loadImage, chooseSheet,
+    loadFile, loadPaste, loadText, loadImage, loadCaptured, chooseSheet,
     // paid step
     runAiMapping,
     // edits

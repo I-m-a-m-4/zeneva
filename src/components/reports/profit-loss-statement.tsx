@@ -21,6 +21,7 @@ import { logExportEvent } from '@/lib/export-telemetry';
 import { usePOS } from '@/context/pos-context';
 import { useToast } from '@/hooks/use-toast';
 import { useI18n } from '@/context/i18n-context';
+import { resolveBaseUnitsSold, resolveReceiptLineUnitCost } from '@/lib/uom';
 
 interface ProfitLossStatementProps {
     receipts: Receipt[];
@@ -46,11 +47,11 @@ export default function ProfitLossStatement({ receipts, products, currencySymbol
             receipt.items.forEach(item => {
                 const itemRevenue = (Number(item.price) || 0) * (Number(item.quantity) || 0);
                 grossRevenue += itemRevenue;
-                totalItemsSold += Number(item.quantity) || 0;
+                totalItemsSold += resolveBaseUnitsSold(item);
 
-                // Match cost price from product record
+                // Resolve unit cost per sold unit (respecting UoM pack multipliers and captured sale cost)
                 const product = products.find(p => p.id === item.productId || p.name === item.name);
-                const itemCost = Number(product?.costPrice) || 0;
+                const itemCost = resolveReceiptLineUnitCost(item, product, { treatZeroAsMissing: false }) ?? 0;
                 const itemCogs = itemCost * (Number(item.quantity) || 0);
                 totalCogs += itemCogs;
 
@@ -61,7 +62,7 @@ export default function ProfitLossStatement({ receipts, products, currencySymbol
                 }
                 categoryFinancials[category].revenue += itemRevenue;
                 categoryFinancials[category].cogs += itemCogs;
-                categoryFinancials[category].qty += Number(item.quantity) || 0;
+                categoryFinancials[category].qty += resolveBaseUnitsSold(item);
             });
         });
 
@@ -178,7 +179,7 @@ export default function ProfitLossStatement({ receipts, products, currencySymbol
                 const name = i.name || product?.name || 'Unknown Item';
                 const qty = Number(i.quantity) || 0;
                 const sellingPrice = Number(i.price) || 0;
-                const unitCost = Number(i.costPrice) || Number(product?.costPrice) || 0; 
+                const unitCost = resolveReceiptLineUnitCost(i, product, { treatZeroAsMissing: false }) ?? 0;
                 const profit = (sellingPrice - unitCost) * qty;
 
                 items.push({
@@ -190,6 +191,7 @@ export default function ProfitLossStatement({ receipts, products, currencySymbol
                     unitCost,
                     sellingPrice,
                     profit,
+                    priceTier: i.priceTier === 'wholesale' || r.priceTier === 'wholesale' ? 'wholesale' : 'retail',
                     isOverride: Boolean(i.priceOverridden || (i as any).isPriceOverride),
                     overrideNote: (i as any).priceOverrideNote,
                 });
@@ -676,7 +678,19 @@ export default function ProfitLossStatement({ receipts, products, currencySymbol
                                         {paginatedItems.map((item) => (
                                             <TableRow key={item.id} className="hover:bg-muted/30">
                                                 <TableCell className="whitespace-nowrap">{item.date}</TableCell>
-                                                <TableCell className="font-medium">{item.name}</TableCell>
+                                                <TableCell className="font-medium">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span>{item.name}</span>
+                                                        {item.priceTier === 'wholesale' && (
+                                                            <Badge
+                                                                variant="outline"
+                                                                className="text-[9px] h-4 bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/30 px-1.5 font-semibold"
+                                                            >
+                                                                {t('pos.wholesaleMode')}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
+                                                </TableCell>
                                                 <TableCell className="text-right">{item.qty}</TableCell>
                                                 <TableCell className="text-right">{currencySymbol}{item.unitCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                                                 <TableCell className="text-right">{currencySymbol}{item.sellingPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>

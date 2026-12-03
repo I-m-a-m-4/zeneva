@@ -18,29 +18,51 @@ import {
   Camera,
   CheckCircle2,
   ClipboardPaste,
+  Clock,
+  Eye,
   Image as ImageIcon,
+  Layers,
   Loader2,
+  Lock,
   Monitor,
   Receipt,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
+  Square,
+  Zap,
 } from 'lucide-react';
 import NextImage from 'next/image';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
 import {
   canReadWindowsDirectly,
   captureInstructions,
   combine,
+  detectLegacyAppProfile,
   ingest,
+  isBrowserProcess,
   listDesktopWindows,
   newSession,
   pagesAgree,
   readClipboard,
+  readDesktopSnapshot,
   readDesktopWindow,
+  runSupervisedAutoScroll,
+  snapshotToRawTable,
+  suggestBrowserTabFilter,
+  type AutoScrollProgress,
   type CaptureSession,
   type DesktopWindow,
 } from '@/lib/import/desktop-capture';
+import {
+  getShadowActions,
+  openShadowInbox,
+  useShadowStatus,
+} from '@/lib/shadow-status';
 import type { RawTable } from '@/lib/import/types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -325,58 +347,211 @@ export function PhotoPanel({
 export function DesktopPanel({
   onDone,
   busy,
+  entityKind = 'products',
 }: {
   onDone: (table: RawTable, notes: string[]) => void;
   busy: string | null;
+  entityKind?: 'products' | 'sales' | 'customers';
 }) {
+  const { toast } = useToast();
+  const shadow = useShadowStatus();
+
+  const entityLabel =
+    entityKind === 'sales'
+      ? 'sales & invoices'
+      : entityKind === 'customers'
+        ? 'customers'
+        : 'products';
+
   const session = React.useRef<CaptureSession>(newSession());
   const [, bump] = React.useState(0);
   const [status, setStatus] = React.useState<string | null>(null);
   const [armed, setArmed] = React.useState(false);
   const [manual, setManual] = React.useState('');
 
-  /**
-   * The automatic path, when it exists.
-   *
-   * `null` while it has not been tried, so the panel leads with one button rather than
-   * a list of windows the owner did not ask for. Reading another program's window is a
-   * surprising thing for an app to do, and it should be something they pressed.
-   */
+  // Windows 3-Layer Local Migration State
   const [windows, setWindows] = React.useState<DesktopWindow[] | null>(null);
+  const [selectedHandle, setSelectedHandle] = React.useState<number | null>(null);
+  const [tabFilter, setTabFilter] = React.useState<string>('');
   const [scanning, setScanning] = React.useState(false);
-  const [reading, setReading] = React.useState<number | null>(null);
+  const [activeMode, setActiveMode] = React.useState<'instant' | 'scroll' | 'shadow' | 'preview' | null>(null);
+  const [testPreview, setTestPreview] = React.useState<{
+    handle: number;
+    method: string;
+    rowCount: number;
+    sampleRows: string[];
+  } | null>(null);
+  const [scrollProgress, setScrollProgress] = React.useState<AutoScrollProgress | null>(null);
+  const stopScrollRef = React.useRef(false);
   const [autoError, setAutoError] = React.useState<string | null>(null);
+  const [showClipboardGuide, setShowClipboardGuide] = React.useState(false);
   const canAuto = React.useMemo(() => canReadWindowsDirectly(), []);
 
-  const scan = async () => {
+  const totalStaged = shadow.stagedProducts + shadow.stagedCustomers + shadow.stagedSales;
+
+  const scan = React.useCallback(async () => {
     setScanning(true);
     setAutoError(null);
     try {
-      setWindows(await listDesktopWindows());
+      const list = await listDesktopWindows();
+      setWindows(list);
+      setSelectedHandle((prev) => (prev && list.some((w) => w.handle === prev) ? prev : null));
     } catch (err) {
       setAutoError(
-        err instanceof Error ? err.message : 'Zeneva could not look at your open windows.',
+        err instanceof Error ? err.message : 'Zeneva could not look at your open apps.',
       );
       setWindows([]);
     } finally {
       setScanning(false);
     }
+  }, []);
+
+  // Auto-populate the visual app picker right when opening on Windows Desktop
+  React.useEffect(() => {
+    if (canAuto && windows === null && !scanning) {
+      void scan();
+    }
+  }, [canAuto, windows, scanning, scan]);
+
+  const selectedWindow = React.useMemo(
+    () => (windows ?? []).find((w) => w.handle === selectedHandle) ?? null,
+    [windows, selectedHandle],
+  );
+  const selectedIsBrowser = React.useMemo(
+    () => isBrowserProcess(selectedWindow?.processName),
+    [selectedWindow?.processName],
+  );
+  const selectedProfile = React.useMemo(
+    () =>
+      selectedWindow
+        ? detectLegacyAppProfile(selectedWindow.processName, selectedWindow.appName, selectedWindow.title)
+        : null,
+    [selectedWindow],
+  );
+
+  // Clear preview & auto-fill safe browser tab lock whenever selection changes
+  React.useEffect(() => {
+    setTestPreview((prev) => (prev && prev.handle === selectedHandle ? prev : null));
+    if (selectedWindow && isBrowserProcess(selectedWindow.processName)) {
+      setTabFilter(suggestBrowserTabFilter(selectedWindow));
+    } else {
+      setTabFilter('');
+    }
+  }, [selectedWindow, selectedHandle]);
+
+  // 2-Second Live Test Read Preview (proves readability + catches UAC/DPI issues on second 1!)
+  const runTestPreview = async (target: DesktopWindow) => {
+    setActiveMode('preview');
+    setAutoError(null);
+    try {
+      const snap = await readDesktopSnapshot(target.handle, false);
+      const { table } = snapshotToRawTable(snap);
+      const samples = (table.rows.length > 0 ? table.rows.map((r) => r.join(' · ')) : snap.rawLines)
+        .map((line) => line.replace(/\s+/g, ' ').trim())
+        .filter((line) => line.length >= 3)
+        .slice(0, 3);
+      setTestPreview({
+        handle: target.handle,
+        method:
+          snap.method === 'uia_grid'
+            ? 'Windows UIA Grid'
+            : snap.method === 'windows_ocr'
+              ? 'Built-in Windows OCR ($0)'
+              : 'Windows UIA Text',
+        rowCount: Math.max(table.rows.length, snap.rawLines.length),
+        sampleRows: samples,
+      });
+    } catch (err) {
+      setTestPreview(null);
+      setAutoError(
+        err instanceof Error
+          ? err.message
+          : 'Could not preview that window right now. Make sure it is not minimized and try again.',
+      );
+    } finally {
+      setActiveMode(null);
+    }
   };
 
-  const readWindow = async (target: DesktopWindow) => {
-    setReading(target.handle);
+  // Layer 1: Instant UIA + Windows Built-In OCR Read ($0 local)
+  const runInstantRead = async (target: DesktopWindow) => {
+    setActiveMode('instant');
     setAutoError(null);
     try {
       const { table, notes } = await readDesktopWindow(target.handle);
-      onDone(table, [`Read directly from "${target.title}".`, ...notes]);
+      const label = target.appName || target.title;
+      onDone(table, [`Read directly from ${label}.`, ...notes]);
     } catch (err) {
       setAutoError(
         err instanceof Error
           ? err.message
-          : 'That window could not be read. Try the copy-and-paste method below.',
+          : 'That app screen could not be read. Try Auto-Scroll, 48-Hour Shadow Watch, or copy-and-paste below.',
       );
     } finally {
-      setReading(null);
+      setActiveMode(null);
+    }
+  };
+
+  // Layer 2: Supervised Auto-Scroll Capture ($0 local, read-only PageDown, Esc/mouse abort)
+  const runAutoScroll = async (target: DesktopWindow) => {
+    setActiveMode('scroll');
+    setAutoError(null);
+    stopScrollRef.current = false;
+    setScrollProgress({
+      page: 0,
+      uniqueRows: 0,
+      method: 'uia_grid',
+      status: `Preparing to scroll ${target.appName || target.title}… Keep hands off mouse, or press Esc anytime to stop.`,
+    });
+    try {
+      const res = await runSupervisedAutoScroll(target.handle, {
+        maxPages: 80,
+        shouldStop: () => stopScrollRef.current,
+        onProgress: (p) => setScrollProgress(p),
+      });
+      if (!res.table || res.table.rows.length === 0) {
+        setAutoError(res.stoppedReason || 'No rows were captured while scrolling that window.');
+        return;
+      }
+      onDone(res.table, res.notes);
+    } catch (err) {
+      setAutoError(
+        err instanceof Error ? err.message : 'Auto-scroll could not read that window.',
+      );
+    } finally {
+      setActiveMode(null);
+      setScrollProgress(null);
+    }
+  };
+
+  // Layer 3: 48-Hour Passive Shadow Watch ($0 local, watches ONLY selected app / browser tab)
+  const startShadowWatch = async (target: DesktopWindow) => {
+    const controller = getShadowActions();
+    if (!controller) {
+      setAutoError('Shadow Watch is only available in the signed-in Zeneva Windows desktop app.');
+      return;
+    }
+    const effectiveFilter = isBrowserProcess(target.processName) ? tabFilter.trim() || null : null;
+    if (isBrowserProcess(target.processName) && !effectiveFilter) {
+      setAutoError('Enter a short tab keyword (like "Loyverse" or "QuickBooks") so Zeneva ignores your other browser tabs.');
+      return;
+    }
+    setActiveMode('shadow');
+    setAutoError(null);
+    try {
+      await controller.start(target, 48, effectiveFilter);
+      toast({
+        title: `48-Hour Shadow Watch active on ${target.appName || target.title}`,
+        description: effectiveFilter
+          ? `Locked to tabs matching "${effectiveFilter}". Zeneva will quietly stage products, customers, and sales in the top bar.`
+          : 'Keep working normally in your old software. Zeneva will quietly stage products, customers, and sales in the top bar for you to review.',
+      });
+    } catch (err) {
+      setAutoError(
+        err instanceof Error ? err.message : 'Could not start 48-Hour Shadow Watch for that app.',
+      );
+    } finally {
+      setActiveMode(null);
     }
   };
 
@@ -450,104 +625,400 @@ export function DesktopPanel({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       <div className="space-y-1">
         <h3 className="flex items-center gap-2 text-base font-semibold">
           <Monitor className="h-4 w-4 text-primary" />
-          Bring it over from your old program
+          Bring your store over from your old software
         </h3>
         <p className="text-sm text-muted-foreground">
-          Zeneva watches the clipboard. Copy in the other program, come back here, and it reads the
-          rows by itself — no export needed.
+          {canAuto
+            ? 'Pick your old POS or accounting program below — read it instantly, auto-scroll long lists, or let Zeneva quietly learn over 48 hours at $0 cost.'
+            : 'Zeneva watches the clipboard. Copy in the other program, come back here, and it reads the rows by itself — no export needed.'}
         </p>
       </div>
 
-      <ol className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm">
-        {captureInstructions(platform).map((step, i) => (
-          <li key={i} className="flex gap-2">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">
-              {i + 1}
-            </span>
-            <span className="text-muted-foreground">{step}</span>
-          </li>
-        ))}
-      </ol>
-
-      {/* ── The automatic path, Windows desktop only ── */}
-      {canAuto && (
-        <div className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* ── Active 48-Hour Shadow Watch / Staged Items Banner ── */}
+      {canAuto && (shadow.status !== 'idle' || totalStaged > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.06] px-3.5 py-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-background">
+              {shadow.targetIcon ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={shadow.targetIcon} alt={shadow.targetAppName} className="h-5 w-5 object-contain" />
+              ) : (
+                <Eye className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              )}
+            </div>
             <div className="min-w-0">
-              <p className="text-sm font-medium">Or let Zeneva read it for you</p>
-              <p className="text-xs text-muted-foreground">
-                No copying, no paging — Zeneva reads the whole list out of the other
-                program&apos;s window in one go.
+              <p className="flex items-center gap-1.5 text-xs font-semibold truncate">
+                {shadow.status === 'active' && (
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                )}
+                <span>
+                  {shadow.status === 'active'
+                    ? `Watching ${shadow.targetAppName}`
+                    : shadow.status === 'paused'
+                      ? `Shadow Watch paused (${shadow.targetAppName})`
+                      : shadow.status === 'completed'
+                        ? `48h Shadow Watch complete (${shadow.targetAppName})`
+                        : 'Items staged from Shadow Watch'}
+                </span>
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                {shadow.stagedProducts} products · {shadow.stagedCustomers} customers · {shadow.stagedSales} sales ready to review
               </p>
             </div>
-            <Button size="sm" onClick={scan} disabled={scanning || reading !== null} className="shrink-0">
-              {scanning ? <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" /> : null}
-              {windows === null ? 'Find my old program' : 'Refresh list'}
+          </div>
+          <Button size="sm" variant="default" className="h-7 text-xs shrink-0" onClick={() => openShadowInbox()}>
+            Review Staged ({totalStaged})
+          </Button>
+        </div>
+      )}
+
+      {/* ── 3-Layer Zero-Cost Local Capture (Windows Desktop) ── */}
+      {canAuto && (
+        <div className="space-y-3 rounded-xl border border-primary/30 bg-card p-3.5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">1. Pick your old program</p>
+              <p className="text-xs text-muted-foreground">
+                Showing real desktop apps currently open on this PC.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void scan()}
+              disabled={scanning || activeMode !== null}
+              className="h-8 shrink-0 text-xs"
+            >
+              <RefreshCw className={cn('me-1.5 h-3.5 w-3.5', scanning && 'animate-spin')} />
+              Refresh apps
             </Button>
           </div>
 
-          {autoError && <p className="text-xs text-amber-600 dark:text-amber-500">{autoError}</p>}
-
-          {windows !== null && windows.length === 0 && !autoError && (
-            <p className="text-xs text-muted-foreground">
-              No other windows found. Open your old program, then press Refresh.
+          {autoError && (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              {autoError}
             </p>
           )}
 
-          {windows !== null && windows.length > 0 && (
-            <div className="max-h-40 space-y-1 overflow-y-auto">
-              {windows.map((target) => (
-                <button
-                  key={target.handle}
-                  type="button"
-                  onClick={() => readWindow(target)}
-                  disabled={reading !== null}
-                  className="flex w-full items-center justify-between gap-2 rounded border bg-background p-2 text-start text-xs transition-colors hover:border-primary/60 disabled:opacity-60"
-                >
-                  <span className="min-w-0 truncate">
-                    {target.title}
-                    {target.minimized && (
-                      <span className="ms-1.5 text-[10px] text-muted-foreground">(minimised)</span>
-                    )}
-                  </span>
-                  {reading === target.handle ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                </button>
-              ))}
+          {scanning && windows === null && (
+            <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              Looking for your open apps…
             </div>
           )}
 
-          <p className="text-[11px] text-muted-foreground">
-            Zeneva only reads what is on screen — it never clicks or types in the other
-            program. Some older programs expose nothing to read; the copy method below
-            always works.
+          {windows !== null && windows.length === 0 && !autoError && !scanning && (
+            <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+              No other apps found. Open your old POS or accounting software, then press <strong>Refresh apps</strong>.
+            </div>
+          )}
+
+          {windows !== null && windows.length > 0 && (
+            <div className="grid max-h-52 grid-cols-1 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
+              {windows.map((target) => {
+                const friendlyName = target.appName || target.title;
+                const showSubtitle =
+                  target.title && target.title.toLowerCase() !== friendlyName.toLowerCase();
+                const selected = selectedHandle === target.handle;
+                const isBeingWatched =
+                  shadow.status === 'active' &&
+                  shadow.targetProcess &&
+                  target.processName &&
+                  shadow.targetProcess.toLowerCase() === target.processName.toLowerCase();
+
+                return (
+                  <button
+                    key={target.handle}
+                    type="button"
+                    onClick={() => setSelectedHandle(target.handle)}
+                    disabled={activeMode !== null}
+                    className={cn(
+                      'flex w-full items-center gap-2.5 rounded-lg border p-2.5 text-start transition-all disabled:opacity-60',
+                      selected
+                        ? 'border-primary bg-primary/[0.06] ring-1 ring-primary/30'
+                        : 'bg-background hover:border-primary/40 hover:bg-muted/40',
+                    )}
+                  >
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-card">
+                      {target.iconDataUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={target.iconDataUrl}
+                          alt={friendlyName}
+                          className="h-6 w-6 object-contain"
+                        />
+                      ) : (
+                        <Monitor className="h-4 w-4 text-muted-foreground" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-foreground">
+                          {friendlyName}
+                        </span>
+                        {isBeingWatched && (
+                          <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500 animate-pulse" title="Currently being watched" />
+                        )}
+                      </div>
+                      {showSubtitle ? (
+                        <p className="truncate text-[11px] text-muted-foreground">{target.title}</p>
+                      ) : target.minimized ? (
+                        <p className="text-[11px] text-muted-foreground">Minimised</p>
+                      ) : null}
+                    </div>
+                    {selected ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ── Live Supervised Auto-Scroll Progress ── */}
+          {activeMode === 'scroll' && scrollProgress && (
+            <div className="rounded-lg border border-primary/40 bg-primary/5 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                  <span>
+                    Auto-scrolling · Page {scrollProgress.page} · {scrollProgress.uniqueRows.toLocaleString()} unique rows
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => {
+                    stopScrollRef.current = true;
+                  }}
+                >
+                  <Square className="me-1 h-3 w-3" />
+                  Stop
+                </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">{scrollProgress.status}</p>
+            </div>
+          )}
+
+          {/* ── Step 2: 3 Zero-Cost Local Capture Modes for Selected App ── */}
+          {selectedWindow && activeMode !== 'scroll' && (
+            <div className="space-y-2.5 border-t pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold">
+                    2. Bring {entityLabel} from{' '}
+                    <span className="text-primary">{selectedWindow.appName || selectedWindow.title}</span>
+                  </p>
+                  {selectedProfile && (
+                    <p className="text-[11px] text-muted-foreground">
+                      <span className="font-medium text-foreground">{selectedProfile.label}</span> ·{' '}
+                      {selectedProfile.productScreenHint}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-[11px]"
+                    disabled={activeMode !== null}
+                    onClick={() => void runTestPreview(selectedWindow)}
+                  >
+                    {activeMode === 'preview' ? (
+                      <Loader2 className="me-1 h-3 w-3 animate-spin" />
+                    ) : (
+                      <Eye className="me-1 h-3 w-3 text-primary" />
+                    )}
+                    Test read (2s)
+                  </Button>
+                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    100% Local · $0
+                  </span>
+                </div>
+              </div>
+
+              {testPreview && testPreview.handle === selectedWindow.handle && (
+                <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/[0.06] px-3 py-2 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      Readable via {testPreview.method} · {testPreview.rowCount.toLocaleString()} row
+                      {testPreview.rowCount === 1 ? '' : 's'} detected
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">Live sample</span>
+                  </div>
+                  {testPreview.sampleRows.length > 0 ? (
+                    <ul className="space-y-0.5 font-mono text-[11px] text-foreground/90">
+                      {testPreview.sampleRows.map((line, idx) => (
+                        <li key={idx} className="truncate rounded bg-background/80 px-2 py-0.5">
+                          {line}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Window is readable, but no product rows are visible yet — switch to your product list in the app.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {selectedIsBrowser && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <label className="text-[11px] font-medium text-foreground shrink-0">
+                    Browser privacy lock (only watch tabs matching):
+                  </label>
+                  <Input
+                    value={tabFilter}
+                    onChange={(e) => setTabFilter(e.target.value)}
+                    placeholder="e.g. Loyverse, QuickBooks, Bumpa"
+                    className="h-7 max-w-[240px] flex-1 bg-background text-xs"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {/* Mode 1: Instant Read */}
+                <button
+                  type="button"
+                  disabled={activeMode !== null}
+                  onClick={() => void runInstantRead(selectedWindow)}
+                  className="group flex flex-col justify-between gap-2 rounded-xl border bg-background p-3 text-start transition-all hover:border-primary hover:bg-primary/[0.03] disabled:opacity-60"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        {activeMode === 'instant' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Zap className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <span className="text-[10px] font-medium text-muted-foreground">~2 sec</span>
+                    </div>
+                    <p className="text-xs font-semibold text-foreground">Instant Read</p>
+                    <p className="text-[11px] leading-snug text-muted-foreground">
+                      Grabs the visible {entityLabel} table right away using Windows UI + local OCR.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary">
+                    Read now <ArrowRight className="h-3 w-3" />
+                  </span>
+                </button>
+
+                {/* Mode 2: Supervised Auto-Scroll */}
+                <button
+                  type="button"
+                  disabled={activeMode !== null}
+                  onClick={() => void runAutoScroll(selectedWindow)}
+                  className="group flex flex-col justify-between gap-2 rounded-xl border bg-background p-3 text-start transition-all hover:border-primary hover:bg-primary/[0.03] disabled:opacity-60"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                        <Layers className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="text-[10px] font-medium text-muted-foreground">1–3 min</span>
+                    </div>
+                    <p className="text-xs font-semibold text-foreground">Auto-Scroll List</p>
+                    <p className="text-[11px] leading-snug text-muted-foreground">
+                      Read-only PageDown / scroll-wheel capture across every page. Move mouse or press Esc anytime to abort.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                    Scroll &amp; capture <ArrowRight className="h-3 w-3" />
+                  </span>
+                </button>
+
+                {/* Mode 3: 48-Hour Passive Shadow Watch */}
+                <button
+                  type="button"
+                  disabled={activeMode !== null}
+                  onClick={() => void startShadowWatch(selectedWindow)}
+                  className="group flex flex-col justify-between gap-2 rounded-xl border bg-background p-3 text-start transition-all hover:border-emerald-500 hover:bg-emerald-500/[0.03] disabled:opacity-60"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        {activeMode === 'shadow' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <span className="text-[10px] font-medium text-muted-foreground">48 hrs</span>
+                    </div>
+                    <p className="text-xs font-semibold text-foreground">48h Shadow Watch</p>
+                    <p className="text-[11px] leading-snug text-muted-foreground">
+                      Quietly collects Products, Categories, Customers &amp; Sales over 2 days with 1-click Groq AI cleanup in the inbox.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Start 48h watch <ArrowRight className="h-3 w-3" />
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            Read-only &amp; private: Zeneva never clicks buttons, never saves screenshots to disk, and ignores password or banking windows.
           </p>
         </div>
       )}
 
-      {!armed ? (
-        <Button variant={canAuto ? 'outline' : 'default'} className="w-full" onClick={() => setArmed(true)}>
-          {canAuto ? 'Use copy and paste instead' : 'Start watching the clipboard'}
-        </Button>
-      ) : (
-        <div className="rounded-lg border border-primary/40 bg-primary/5 p-3">
-          <p className="flex items-center gap-2 text-sm font-medium">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
-            </span>
-            Watching — {pages.length} page{pages.length === 1 ? '' : 's'},{' '}
-            {totalRows.toLocaleString()} row{totalRows === 1 ? '' : 's'}
-          </p>
-          {status && <p className="mt-1 text-xs text-muted-foreground">{status}</p>}
+      {/* ── Copy & Paste Fallback (Always primary on non-Windows, collapsible on Windows) ── */}
+      {(!canAuto || showClipboardGuide || armed) ? (
+        <div className="space-y-3">
+          <ol className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm">
+            {captureInstructions(platform).map((step, i) => (
+              <li key={i} className="flex gap-2">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">
+                  {i + 1}
+                </span>
+                <span className="text-muted-foreground">{step}</span>
+              </li>
+            ))}
+          </ol>
+
+          {!armed ? (
+            <Button variant={canAuto ? 'outline' : 'default'} className="w-full" onClick={() => setArmed(true)}>
+              Start watching the clipboard
+            </Button>
+          ) : (
+            <div className="rounded-lg border border-primary/40 bg-primary/5 p-3">
+              <p className="flex items-center gap-2 text-sm font-medium">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+                </span>
+                Watching clipboard — {pages.length} page{pages.length === 1 ? '' : 's'},{' '}
+                {totalRows.toLocaleString()} row{totalRows === 1 ? '' : 's'}
+              </p>
+              {status && <p className="mt-1 text-xs text-muted-foreground">{status}</p>}
+            </div>
+          )}
         </div>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full text-xs text-muted-foreground"
+          onClick={() => setShowClipboardGuide(true)}
+        >
+          <ClipboardPaste className="me-1.5 h-3.5 w-3.5" />
+          Prefer manual copy &amp; paste (Ctrl+A, Ctrl+C)?
+        </Button>
       )}
 
       {/* Always available: clipboard reading needs focus and a permission the owner

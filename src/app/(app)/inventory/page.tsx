@@ -42,6 +42,7 @@ import {
   QrCode
 } from "lucide-react";
 import { ReorderInvoiceModal } from '@/components/inventory/reorder-invoice-modal';
+import { formatStockBreakdown } from '@/lib/uom';
 import InventoryDepletionCard from '@/components/reports/inventory-depletion-card';
 import {
   ResponsiveContainer,
@@ -316,6 +317,7 @@ function InventoryPageContent() {
     isReadOnly
   } = usePOS();
   const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
+  const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
 
   const [viewLayout, setViewLayout] = React.useState<'list' | 'grid'>('list');
   const [stockHistoryProductId, setStockHistoryProductId] = React.useState<string | null>(null);
@@ -973,9 +975,9 @@ function InventoryPageContent() {
       logExportEvent(firestore, {
         businessId: business.id,
         businessName: business.name,
-        userId: user?.uid || '',
-        userName: currentUserProfile?.name || user?.displayName || '',
-        userEmail: user?.email || '',
+        userId: currentUserProfile?.id || '',
+        userName: currentUserProfile?.name || '',
+        userEmail: currentUserProfile?.email || '',
         exportType: 'inventory',
         filename,
         recordCount: allProductsData.length,
@@ -2335,15 +2337,34 @@ function InventoryPageContent() {
                               {(product.categoryType === 'service' || product.category?.toLowerCase() === 'service' || product.category?.toLowerCase() === 'services') ? t('inventory.statusService') : variantInfo.totalStock > 0 ? t('inventory.statusInStock') : variantInfo.totalStock < 0 ? t('inventory.statusBackordered') : t('inventory.statusOutOfStock')}
                             </Badge>
                           </TableCell>
-                          {canManageStock && <TableCell>{variantInfo.priceDisplay}</TableCell>}
+                          {canManageStock && (
+                            <TableCell>
+                              <div className="flex flex-col">
+                                <span>{variantInfo.priceDisplay}</span>
+                                {isWholesaleEnabled && !variantInfo.isVariantParent && product.wholesalePrice && product.wholesalePrice > 0 ? (
+                                  <span className="text-[10px] text-orange-600 dark:text-orange-400 font-medium">
+                                    WS: {currencySymbol}{product.wholesalePrice.toLocaleString()}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                          )}
                           {canManageStock && (
                             <TableCell className="hidden md:table-cell">
                               {product.categoryType === 'service' ? (
                                 <span className="text-muted-foreground/40 italic">{t('inventory.notAvailable')}</span>
                               ) : (
-                                <>
-                                  {variantInfo.totalStock} <span className="text-[10px] text-muted-foreground">{product.baseUnit || ''}</span>
-                                </>
+                                <div className="flex flex-col">
+                                  <span>
+                                    {variantInfo.totalStock} <span className="text-[10px] text-muted-foreground">{product.baseUnit || ''}</span>
+                                  </span>
+                                  {(() => {
+                                    const breakdown = formatStockBreakdown(variantInfo.totalStock, product.baseUnit, product.uomConversions);
+                                    return breakdown ? (
+                                      <span className="text-[10px] text-muted-foreground font-medium">{breakdown}</span>
+                                    ) : null;
+                                  })()}
+                                </div>
                               )}
                             </TableCell>
                           )}
@@ -2448,10 +2469,32 @@ function InventoryPageContent() {
                             {(child.stock || 0) > 0 ? "In Stock" : "Out of Stock"}
                           </Badge>
                         </TableCell>
-                        {canManageStock && <TableCell className="py-2">{currencySymbol}{child.price?.toLocaleString()}</TableCell>}
+                        {canManageStock && (
+                          <TableCell className="py-2">
+                            <div className="flex flex-col">
+                              <span>{currencySymbol}{child.price?.toLocaleString()}</span>
+                              {isWholesaleEnabled && child.wholesalePrice && child.wholesalePrice > 0 ? (
+                                <span className="text-[9px] text-orange-600 dark:text-orange-400 font-medium">
+                                  WS: {currencySymbol}{child.wholesalePrice.toLocaleString()}
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                        )}
                         {canManageStock && (
                           <TableCell className="hidden md:table-cell py-2">
-                            {child.stock || 0} <span className="text-[10px] text-muted-foreground">{child.baseUnit || ''}</span>
+                            <div className="flex flex-col">
+                              <span>
+                                {child.stock || 0} <span className="text-[10px] text-muted-foreground">{child.baseUnit || ''}</span>
+                              </span>
+                              {(() => {
+                                const childUoms = child.uomConversions?.length ? child.uomConversions : product.uomConversions;
+                                const breakdown = formatStockBreakdown(child.stock || 0, child.baseUnit || product.baseUnit, childUoms);
+                                return breakdown ? (
+                                  <span className="text-[9px] text-muted-foreground font-medium">{breakdown}</span>
+                                ) : null;
+                              })()}
+                            </div>
                           </TableCell>
                         )}
                         <TableCell className="text-end pe-6 py-2">
@@ -2576,6 +2619,11 @@ function InventoryPageContent() {
                                <div>
                                  <div className="text-[10px] text-muted-foreground mb-0.5">{t('common.price')}</div>
                                  <div className="font-semibold">{variantInfo.isVariantParent ? variantInfo.priceDisplay : `${currencySymbol}${product.price?.toLocaleString() || 0}`}</div>
+                                 {isWholesaleEnabled && !variantInfo.isVariantParent && product.wholesalePrice && product.wholesalePrice > 0 ? (
+                                   <div className="text-[10px] text-orange-600 dark:text-orange-400 font-medium">
+                                     WS: {currencySymbol}{product.wholesalePrice.toLocaleString()}
+                                   </div>
+                                 ) : null}
                                </div>
                                {canManageStock && (
                                  <div className="text-right">
@@ -2583,9 +2631,17 @@ function InventoryPageContent() {
                                    {product.categoryType === 'service' || product.category?.toLowerCase() === 'service' || product.category?.toLowerCase() === 'services' ? (
                                       <span className="text-muted-foreground/40 italic text-xs">{t('inventory.notAvailable')}</span>
                                    ) : (
-                                      <Badge variant={variantInfo.totalStock <= 0 ? 'destructive' : variantInfo.totalStock <= (product.lowStockThreshold || 5) ? 'secondary' : 'outline'} className="text-[10px]">
-                                        {variantInfo.totalStock} {product.baseUnit || ''}
-                                      </Badge>
+                                      <div className="flex flex-col items-end gap-0.5">
+                                        <Badge variant={variantInfo.totalStock <= 0 ? 'destructive' : variantInfo.totalStock <= (product.lowStockThreshold || 5) ? 'secondary' : 'outline'} className="text-[10px]">
+                                          {variantInfo.totalStock} {product.baseUnit || ''}
+                                        </Badge>
+                                        {(() => {
+                                          const breakdown = formatStockBreakdown(variantInfo.totalStock, product.baseUnit, product.uomConversions);
+                                          return breakdown ? (
+                                            <span className="text-[9px] text-muted-foreground">{breakdown}</span>
+                                          ) : null;
+                                        })()}
+                                      </div>
                                    )}
                                  </div>
                                )}
@@ -2621,7 +2677,16 @@ function InventoryPageContent() {
                                <div className="mt-auto pt-2 flex items-end justify-between">
                                  <div className="font-semibold text-xs">{currencySymbol}{child.price?.toLocaleString() || 0}</div>
                                  {canManageStock && (
-                                   <Badge variant="outline" className="text-[9px]">{child.stock || 0} {child.baseUnit || ''}</Badge>
+                                   <div className="flex flex-col items-end gap-0.5">
+                                     <Badge variant="outline" className="text-[9px]">{child.stock || 0} {child.baseUnit || ''}</Badge>
+                                     {(() => {
+                                       const childUoms = child.uomConversions?.length ? child.uomConversions : product.uomConversions;
+                                       const breakdown = formatStockBreakdown(child.stock || 0, child.baseUnit || product.baseUnit, childUoms);
+                                       return breakdown ? (
+                                         <span className="text-[8px] text-muted-foreground">{breakdown}</span>
+                                       ) : null;
+                                     })()}
+                                   </div>
                                  )}
                                </div>
                              </div>

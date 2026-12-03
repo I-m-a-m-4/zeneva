@@ -5,12 +5,23 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { usePOS } from "@/context/pos-context";
-import { PlusCircle, Search, ShoppingCart, Trash2, Package, PackageOpen, Columns, Loader2, ChevronsUp, ListFilter, Archive, History, Clock, Shirt, Smartphone, Pill, Coffee, GripVertical, QrCode, Sparkles } from "lucide-react";
+import { PlusCircle, Search, ShoppingCart, Trash2, Package, PackageOpen, Columns, Loader2, ChevronsUp, ListFilter, Archive, History, Clock, Shirt, Smartphone, Pill, Coffee, GripVertical, QrCode, Sparkles, Store, Boxes } from "lucide-react";
 import { CachedImage } from "@/components/shared/cached-image";
 import Link from "next/link";
 import * as React from "react";
-import type { Product } from '@/types';
+import type { PricingTier, Product } from '@/types';
 import { isFashionIndustry, getIndustryConfig, type IndustryConfig } from "@/lib/industry";
+import {
+    findProductByScanCode,
+    formatCartItemDisplayName,
+    formatStockBreakdown,
+    getCartItemId,
+    hasWholesalePrice,
+    normalizeMultiplier,
+    resolveCatalogUnitPrice,
+    resolveUomCost,
+    resolveVariantUomConversions,
+} from "@/lib/uom";
 import { isCoreFeatureBlocked } from "@/lib/plan";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -61,7 +72,7 @@ function renderCategoryIcon(icon?: string, size = 16) {
     }
 }
 
-const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addToCart, onPreview, variants, isFashion, industryConfig, isReadOnly }: {
+const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addToCart, onPreview, variants, isFashion, industryConfig, isReadOnly, pricingTier = 'retail', isWholesaleEnabled = false }: {
     product: Product,
     currencySymbol: string,
     handleAddToCart: (product: Product) => void,
@@ -70,10 +81,15 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
     variants?: Product[],
     isFashion?: boolean,
     industryConfig?: IndustryConfig,
-    isReadOnly?: boolean
+    isReadOnly?: boolean,
+    pricingTier?: PricingTier,
+    isWholesaleEnabled?: boolean
 }) => {
     const { t } = useI18n();
     const hasVariants = variants && variants.length > 0;
+    const isWholesale = isWholesaleEnabled && pricingTier === 'wholesale';
+    const activeBasePrice = resolveCatalogUnitPrice(product, undefined, 1, isWholesale ? 'wholesale' : 'retail');
+    const hasDedicatedWholesale = isWholesale && hasWholesalePrice(product);
 
     return (
         <Card key={product.id} className="overflow-hidden flex flex-col shadow-none border-[0.5px] border-border/40 bg-card/40 rounded-xl backdrop-blur-sm h-full w-full">
@@ -133,7 +149,14 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     if (isReadOnly) return;
-                                    addToCart(v);
+                                    const variantUoms = (v.uomConversions && v.uomConversions.length > 0)
+                                        ? v.uomConversions
+                                        : (product.uomConversions || []);
+                                    if (variantUoms.length > 0) {
+                                        handleAddToCart(product);
+                                    } else {
+                                        addToCart(v);
+                                    }
                                 }}
                             >
                                 {v.variantValue || v.name.replace(`${product.name} - `, '')}
@@ -159,8 +182,24 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
 
             <CardFooter className="px-4 pb-4 pt-0 flex justify-between items-end mt-auto">
                 <div className="flex flex-col">
-                    <span className="text-lg font-bold text-foreground dark:text-white"><span className="mr-0.5">{currencySymbol}</span>{product.price.toLocaleString()}</span>
-                    {product.baseUnit && <span className="text-[10px] text-muted-foreground">{t('pos.perUnit', { unit: product.baseUnit })}</span>}
+                    <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className={cn("text-lg font-bold", hasDedicatedWholesale ? "text-primary" : "text-foreground dark:text-white")}>
+                            <span className="mr-0.5">{currencySymbol}</span>{activeBasePrice.toLocaleString()}
+                        </span>
+                        {hasDedicatedWholesale && activeBasePrice !== product.price && (
+                            <span className="text-[11px] line-through text-muted-foreground/70">
+                                {currencySymbol}{product.price.toLocaleString()}
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        {product.baseUnit && <span className="text-[10px] text-muted-foreground">{t('pos.perUnit', { unit: product.baseUnit })}</span>}
+                        {hasDedicatedWholesale && (
+                            <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0 rounded bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-500/30">
+                                {t('pos.wholesaleMode')}
+                            </span>
+                        )}
+                    </div>
                 </div>
 
                 {hasVariants ? (
@@ -168,7 +207,7 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
                         size="sm" 
                         variant="outline" 
                         disabled={isReadOnly}
-                        className="h-10 px-3 rounded-lg border-primary/30 text-primary hover:bg-primary/10 flex items-center gap-1.5 text-xs font-semibold shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed" 
+                        className="h-10 px-3 rounded-lg border-primary/30 text-primary hover:bg-primary/10 flex items-center gap-1.5 text-xs font-semibold shadow-2xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed" 
                         onClick={() => handleAddToCart(product)}
                     >
                         {renderCategoryIcon(industryConfig?.fastSwitcherIcon, 14)}
@@ -177,46 +216,129 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
                 ) : product.uomConversions && product.uomConversions.length > 0 ? (
                     <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild>
-                            <Button size="icon" variant="outline" disabled={isReadOnly} className="h-11 w-11 rounded-lg border-border/50 hover:bg-accent flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed">
-                                <PlusCircle className="h-6 w-6 text-foreground dark:text-white" />
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isReadOnly}
+                                title={t('pos.selectUnit')}
+                                className={cn(
+                                    "h-10 px-2.5 rounded-lg border-border/70 hover:border-primary/60 hover:bg-orange-50 dark:hover:bg-orange-950/30 hover:text-primary flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-40 disabled:cursor-not-allowed",
+                                    isWholesale && "border-primary/40 bg-orange-50/50 dark:bg-orange-950/20"
+                                )}
+                            >
+                                <PlusCircle className={cn("h-4 w-4", isWholesale ? "text-primary" : "text-foreground dark:text-white")} />
+                                <span className="text-[11px] font-semibold">
+                                    Units
+                                </span>
                             </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            <DropdownMenuLabel>{t('pos.selectUnit')}</DropdownMenuLabel>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuRadioGroup onValueChange={(unit) => {
-                                if (isReadOnly) return;
-                                if (unit === 'base') {
-                                    handleAddToCart(product);
-                                } else {
-                                    const uom = product.uomConversions?.find(u => u.unitName === unit);
-                                    if (uom) {
-                                        addToCart(product, uom.unitName, uom.multiplier, uom.price);
-                                    }
-                                }
-                            }}>
-                                <DropdownMenuRadioItem value="base">
-                                    {(() => {
-                                        const unit = product.baseUnit || t('pos.piece');
-                                        const label = /^\d/.test(unit.trim()) ? unit : `1 ${unit}`;
-                                        return <>{label} (<span className="mr-0.5">{currencySymbol}</span>{product.price.toLocaleString()})</>;
-                                    })()}
-                                </DropdownMenuRadioItem>
-                                {product.uomConversions.map((uom) => (
-                                    <DropdownMenuRadioItem key={uom.unitName} value={uom.unitName}>
-                                        {(() => {
-                                            const unit = uom.unitName;
-                                            const label = /^\d/.test(unit.trim()) ? unit : `1 ${unit}`;
-                                            const unitPrice = (uom.price ?? (product.price * (uom.multiplier || 1))).toLocaleString();
-                                            return <>{label} ({uom.multiplier} {product.baseUnit || t('pos.pcs')}) (<span className="mr-0.5">{currencySymbol}</span>{unitPrice})</>;
-                                        })()}
-                                    </DropdownMenuRadioItem>
-                                ))}
-                            </DropdownMenuRadioGroup>
+                        <DropdownMenuContent align="end" sideOffset={6} className="w-[290px] p-2 rounded-xl shadow-lg border-border/80 bg-popover">
+                            <div className="px-2 py-1.5 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-foreground leading-none">{t('pos.selectUnit')}</p>
+                                    {product.categoryType !== 'service' && (
+                                        <p className="text-[11px] text-muted-foreground mt-1 truncate">
+                                            {product.stock || 0} {product.baseUnit || t('pos.pcs')} in stock
+                                            {(() => {
+                                                const bd = formatStockBreakdown(product.stock || 0, product.baseUnit, product.uomConversions);
+                                                return bd ? ` (${bd})` : '';
+                                            })()}
+                                        </p>
+                                    )}
+                                </div>
+                                {isWholesaleEnabled && (
+                                    <span className={cn(
+                                        "text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0",
+                                        isWholesale
+                                            ? "bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/30"
+                                            : "bg-muted text-muted-foreground border-border/60"
+                                    )}>
+                                        {isWholesale ? t('pos.wholesaleMode') : t('pos.retailMode')}
+                                    </span>
+                                )}
+                            </div>
+                            <DropdownMenuSeparator className="my-1.5" />
+                            <div className="space-y-1">
+                                {(() => {
+                                    const baseUnitName = product.baseUnit || t('pos.piece');
+                                    const baseLabel = /^\d/.test(baseUnitName.trim()) ? baseUnitName : `1 ${baseUnitName}`;
+                                    const retailBasePrice = product.price;
+                                    const savings = isWholesale ? retailBasePrice - activeBasePrice : 0;
+                                    return (
+                                        <DropdownMenuItem
+                                            disabled={isReadOnly}
+                                            onSelect={() => {
+                                                if (isReadOnly) return;
+                                                handleAddToCart(product);
+                                            }}
+                                            className="cursor-pointer rounded-lg px-2.5 py-2 flex items-center justify-between gap-3 border border-transparent hover:border-orange-200 dark:hover:border-orange-500/30 hover:bg-orange-50 focus:bg-orange-50 dark:hover:bg-orange-950/40 dark:focus:bg-orange-950/40 hover:text-foreground focus:text-foreground transition-colors"
+                                        >
+                                            <div className="flex flex-col min-w-0">
+                                                <span className="text-xs font-semibold text-foreground truncate">{baseLabel}</span>
+                                                <span className="text-[11px] text-muted-foreground">Single unit</span>
+                                            </div>
+                                            <div className="flex flex-col items-end shrink-0">
+                                                <span className={cn(
+                                                    "text-xs font-bold tabular-nums",
+                                                    savings > 0 ? "text-primary" : "text-foreground"
+                                                )}>
+                                                    {currencySymbol}{activeBasePrice.toLocaleString()}
+                                                </span>
+                                                {savings > 0 && (
+                                                    <span className="text-[10px] font-medium text-orange-600 dark:text-orange-400 tabular-nums">
+                                                        Save {currencySymbol}{savings.toLocaleString()}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </DropdownMenuItem>
+                                    );
+                                })()}
+                                {product.uomConversions.map((uom) => {
+                                    const unit = uom.unitName;
+                                    const label = /^\d/.test(unit.trim()) ? unit : `1 ${unit}`;
+                                    const mult = normalizeMultiplier(uom.multiplier);
+                                    const activeUnitPrice = resolveCatalogUnitPrice(product, uom.unitName, mult, pricingTier);
+                                    const retailUnitPrice = resolveCatalogUnitPrice(product, uom.unitName, mult, 'retail');
+                                    const perBase = mult > 0 ? Math.round((activeUnitPrice / mult) * 100) / 100 : activeUnitPrice;
+                                    const savings = isWholesale ? retailUnitPrice - activeUnitPrice : 0;
+                                    const baseLabel = product.baseUnit || t('pos.pcs');
+                                    return (
+                                        <DropdownMenuItem
+                                            key={uom.unitName}
+                                            disabled={isReadOnly}
+                                            onSelect={() => {
+                                                if (isReadOnly) return;
+                                                addToCart(product, uom.unitName, mult);
+                                            }}
+                                            className="cursor-pointer rounded-lg px-2.5 py-2 flex items-center justify-between gap-3 border border-transparent hover:border-orange-200 dark:hover:border-orange-500/30 hover:bg-orange-50 focus:bg-orange-50 dark:hover:bg-orange-950/40 dark:focus:bg-orange-950/40 hover:text-foreground focus:text-foreground transition-colors"
+                                        >
+                                            <div className="flex flex-col min-w-0">
+                                                <span className="text-xs font-semibold text-foreground truncate">{label}</span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    {mult} {baseLabel} · {currencySymbol}{perBase.toLocaleString()}/{baseLabel}
+                                                </span>
+                                            </div>
+                                            <div className="flex flex-col items-end shrink-0">
+                                                <span className={cn(
+                                                    "text-xs font-bold tabular-nums",
+                                                    savings > 0 ? "text-primary" : "text-foreground"
+                                                )}>
+                                                    {currencySymbol}{activeUnitPrice.toLocaleString()}
+                                                </span>
+                                                {savings > 0 && (
+                                                    <span className="text-[10px] font-medium text-orange-600 dark:text-orange-400 tabular-nums">
+                                                        Save {currencySymbol}{savings.toLocaleString()}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </DropdownMenuItem>
+                                    );
+                                })}
+                            </div>
                         </DropdownMenuContent>
                     </DropdownMenu>
                 ) : (
-                    <Button size="icon" variant="outline" disabled={isReadOnly} className="h-11 w-11 rounded-lg border-border/50 hover:bg-accent flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed" onClick={() => handleAddToCart(product)}>
+                    <Button size="icon" variant="outline" disabled={isReadOnly} className="h-11 w-11 rounded-lg border-border/50 hover:bg-orange-50 dark:hover:bg-orange-950/30 hover:border-primary/40 flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed" onClick={() => handleAddToCart(product)}>
                         <PlusCircle className="h-6 w-6 text-foreground dark:text-white" />
                     </Button>
                 )}
@@ -230,7 +352,10 @@ ProductItem.displayName = 'ProductItem';
 const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeFromCart, updateCartItemPrice, t, allowPosPriceOverride, allowCostPriceOverride, isReadOnly }: any) => {
     const { products } = usePOS();
     const masterProduct = products?.find((p: any) => p.id === (item.product.parentId || item.product.id));
-    const baseCostPrice = item.costPriceOverride ?? item.product.costPrice ?? masterProduct?.costPrice ?? 0;
+    const lineMultiplier = normalizeMultiplier(item.multiplier);
+    const catalogUnitCost = resolveUomCost(item.product.costPrice ?? masterProduct?.costPrice ?? 0, lineMultiplier);
+    const baseCostPrice = item.costPriceOverride ?? catalogUnitCost;
+    const unitLabel = item.unit || item.product.baseUnit || 'Unit';
 
     const [isEditingPrice, setIsEditingPrice] = React.useState(false);
     const [editSalePrice, setEditSalePrice] = React.useState(item.product.price.toString());
@@ -273,6 +398,11 @@ const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeF
                 <p className="font-medium text-sm line-clamp-1">
                     {item.product.name}
                     {item.unit && <Badge variant="secondary" className="ms-2 text-[10px] py-0 h-4">{item.unit}</Badge>}
+                    {item.priceTier === 'wholesale' && (
+                        <Badge variant="outline" className="ms-1.5 text-[9px] py-0 h-4 border-orange-200 dark:border-orange-500/30 bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300">
+                            {t('pos.wholesaleMode')}
+                        </Badge>
+                    )}
                 </p>
                 {canEditAny ? (
                     <Dialog open={isEditingPrice} onOpenChange={setIsEditingPrice}>
@@ -302,7 +432,7 @@ const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeF
                             <div className="grid gap-4 py-3">
                                 <div className="grid gap-1.5">
                                     <div className="flex justify-between items-center text-xs">
-                                        <Label htmlFor="salePrice" className="font-semibold">Selling Price (Unit)</Label>
+                                        <Label htmlFor="salePrice" className="font-semibold">Selling Price ({unitLabel})</Label>
                                         <span className="text-muted-foreground">Orig: {currencySymbol}{(item.originalPrice ?? item.product.price).toLocaleString()}</span>
                                     </div>
                                     <div className="relative">
@@ -323,8 +453,8 @@ const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeF
 
                                 <div className="grid gap-1.5">
                                     <div className="flex justify-between items-center text-xs">
-                                        <Label htmlFor="costPrice" className="font-semibold">Cost Price (Unit)</Label>
-                                        <span className="text-muted-foreground">Orig: {currencySymbol}{baseCostPrice.toLocaleString()}</span>
+                                        <Label htmlFor="costPrice" className="font-semibold">Cost Price ({unitLabel})</Label>
+                                        <span className="text-muted-foreground">Orig: {currencySymbol}{catalogUnitCost.toLocaleString()}</span>
                                     </div>
                                     <div className="relative">
                                         <span className="absolute left-3 top-2.5 text-muted-foreground text-sm">{currencySymbol}</span>
@@ -387,6 +517,11 @@ const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeF
                         )}
                     </p>
                 )}
+                {lineMultiplier > 1 && (
+                    <p className="text-[10px] text-muted-foreground mt-0.5 tabular-nums">
+                        {item.quantity} {item.unit || unitLabel} = <span className="font-semibold text-foreground/80">{(item.quantity * lineMultiplier).toLocaleString()} {item.product.baseUnit || t('pos.pcs')}</span>
+                    </p>
+                )}
             </div>
             <div className="flex items-center gap-2">
                 <Input
@@ -418,10 +553,10 @@ const CartContents = () => {
         heldSales,
         resumeHeldSale,
         deleteHeldSale,
-        business
+        business,
+        currentUserProfile
     } = usePOS();
     const { t } = useI18n();
-    const { currentUserProfile } = useUser();
 
     const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
     const isAdmin = currentUserProfile?.role === 'admin' || business?.ownerId === currentUserProfile?.id;
@@ -478,7 +613,7 @@ const CartContents = () => {
                         </Button>
                     </div>
                     {cart.map(item => {
-                        const cartItemId = item.unit ? `${item.product.id}-${item.unit}` : item.product.id;
+                        const cartItemId = getCartItemId(item);
                         return (
                             <CartItemRow
                                 key={cartItemId}
@@ -510,6 +645,10 @@ const CartContents = () => {
 export default function SelectProductsPage() {
     const {
         cart,
+        pricingTier,
+        setPricingTier,
+        isWholesaleEnabled,
+        canUseWholesalePricing,
         addToCart,
         subtotal,
         currencySymbol,
@@ -649,10 +788,13 @@ export default function SelectProductsPage() {
     const performManualSearch = () => {
         if (!searchTerm.trim()) return;
 
-        const exactMatch = products?.find(p =>
-            p.sku?.toLowerCase() === searchTerm.toLowerCase() ||
-            p.name.toLowerCase() === searchTerm.toLowerCase()
-        );
+        const scanMatch = findProductByScanCode(products, searchTerm);
+        const exactMatch =
+            scanMatch?.product ||
+            products?.find(p =>
+                p.sku?.toLowerCase() === searchTerm.trim().toLowerCase() ||
+                p.name.toLowerCase() === searchTerm.trim().toLowerCase()
+            );
 
         if (exactMatch) {
             if (exactMatch.isArchived) {
@@ -661,6 +803,25 @@ export default function SelectProductsPage() {
                     title: "Product Discontinued / Archived",
                     description: `${exactMatch.name} is archived. Restore it in Inventory to sell.`
                 });
+                return;
+            }
+            if (scanMatch?.uom) {
+                addToCart(
+                    exactMatch,
+                    scanMatch.uom.unitName,
+                    normalizeMultiplier(scanMatch.uom.multiplier),
+                );
+                setSearchTerm('');
+                toast({
+                    title: t('pos.addedToCart'),
+                    description: formatCartItemDisplayName(exactMatch.name, scanMatch.uom.unitName),
+                });
+                return;
+            }
+            const childVariants = products?.filter(p => p.parentId === exactMatch.id) || [];
+            if (exactMatch.type === 'variant' || childVariants.length > 0) {
+                setVariantParent(exactMatch);
+                setSearchTerm('');
                 return;
             }
             addToCart(exactMatch);
@@ -770,7 +931,8 @@ export default function SelectProductsPage() {
             });
             return;
         }
-        const product = products?.find(p => p.sku === sku);
+        const scanMatch = findProductByScanCode(products, sku);
+        const product = scanMatch?.product;
 
         if (product) {
             if (product.isArchived) {
@@ -779,6 +941,25 @@ export default function SelectProductsPage() {
                     title: "Product Discontinued / Archived",
                     description: `${product.name} is archived. Restore it in Inventory to sell.`
                 });
+                return;
+            }
+            if (scanMatch?.uom) {
+                addToCart(
+                    product,
+                    scanMatch.uom.unitName,
+                    normalizeMultiplier(scanMatch.uom.multiplier),
+                );
+                toast({
+                    title: t('pos.productAdded'),
+                    description: t('pos.productAddedDescription', { name: formatCartItemDisplayName(product.name, scanMatch.uom.unitName) }),
+                });
+                setIsScannerOpen(false);
+                return;
+            }
+            const childVariants = products?.filter(p => p.parentId === product.id) || [];
+            if (product.type === 'variant' || childVariants.length > 0) {
+                setVariantParent(product);
+                setIsScannerOpen(false);
                 return;
             }
             addToCart(product);
@@ -814,8 +995,8 @@ export default function SelectProductsPage() {
         <div className="flex flex-col md:flex-row w-full gap-4 md:gap-4">
             <div className="flex-1 min-w-0 pr-0 md:pr-2">
                 <div className="flex flex-col mb-4 gap-2 sticky top-0 bg-background py-2 z-10 border-b">
-                    <div className="flex items-center gap-2">
-                        <div className="relative flex-1 group">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative flex-1 min-w-[180px] group">
                             <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
                             <Input
                                 placeholder={t('pos.searchNameOrSku')}
@@ -830,6 +1011,48 @@ export default function SelectProductsPage() {
                             />
 
                         </div>
+                        {/* 1-Click Retail <-> Wholesale Mode Switcher (opt-in via Settings -> Appearance) */}
+                        {isWholesaleEnabled && (
+                        <div
+                            role="radiogroup"
+                            aria-label={t('pos.pricingModeLabel')}
+                            className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5 h-11 shrink-0"
+                        >
+                            <button
+                                type="button"
+                                role="radio"
+                                aria-checked={pricingTier === 'retail'}
+                                disabled={isReadOnly}
+                                onClick={() => setPricingTier('retail')}
+                                className={cn(
+                                    "inline-flex items-center gap-1.5 px-3 h-9 rounded-md text-xs font-semibold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                                    pricingTier === 'retail'
+                                        ? "bg-background text-foreground shadow-sm border border-border/60"
+                                        : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                <Store className="h-3.5 w-3.5" />
+                                <span>{t('pos.retailMode')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                role="radio"
+                                aria-checked={pricingTier === 'wholesale'}
+                                disabled={isReadOnly || !canUseWholesalePricing}
+                                title={!canUseWholesalePricing ? t('pos.wholesaleRestrictedHint') : t('pos.switchToWholesaleHint')}
+                                onClick={() => setPricingTier('wholesale')}
+                                className={cn(
+                                    "inline-flex items-center gap-1.5 px-3 h-9 rounded-md text-xs font-semibold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                                    pricingTier === 'wholesale'
+                                        ? "bg-primary text-primary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                <Boxes className="h-3.5 w-3.5" />
+                                <span>{t('pos.wholesaleMode')}</span>
+                            </button>
+                        </div>
+                        )}
                         <Button
                             variant="secondary"
                             size="icon"
@@ -898,6 +1121,21 @@ export default function SelectProductsPage() {
                             </DropdownMenuContent>
                         </DropdownMenu>
                     </div>
+                    {isWholesaleEnabled && pricingTier === 'wholesale' && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-500/30 text-slate-800 dark:text-orange-200 text-xs">
+                            <span className="flex items-center gap-1.5 font-medium">
+                                <Boxes className="h-3.5 w-3.5 shrink-0 text-primary" />
+                                <span>{t('pos.wholesaleActiveBanner')}</span>
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setPricingTier('retail')}
+                                className="text-[11px] font-semibold text-primary underline underline-offset-2 hover:opacity-80 shrink-0 cursor-pointer"
+                            >
+                                {t('pos.switchToRetail')}
+                            </button>
+                        </div>
+                    )}
                     {isSyncing && (
                         <div className="flex items-center gap-2 ms-1">
                             <div className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
@@ -933,6 +1171,8 @@ export default function SelectProductsPage() {
                                                     isFashion={isFashion}
                                                     industryConfig={industryConfig}
                                                     isReadOnly={isReadOnly}
+                                                    pricingTier={pricingTier}
+                                                    isWholesaleEnabled={isWholesaleEnabled}
                                                 />
                                             </div>
                                         ))}
@@ -1024,11 +1264,28 @@ export default function SelectProductsPage() {
                 style={{ width: `${cartWidth}px` }}
             >
                 <Card className="sticky top-6">
-                    <CardHeader className="flex flex-row items-center justify-between pb-4">
+                    <CardHeader className="flex flex-row items-center justify-between pb-4 gap-2">
                         <CardTitle className="flex items-center gap-2">
                             <ShoppingCart className="h-5 w-5" />
                             <span>{t('pos.cart')}</span>
                         </CardTitle>
+                        {canUseWholesalePricing && (
+                            <button
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => setPricingTier(pricingTier === 'wholesale' ? 'retail' : 'wholesale')}
+                                className={cn(
+                                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer disabled:opacity-40",
+                                    pricingTier === 'wholesale'
+                                        ? "bg-primary text-primary-foreground border-primary"
+                                        : "bg-muted/50 text-muted-foreground border-border hover:text-foreground hover:bg-muted"
+                                )}
+                                title={pricingTier === 'wholesale' ? t('pos.switchToRetail') : t('pos.switchToWholesaleHint')}
+                            >
+                                {pricingTier === 'wholesale' ? <Boxes className="h-3 w-3" /> : <Store className="h-3 w-3" />}
+                                <span>{pricingTier === 'wholesale' ? t('pos.wholesaleMode') : t('pos.retailMode')}</span>
+                            </button>
+                        )}
                     </CardHeader>
                     <CardContent>
                         <ScrollArea className="h-96 pe-3">
@@ -1059,8 +1316,24 @@ export default function SelectProductsPage() {
                         </Button>
                     </SheetTrigger>
                     <SheetContent side="bottom" className="h-[75%] flex flex-col">
-                        <SheetHeader className="p-4 border-b text-start">
+                        <SheetHeader className="p-4 border-b text-start flex flex-row items-center justify-between gap-2">
                             <SheetTitle>{t('pos.yourCart')}</SheetTitle>
+                            {canUseWholesalePricing && (
+                                <button
+                                    type="button"
+                                    disabled={isReadOnly}
+                                    onClick={() => setPricingTier(pricingTier === 'wholesale' ? 'retail' : 'wholesale')}
+                                    className={cn(
+                                        "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all mr-6 cursor-pointer",
+                                        pricingTier === 'wholesale'
+                                            ? "bg-primary text-primary-foreground border-primary"
+                                            : "bg-muted/50 text-muted-foreground border-border"
+                                    )}
+                                >
+                                    {pricingTier === 'wholesale' ? <Boxes className="h-3 w-3" /> : <Store className="h-3 w-3" />}
+                                    <span>{pricingTier === 'wholesale' ? t('pos.wholesaleMode') : t('pos.retailMode')}</span>
+                                </button>
+                            )}
                         </SheetHeader>
                         <ScrollArea className="flex-1 p-4">
                             <CartContents />
@@ -1109,56 +1382,182 @@ export default function SelectProductsPage() {
                     </DialogHeader>
 
                     <div className="p-4 max-h-[60vh] overflow-y-auto">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                            {products?.filter(p => p.parentId === variantParent?.id).map(variant => {
-                                const inStock = (variant.stock ?? 0) > 0;
+                        {(() => {
+                            const modalVariants = products?.filter(p => p.parentId === variantParent?.id) || [];
+                            const allowBackorders = business?.settings?.allowBackorders ?? true;
+                            const anyHasUom = modalVariants.some(
+                                v => (v.uomConversions && v.uomConversions.length > 0) || (variantParent?.uomConversions && variantParent.uomConversions.length > 0)
+                            );
+
+                            if (!anyHasUom) {
                                 return (
-                                    <button
-                                        key={variant.id}
-                                        type="button"
-                                        disabled={!inStock || isReadOnly}
-                                        onClick={() => {
-                                            if (isReadOnly) {
-                                                toast({
-                                                    title: t('pos.readOnlyTitle', 'Read-Only Mode'),
-                                                    description: t('pos.readOnlyDesc', 'Your trial or subscription has expired. Please upgrade to record sales.'),
-                                                    variant: 'destructive',
-                                                });
-                                                return;
-                                            }
-                                            addToCart(variant);
-                                            setVariantParent(null);
-                                            toast({ 
-                                                title: t('pos.addedToCart'), 
-                                                description: `${variant.name} (${variant.variantValue || 'Selected size'})` 
-                                            });
-                                        }}
-                                        className={cn(
-                                            "flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all text-center relative group select-none",
-                                            !inStock || isReadOnly
-                                                ? "border-border/30 bg-muted/20 opacity-50 cursor-not-allowed"
-                                                : "border-border/80 hover:border-primary hover:bg-primary/5 active:scale-95 cursor-pointer bg-card shadow-2xs"
-                                        )}
-                                    >
-                                        <span className="text-base font-bold text-foreground group-hover:text-primary tracking-tight">
-                                            {variant.variantValue || variant.name.replace(`${variantParent?.name} - `, '')}
-                                        </span>
-                                        <span className="text-xs font-semibold text-muted-foreground mt-0.5">
-                                            {currencySymbol}{variant.price.toLocaleString()}
-                                        </span>
-                                        <div className="mt-1.5 flex items-center gap-1.5">
-                                            <span className={cn(
-                                                "h-1.5 w-1.5 rounded-full",
-                                                inStock ? (variant.stock > 5 ? "bg-emerald-500" : "bg-amber-500") : "bg-rose-500"
-                                            )} />
-                                            <span className="text-[10px] text-muted-foreground font-medium">
-                                                {inStock ? `${variant.stock} in stock` : 'Sold out'}
-                                            </span>
-                                        </div>
-                                    </button>
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                        {modalVariants.map(variant => {
+                                            const inStock = (variant.stock ?? 0) > 0;
+                                            return (
+                                                <button
+                                                    key={variant.id}
+                                                    type="button"
+                                                    disabled={!inStock || isReadOnly}
+                                                    onClick={() => {
+                                                        if (isReadOnly) {
+                                                            toast({
+                                                                title: t('pos.readOnlyTitle', 'Read-Only Mode'),
+                                                                description: t('pos.readOnlyDesc', 'Your trial or subscription has expired. Please upgrade to record sales.'),
+                                                                variant: 'destructive',
+                                                            });
+                                                            return;
+                                                        }
+                                                        addToCart(variant);
+                                                        setVariantParent(null);
+                                                        toast({ 
+                                                            title: t('pos.addedToCart'), 
+                                                            description: `${variant.name} (${variant.variantValue || 'Selected size'})` 
+                                                        });
+                                                    }}
+                                                    className={cn(
+                                                        "flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all text-center relative group select-none",
+                                                        !inStock || isReadOnly
+                                                            ? "border-border/30 bg-muted/20 opacity-50 cursor-not-allowed"
+                                                            : "border-border/80 hover:border-primary hover:bg-primary/5 active:scale-95 cursor-pointer bg-card shadow-2xs"
+                                                    )}
+                                                >
+                                                    <span className="text-base font-bold text-foreground group-hover:text-primary tracking-tight">
+                                                        {variant.variantValue || variant.name.replace(`${variantParent?.name} - `, '')}
+                                                    </span>
+                                                    <span className="text-xs font-semibold text-muted-foreground mt-0.5">
+                                                        {currencySymbol}{resolveCatalogUnitPrice(variant, undefined, 1, pricingTier).toLocaleString()}
+                                                    </span>
+                                                    <div className="mt-1.5 flex items-center gap-1.5">
+                                                        <span className={cn(
+                                                            "h-1.5 w-1.5 rounded-full",
+                                                            inStock ? (variant.stock > 5 ? "bg-emerald-500" : "bg-amber-500") : "bg-rose-500"
+                                                        )} />
+                                                        <span className="text-[10px] text-muted-foreground font-medium">
+                                                            {inStock ? `${variant.stock} in stock` : 'Sold out'}
+                                                        </span>
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
                                 );
-                            })}
-                        </div>
+                            }
+
+                            return (
+                                <div className="space-y-3">
+                                    {modalVariants.map(variant => {
+                                        const stock = variant.stock ?? 0;
+                                        const inStock = stock > 0;
+                                        const baseUnit = variant.baseUnit || variantParent?.baseUnit || t('pos.piece');
+                                        const effectiveUoms =
+                                            variant.uomConversions && variant.uomConversions.length > 0
+                                                ? variant.uomConversions
+                                                : (resolveVariantUomConversions(
+                                                    variantParent?.price || 0,
+                                                    variant.price,
+                                                    variantParent?.uomConversions,
+                                                ) || []);
+                                        const variantForCart =
+                                            variant.uomConversions && variant.uomConversions.length > 0
+                                                ? variant
+                                                : { ...variant, uomConversions: effectiveUoms };
+                                        const breakdown = formatStockBreakdown(stock, baseUnit, effectiveUoms);
+
+                                        return (
+                                            <div
+                                                key={variant.id}
+                                                className={cn(
+                                                    "p-3 rounded-xl border-2 bg-card space-y-2.5",
+                                                    !inStock && !allowBackorders ? "border-border/30 bg-muted/20 opacity-60" : "border-border/80"
+                                                )}
+                                            >
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-sm font-bold text-foreground">
+                                                        {variant.variantValue || variant.name.replace(`${variantParent?.name} - `, '')}
+                                                    </span>
+                                                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
+                                                        <span className={cn(
+                                                            "h-1.5 w-1.5 rounded-full",
+                                                            inStock ? (stock > 5 ? "bg-emerald-500" : "bg-amber-500") : "bg-rose-500"
+                                                        )} />
+                                                        <span>
+                                                            {inStock
+                                                                ? `${stock} ${baseUnit}${breakdown ? ` (${breakdown})` : ''}`
+                                                                : 'Sold out'}
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex flex-wrap gap-2">
+                                                    <button
+                                                        type="button"
+                                                        disabled={(!inStock && !allowBackorders) || isReadOnly}
+                                                        onClick={() => {
+                                                            if (isReadOnly) return;
+                                                            addToCart(variant);
+                                                            setVariantParent(null);
+                                                            toast({
+                                                                title: t('pos.addedToCart'),
+                                                                description: `${variant.name} (1 ${baseUnit})`,
+                                                            });
+                                                        }}
+                                                        className={cn(
+                                                            "flex-1 min-w-[110px] px-3 py-2 rounded-lg border text-left transition-all",
+                                                            (!inStock && !allowBackorders) || isReadOnly
+                                                                ? "border-border/40 bg-muted/30 opacity-50 cursor-not-allowed"
+                                                                : "border-border hover:border-primary hover:bg-primary/5 active:scale-95 cursor-pointer"
+                                                        )}
+                                                    >
+                                                        <div className="text-xs font-bold text-foreground">1 {baseUnit}</div>
+                                                        <div className="text-[11px] font-semibold text-primary">
+                                                            {currencySymbol}{resolveCatalogUnitPrice(variantForCart, undefined, 1, pricingTier).toLocaleString()}
+                                                        </div>
+                                                    </button>
+
+                                                    {effectiveUoms.map((uom) => {
+                                                        const mult = normalizeMultiplier(uom.multiplier);
+                                                        const unitPrice = resolveCatalogUnitPrice(variantForCart, uom.unitName, mult, pricingTier);
+                                                        const canSellUnit = allowBackorders || stock >= mult;
+                                                        return (
+                                                            <button
+                                                                key={uom.unitName}
+                                                                type="button"
+                                                                disabled={!canSellUnit || isReadOnly}
+                                                                onClick={() => {
+                                                                    if (isReadOnly) return;
+                                                                    addToCart(variantForCart, uom.unitName, mult);
+                                                                    setVariantParent(null);
+                                                                    toast({
+                                                                        title: t('pos.addedToCart'),
+                                                                        description: `${formatCartItemDisplayName(variant.name, uom.unitName)} (${mult} ${baseUnit})`,
+                                                                    });
+                                                                }}
+                                                                className={cn(
+                                                                    "flex-1 min-w-[125px] px-3 py-2 rounded-lg border text-left transition-all",
+                                                                    !canSellUnit || isReadOnly
+                                                                        ? "border-border/40 bg-muted/30 opacity-50 cursor-not-allowed"
+                                                                        : "border-primary/30 bg-primary/5 hover:border-primary hover:bg-primary/10 active:scale-95 cursor-pointer"
+                                                                )}
+                                                            >
+                                                                <div className="text-xs font-bold text-foreground">
+                                                                    1 {uom.unitName} <span className="font-normal text-muted-foreground">({mult})</span>
+                                                                </div>
+                                                                <div className="text-[11px] font-semibold text-primary">
+                                                                    {canSellUnit
+                                                                        ? `${currencySymbol}${unitPrice.toLocaleString()}`
+                                                                        : `Needs ${mult} ${baseUnit}`}
+                                                                </div>
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            );
+                        })()}
                     </div>
                 </DialogContent>
             </Dialog>

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" fill="none" role="img" aria-label="ABC retail inventory Pareto analysis chart showing Class A, B, and C SKU share versus revenue share and recommended cycle count frequency">
+  <rect width="960" height="380" rx="24" fill="#F9F8F6"/>
+  <rect x="16" y="16" width="928" height="348" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="48" y="56" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#F47125" letter-spacing="1.6">ABC INVENTORY VELOCITY · PARETO CONTROL FRAMEWORK</text>
+  <text x="48" y="84" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#0F172A">Focus Cycle Counts &amp; Cash on the 20% of SKUs Driving ~70–80% of Revenue</text>
+
+  <!-- Class A -->
+  <rect x="48" y="114" width="272" height="198" rx="16" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
+  <rect x="66" y="132" width="84" height="24" rx="12" fill="#F47125"/>
+  <text x="108" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">CLASS A</text>
+  <text x="66" y="186" font-family="system-ui, sans-serif" font-size="28" font-weight="800" fill="#0F172A">~70–80%</text>
+  <text x="66" y="206" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#EA580C">of revenue from ~20% of SKUs</text>
+  <text x="66" y="240" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Count cadence: Weekly blind check</text>
+  <text x="66" y="262" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Stock rule: Strict reorder points</text>
+  <text x="66" y="284" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Goal: Zero stockouts on cash cows</text>
+
+  <!-- Class B -->
+  <rect x="344" y="114" width="272" height="198" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="362" y="132" width="84" height="24" rx="12" fill="#1E293B"/>
+  <text x="404" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">CLASS B</text>
+  <text x="362" y="186" font-family="system-ui, sans-serif" font-size="28" font-weight="800" fill="#0F172A">~15–20%</text>
+  <text x="362" y="206" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#334155">of revenue from ~30% of SKUs</text>
+  <text x="362" y="240" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Count cadence: Monthly cycle count</text>
+  <text x="362" y="262" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Stock rule: Moderate safety buffer</text>
+  <text x="362" y="284" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Goal: Spot rising A-class candidates</text>
+
+  <!-- Class C -->
+  <rect x="640" y="114" width="272" height="198" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="2"/>
+  <rect x="658" y="132" width="84" height="24" rx="12" fill="#64748B"/>
+  <text x="700" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">CLASS C</text>
+  <text x="658" y="186" font-family="system-ui, sans-serif" font-size="28" font-weight="800" fill="#0F172A">~5–10%</text>
+  <text x="658" y="206" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#64748B">of revenue from ~50% of SKUs</text>
+  <text x="658" y="240" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Count cadence: Quarterly audit</text>
+  <text x="658" y="262" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Stock rule: Markdown after 90 days</text>
+  <text x="658" y="284" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Goal: Free cash trapped in dead stock</text>
+
+  <text x="48" y="344" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#64748B">zeneva.space · Combine ABC velocity with blind cycle counts to avoid closing your shop for annual full-shelf counts</text>
+</svg>

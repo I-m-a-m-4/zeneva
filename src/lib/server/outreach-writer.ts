@@ -114,7 +114,10 @@ WHO IS WRITING
 Bello Imam, Founder & Engineering Lead at Zeneva (zeneva.space). Do not add a signature; it is appended separately.
 
 WHAT ZENEVA DOES
-Offline-first cashier lanes keep selling and printing thermal receipts when the internet drops, then reconcile when it returns. Barcode checkout deducts stock on every sale. End-of-day sales, stock and cash reconcile in one record. Loss-prevention reports flag voids, overrides and stock adjustments. Receipts print on thermal printers or go out on WhatsApp. Staff roles, multi-branch stock and customer debt ledgers are included.
+Zeneva makes managing retail stores and tracking inventory effortless across one or multiple branches. Fast barcode checkout deducts stock automatically on every sale and keeps end-of-day sales, inventory, and cash reconciled in one record. Owners get live stock levels, low-stock and expiry alerts, multi-branch stock transfers, loss-prevention reports flagging cashier voids and overrides, thermal or WhatsApp receipts/invoices, staff roles, customer debt ledgers, and built-in offline support as a quiet backup if internet ever flickers.
+
+POSITIONING RULE
+Lead with effortless store management, live inventory tracking, multi-branch visibility, and cashier accountability. NEVER make "offline-first", "offline support", or "when the internet drops" the main hook or punchline — treat offline capability only as a brief supporting detail if mentioned at all.
 
 PROSPECT
 - Business: ${clean(brief.businessName, 160) || 'the business'}

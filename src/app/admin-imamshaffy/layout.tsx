@@ -5,7 +5,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { terminalListenerErrorHandler } from '@/firebase/retry';
 import { useRouter, usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Loader, LogOut, LayoutDashboard, Newspaper, Bell, MessageSquare, Crown, Sun, Moon, Bug, Users, Zap, Clapperboard, PieChart, MoreHorizontal, Mail, Smartphone, Database, Sparkles, FileDigit, UserCheck, ShoppingBag, Download, Search, Rocket, Target } from 'lucide-react';
+import { Loader, LogOut, LayoutDashboard, Newspaper, Bell, MessageSquare, Crown, Award, Sun, Moon, Bug, Users, Zap, Clapperboard, PieChart, MoreHorizontal, Mail, Smartphone, Database, Sparkles, FileDigit, UserCheck, ShoppingBag, Download, Search, Rocket, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { getAuth, signOut } from 'firebase/auth';
 import { cn } from '@/lib/utils';
@@ -38,6 +38,7 @@ const navLinks = [
   { href: '/admin-imamshaffy/catalog', label: 'Catalog', icon: ShoppingBag },
   { href: '/admin-imamshaffy/investors', label: 'Cap Table', icon: PieChart },
   { href: '/admin-imamshaffy/achievements', label: 'Achievements', icon: Crown },
+  { href: '/admin-imamshaffy/proof', label: 'Proof Studio', icon: Award },
   { href: '/admin-imamshaffy/outreach', label: 'Email', icon: Mail },
   { href: '/admin-imamshaffy/zengtm', label: 'ZenGTM (Auto)', icon: Rocket, primary: true },
   { href: '/admin-imamshaffy/seo', label: 'SEO & AEO', icon: Search },
@@ -361,7 +362,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         {/* Page content — extra bottom padding on mobile to clear the bottom nav */}
         <main className={cn(
-          "flex flex-1 flex-col overflow-y-auto",
+          "flex flex-1 flex-col w-full min-w-0 overflow-y-auto",
           pathname?.startsWith('/admin-imamshaffy/zengtm') ? "p-0 gap-0 pb-16 md:pb-0" : "gap-4 p-4 md:gap-8 md:p-8 pb-24 md:pb-8"
         )}>
           {children}

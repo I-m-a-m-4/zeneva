@@ -1,5 +1,7 @@
 
 
+export type PricingTier = 'retail' | 'wholesale';
+
 export interface Product {
     id: string;
     businessId: string;
@@ -8,6 +10,10 @@ export interface Product {
     barcode?: string;
     category: string;
     price: number;
+    /** Optional per-base-unit wholesale selling price. Falls back to retail `price` when unset. */
+    wholesalePrice?: number;
+    /** Optional minimum base-unit quantity threshold for wholesale pricing. */
+    wholesaleMinQty?: number;
     costPrice?: number;
     /**
      * True when `costPrice` was derived rather than known.
@@ -42,9 +48,11 @@ export interface Product {
     components?: { productId: string; quantity: number }[]; // For composite items
     baseUnit?: string; // e.g., 'Piece'
     uomConversions?: {
-        unitName: string; // e.g., 'Carton'
-        multiplier: number; // e.g., 24
-        price?: number; // Optional override price for this UoM
+        unitName: string; // e.g., 'Carton', 'Pack'
+        multiplier: number; // e.g., 24, 10
+        price?: number; // Optional retail override price for this UoM
+        wholesalePrice?: number; // Optional wholesale price for this UoM
+        barcode?: string; // Optional barcode printed on this larger unit (e.g., Pack/Box)
     }[];
 
     // --- Industry & Electronics Tracking ---
@@ -64,6 +72,7 @@ export interface CartItem {
     quantity: number;
     unit?: string;
     multiplier?: number;
+    priceTier?: PricingTier;
     isPriceOverride?: boolean;
     originalPrice?: number;
     priceOverrideNote?: string;
@@ -81,6 +90,7 @@ export interface HeldSale {
     total: number;
     notes?: string;
     branchId?: string;
+    pricingTier?: PricingTier;
 }
 
 export type TopSellingItem = Product & {
@@ -243,8 +253,17 @@ export interface Receipt {
         productId: string;
         name: string;
         quantity: number;
+        unit?: string | null;
+        multiplier?: number;
+        priceTier?: PricingTier;
         price: number;
         costPrice?: number;
+        /**
+         * True when `costPrice` on this receipt line is already scaled to the sold unit
+         * (`baseCostPrice × multiplier`). Absent on older receipts written before the UoM
+         * cost fix so analytics can safely repair legacy multi-unit lines.
+         */
+        unitCostIncludesMultiplier?: boolean;
         /**
          * True when the cashier typed this price over the shelf price, with
          * `listPrice` recording what the shelf said at the time.
@@ -271,6 +290,7 @@ export interface Receipt {
     totalCost?: number;
     profit?: number;
     paymentMethod: 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split';
+    priceTier?: PricingTier;
     splitPayments?: { method: string; amount: number }[];
     status?: 'paid' | 'unpaid' | 'pending';
     createdAt: any; // Can be a Date or a Firestore Timestamp
@@ -608,6 +628,13 @@ export interface BusinessInstance {
          * Collapsing the two makes "why is my score blank" unanswerable.
          */
         ratingEnabled?: boolean;
+        /**
+         * Opt-in toggle for Wholesale pricing mode (Settings -> Appearance / Personalization).
+         * Off by default so retail-only shops stay uncluttered. Units of Measure (Pack/Carton)
+         * always remain available regardless of this flag, and existing `wholesalePrice` data
+         * on products is preserved untouched if toggled off.
+         */
+        wholesaleEnabled?: boolean;
         aiTroubleshootSuggestions?: AISuggestions;
         businessAnalysis?: BusinessAnalysisOutput;
         publicStore?: {

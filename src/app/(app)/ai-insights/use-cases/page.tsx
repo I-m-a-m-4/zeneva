@@ -6,7 +6,7 @@ import { motion } from 'framer-motion';
 import {
   ArrowLeft, Sparkles, Package, BarChart2, Users, ShieldCheck,
   ChevronRight, CheckCircle2, AlertTriangle, ReceiptText, Building2,
-  ImageIcon, ArrowUpRight, LineChart, Camera,
+  ImageIcon, ArrowUpRight, LineChart, Camera, Globe,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useUser, useFirestore } from '@/firebase';
@@ -67,6 +67,50 @@ const USE_CASES: UseCase[] = [
       'Count the items on this shelf',
     ],
     usageKey: 'showProductImage',
+  },
+  {
+    id: 'live-web-intelligence',
+    icon: Globe,
+    iconColor: 'text-orange-600',
+    iconBg: 'bg-orange-50 dark:bg-orange-950/40',
+    title: 'Live Market, Product & Supplier Intelligence',
+    description:
+      'Zen AI combines your live catalog with real-time web intelligence — benchmarking retail and wholesale prices against live listings, screening product recalls, finding in-stock substitutes, auto-filling product specs, and discovering verified wholesale suppliers.',
+    capabilities: [
+      {
+        label: 'Live market price benchmarking',
+        detail:
+          'Compare your Cost, Retail, and Wholesale prices against live online retail listings across major storefronts. Underpriced or below-cost items are flagged so you can approve price updates in 1 tap via proposal cards.',
+      },
+      {
+        label: 'Product recall & regulatory safety scanner',
+        detail:
+          'Sweep your active catalog — or a specific product or brand — against official regulatory recalls, counterfeit warnings, and safety bulletins (including NAFDAC alerts for food, drinks, cosmetics, and health products).',
+      },
+      {
+        label: 'Out-of-stock alternative finder',
+        detail:
+          'When a requested product or brand is out of stock, Zen AI resolves its core specs or ingredients and surfaces comparable equivalent items you actually have on the shelf right now so you never lose a sale.',
+      },
+      {
+        label: '1-click product spec & pack lookup',
+        detail:
+          'Look up any product by name or barcode to get brand, manufacturer, size or strength, category, and suggested Base Unit + Pack/Carton multiplier — also built right into Add Product as Auto-Fill Details.',
+      },
+      {
+        label: 'Wholesale supplier & distributor discovery',
+        detail:
+          'Find verified regional wholesalers and distributors for low-stock or hard-to-source SKUs directly in chat or inside the Auto-Generated Reorder Invoice modal.',
+      },
+    ],
+    examples: [
+      'Am I underpricing my top selling products compared to live market prices?',
+      'Scan my inventory for any recent product recalls or safety alerts',
+      'What in-stock alternatives do I have for my out-of-stock best sellers?',
+      'Look up brand, size, and standard pack count for Peak Milk 400g',
+      'Find verified wholesale distributors for my low-stock items',
+    ],
+    usageKey: 'checkLiveMarketPrices',
   },
   {
     id: 'inventory',

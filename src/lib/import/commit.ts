@@ -94,6 +94,7 @@ function presentFields(draft: DraftProduct): Partial<Record<ImportField, any>> {
   if (draft.sku) out.sku = draft.sku;
   if (draft.category) out.category = draft.category;
   if (typeof draft.price === 'number') out.price = draft.price;
+  if (typeof draft.wholesalePrice === 'number' && draft.wholesalePrice > 0) out.wholesalePrice = draft.wholesalePrice;
   if (typeof draft.costPrice === 'number') out.costPrice = draft.costPrice;
   if (typeof draft.stock === 'number') out.stock = draft.stock;
   if (typeof draft.lowStockThreshold === 'number') out.lowStockThreshold = draft.lowStockThreshold;
@@ -139,6 +140,9 @@ export function buildWrites(
         sku: fields.sku ?? '',
         category: fields.category ?? 'Uncategorized',
         price: fields.price ?? 0,
+        ...(typeof fields.wholesalePrice === 'number' && fields.wholesalePrice > 0
+          ? { wholesalePrice: fields.wholesalePrice }
+          : {}),
         costPrice: fields.costPrice ?? 0,
         stock: fields.stock ?? 0,
         ...(fields.description ? { description: fields.description } : {}),

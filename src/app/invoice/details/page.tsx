@@ -14,6 +14,7 @@ import { usePOS } from "@/context/pos-context";
 import { isCoreFeatureBlocked } from "@/lib/plan";
 import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
+import { exportDocumentToPdf } from "@/lib/document-pdf";
 import { safeToDate } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import Link from 'next/link';
@@ -32,6 +33,7 @@ function InvoiceContent() {
 
     const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
     const [isVoiding, setIsVoiding] = React.useState(false);
+    const [isDownloading, setIsDownloading] = React.useState(false);
 
     const invoice = React.useMemo(() => {
         if (firestoreInvoice) return firestoreInvoice;
@@ -90,46 +92,27 @@ function InvoiceContent() {
     };
 
     const handleDownload = async () => {
-        if (receiptContentRef.current) {
-            toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
+        if (!receiptContentRef.current || isDownloading) return;
+        setIsDownloading(true);
+        toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
 
-            const scroller = receiptScrollerRef.current;
-            const prevCss = scroller ? scroller.style.cssText : null;
-            if (scroller) {
-                // Unclip the scroll wrapper so the capture spans the whole
-                // document, not just the slice visible in the preview.
-                scroller.style.maxHeight = 'none';
-                scroller.style.overflow = 'visible';
-            }
-            try {
-                // Dynamic imports to prevent SSR/Build errors
-                const html2canvas = (await import('html2canvas')).default;
-                const { jsPDF } = await import('jspdf');
-                const canvas = await html2canvas(receiptContentRef.current, {
-                    scale: 2,
-                    useCORS: true,
-                    logging: false,
-                    backgroundColor: '#ffffff'
-                });
-                const imgData = canvas.toDataURL('image/png');
-                const pdf = new jsPDF({
-                    orientation: 'p',
-                    unit: 'px',
-                    format: [canvas.width, canvas.height]
-                });
-                pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
-                pdf.save(`invoice-${invoice.id.substring(0, 8)}.pdf`);
-                toast({ title: "Download Started", description: "Invoice has been generated.", variant: 'success' });
-            } catch (err) {
-                console.error('Invoice PDF generation failed:', err);
-                toast({
-                    title: "Download Failed",
-                    description: "Could not generate the invoice PDF right now. Please refresh or use Print.",
-                    variant: 'destructive'
-                });
-            } finally {
-                if (scroller && prevCss !== null) scroller.style.cssText = prevCss;
-            }
+        try {
+            await exportDocumentToPdf({
+                element: receiptContentRef.current,
+                scroller: receiptScrollerRef.current,
+                filename: `invoice-${invoice.id.substring(0, 8)}.pdf`,
+                mode: 'invoice',
+            });
+            toast({ title: "Download Started", description: "Invoice has been generated.", variant: 'success' });
+        } catch (err) {
+            console.error('Invoice PDF generation failed:', err);
+            toast({
+                title: "Download Failed",
+                description: "Could not generate the invoice PDF right now. Please refresh or use Print.",
+                variant: 'destructive'
+            });
+        } finally {
+            setIsDownloading(false);
         }
     };
 
@@ -273,7 +256,7 @@ function InvoiceContent() {
     };
 
     return (
-        <div className="flex flex-col items-center gap-6 py-4 min-h-screen">
+        <div className="flex flex-col items-center gap-6 py-4 px-4 min-h-screen">
             {user && (
                 <div className="w-full max-w-2xl flex justify-start no-print">
                     <Button
@@ -295,9 +278,9 @@ function InvoiceContent() {
 
             <div
                 ref={receiptScrollerRef}
-                className="invoice-preview-scroll max-h-[calc(100vh-280px)] overflow-y-auto"
+                className="invoice-preview-scroll w-full max-w-2xl max-h-[calc(100vh-280px)] overflow-y-auto"
             >
-                <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden">
+                <div ref={receiptContentRef} className="rounded-lg bg-card overflow-hidden">
                     <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
                 </div>
             </div>
@@ -333,8 +316,9 @@ function InvoiceContent() {
                 <Button onClick={handlePrint} variant="outline">
                     <Printer className="mr-2 h-4 w-4" /> Print
                 </Button>
-                <Button onClick={handleDownload} variant="default">
-                    <Download className="mr-2 h-4 w-4" /> Download PDF
+                <Button onClick={handleDownload} variant="default" disabled={isDownloading}>
+                    {isDownloading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+                    {isDownloading ? 'Generating...' : 'Download PDF'}
                 </Button>
                 <Button onClick={handleShare} variant="outline">
                     <Share2 className="mr-2 h-4 w-4" /> Share

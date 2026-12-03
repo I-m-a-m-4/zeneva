@@ -407,6 +407,11 @@
       /* Keep destructive text red for emphasis */
     }
 
+    .print-receipt.print-invoice {
+      max-width: 210mm !important;
+      padding: 12mm !important;
+    }
+
     .invoice-preview-scroll {
       overflow: visible !important;
       max-height: none !important;

@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   TRACE_TOOL_LABELS,
   toPastTenseLabel,
@@ -16,6 +17,13 @@ import {
 } from '../src/components/ai-insights/agent-trace-utils';
 import { selectActiveTools } from '../src/app/api/chat/tool-selection';
 import { createZenTools } from '../src/app/api/chat/tools';
+import {
+  computePricePosition,
+  extractContactHints,
+  extractPriceMentions,
+  matchNafdacAlertsToCatalog,
+  rankCatalogAlternatives,
+} from '../src/lib/server/web-intelligence';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -251,11 +259,144 @@ test('selectActiveTools activates write proposal tools on mutation verbs', () =>
   assert.ok(loyalty.includes('proposeLoyaltyAdjustment'));
 });
 
+test('selectActiveTools activates live-web pharmacy/market tools only when requested', () => {
+  const ordinary = selectActiveTools('How did we do today?', 'How did we do today?', '/dashboard', allToolNames);
+  assert.ok(!ordinary.includes('scanNafdacSafetyAlerts'), 'Ordinary sales query must stay lean without NAFDAC tool');
+  assert.ok(!ordinary.includes('checkLiveMarketPrices'), 'Ordinary sales query must stay lean without Market Price tool');
+
+  const pricing = selectActiveTools(
+    'Am I underpricing my top drugs compared to live market prices?',
+    '',
+    '/ai-insights',
+    allToolNames,
+  );
+  assert.ok(pricing.includes('checkLiveMarketPrices'));
+  assert.ok(pricing.includes('proposePriceChange'), 'Market price check should allow follow-up price change proposals');
+
+  const nafdac = selectActiveTools(
+    'Scan my inventory for any recent NAFDAC recalls or counterfeit alerts',
+    '',
+    '/inventory',
+    allToolNames,
+  );
+  assert.ok(nafdac.includes('scanNafdacSafetyAlerts'));
+
+  const alt = selectActiveTools(
+    'Augmentin 625mg is out of stock — what generic alternatives do I have in stock?',
+    '',
+    '/sales',
+    allToolNames,
+  );
+  assert.ok(alt.includes('findInStockAlternatives'));
+
+  const suppliers = selectActiveTools(
+    'Find verified wholesale distributors for my low-stock drugs',
+    '',
+    '/inventory',
+    allToolNames,
+  );
+  assert.ok(suppliers.includes('findWholesaleSuppliers'));
+});
+
+test('web-intelligence pure helpers parse prices, match NAFDAC alerts, rank in-stock alternatives, and extract contacts', () => {
+  const prices = extractPriceMentions('MedPlus: ₦4,500 | HealthPlus: NGN 5,200 | DrugStoc N4,800 (Augmentin 625mg 2026)', 'NGN');
+  assert.deepEqual(prices, [4500, 5200, 4800]);
+
+  const pos = computePricePosition({
+    storeRetailPrice: 3800,
+    storeCostPrice: 3200,
+    marketPrices: [4500, 4800, 5200],
+  });
+  assert.equal(pos.marketMedian, 4800);
+  assert.equal(pos.status, 'underpriced');
+  assert.equal(pos.suggestedRetailPrice, 4800);
+
+  const belowCost = computePricePosition({
+    storeRetailPrice: 3000,
+    storeCostPrice: 3500,
+    marketPrices: [4500],
+  });
+  assert.equal(belowCost.status, 'below_cost');
+  assert.ok((belowCost.suggestedRetailPrice ?? 0) >= 3920);
+
+  // Guard against IEEE-754 ceil(10000 * 1.12) = 11201 drift
+  const belowCostClean = computePricePosition({
+    storeRetailPrice: 2000,
+    storeCostPrice: 10000,
+    marketPrices: [2525],
+  });
+  assert.equal(belowCostClean.status, 'below_cost');
+  assert.equal(belowCostClean.suggestedRetailPrice, 11200);
+
+  const alerts = matchNafdacAlertsToCatalog(
+    [
+      {
+        title: 'NAFDAC Alerts Public on Falsified Augmentin 625mg Batch X99',
+        url: 'https://nafdac.gov.ng/public-alert-augmentin',
+        snippet: 'Falsified Augmentin tablets detected in circulation.',
+        publishedDate: '2026-11-12',
+        source: 'exa',
+      },
+    ],
+    [
+      { id: 'p1', name: 'Augmentin 625mg Tabs', sku: 'AUG-625', manufacturer: 'GSK', brand: 'Augmentin' },
+      { id: 'p2', name: 'Emzor Paracetamol 500mg Tablets', sku: 'PCM-500', manufacturer: 'Emzor', brand: 'Emzor' },
+    ],
+  );
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].productId, 'p1');
+  assert.equal(alerts[0].severity, 'high');
+
+  const alts = rankCatalogAlternatives(
+    'Augmentin 625mg',
+    ['Amoxicillin', 'Clavulanic Acid'],
+    ['Amoksiklav', 'Clamoxin', 'Fleming'],
+    [
+      { id: 'p-out', name: 'Augmentin 625mg', price: 8500, stock: 0 },
+      { id: 'p-zero', name: 'Amoksiklav 625mg', price: 6000, stock: 0 },
+      { id: 'p-in-1', name: 'Amoksiklav 625mg (Amoxicillin + Clavulanic Acid)', price: 6200, stock: 18 },
+      { id: 'p-in-2', name: 'Fleming 375mg', price: 4200, stock: 10 },
+      { id: 'p-unrelated', name: 'Vitamin C 100mg', price: 500, stock: 50 },
+    ],
+  );
+  assert.equal(alts.length, 2);
+  assert.equal(alts[0].id, 'p-in-1'); // matching strength 625mg + active ingredients wins!
+  assert.equal(alts[1].id, 'p-in-2');
+
+  const contact = extractContactHints('Call +234 803 456 7890 or email orders@pharmawholesale.ng for bulk quotes.');
+  assert.equal(contact.phone, '+234 803 456 7890');
+  assert.equal(contact.email, 'orders@pharmawholesale.ng');
+});
+
 test('selectActiveTools does not leak vendor or infrastructure names', () => {
   const sample = summarizeToolOutput('getBusinessOverview', {
     summary: 'Revenue ₦49,400 across 1 sale',
   }) || '';
   assert.ok(!/openrouter|groq|firestore|roboflow/i.test(sample));
+});
+
+test('Zen AI tool cards persist across turn finish and render product + external source links', () => {
+  const routeSrc = readFileSync('src/app/api/chat/route.ts', 'utf8');
+  const sessionWriteBlock = routeSrc.slice(routeSrc.indexOf("db.collection('ai_sessions')"));
+  assert.ok(
+    sessionWriteBlock.includes('adminMessages:'),
+    'route.ts must persist server fallback transcript to adminMessages rather than overwriting rich client messages',
+  );
+  assert.ok(
+    !/^\s*messages\s*:\s*JSON\.parse/m.test(sessionWriteBlock),
+    'route.ts must never overwrite ai_sessions.messages with stripped plain-text messages',
+  );
+
+  const pageSrc = readFileSync('src/app/(app)/ai-insights/page.tsx', 'utf8');
+  assert.ok(
+    pageSrc.includes('if (messages.length > 0)'),
+    'ai-insights page must never overwrite non-empty in-memory messages on Firestore snapshot arrival',
+  );
+
+  const rendererSrc = readFileSync('src/components/ai-insights/tool-renderer.tsx', 'utf8');
+  assert.ok(rendererSrc.includes('/inventory/details?id='), 'ProductCard must link directly to Inventory product details');
+  assert.ok(rendererSrc.includes('SourceLinksBar'), 'Tool renderer must display clickable external source link pills');
+  assert.ok(rendererSrc.includes('safeHttpUrl'), 'DataTable and SourceLinksBar must validate external http(s) URLs');
 });
 
 console.log(`\n✅ All ${passed} Agent Trace & Tool Selection checks passed!\n`);

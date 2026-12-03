@@ -51,7 +51,7 @@ function categoryPillarFor(category: string): string {
     return 'Serial number tracking, variant matrices, and cashier-level audit trails when stock goes missing.';
   }
   if (lowerCat.includes('supermarket') || lowerCat.includes('grocer') || lowerCat.includes('market')) {
-    return 'Ultra-fast offline cashier lanes that never freeze during network downtime, with instant thermal receipts.';
+    return 'Fast barcode checkout, real-time shelf stock deduction, and automatic end-of-day cash & inventory reconciliation across every lane.';
   }
   if (
     lowerCat.includes('pharmacy') ||
@@ -118,7 +118,7 @@ export function generateRetailOutreachHtml(
 
         <p>I wanted to follow up once on my note about checkout speed at ${displayBiz}, then I&apos;ll leave it with you.</p>
 
-        <p>The owners who reply usually care about one thing first: <strong>keeping the till selling when the network drops</strong>. Zeneva runs cashier lanes locally and reconciles when the connection returns.</p>
+        <p>The owners who reply usually care about one thing first: <strong>having live, accurate control over their store stock, sales, and staff without manual spreadsheets</strong>. Zeneva ties every checkout, stock count, and branch transfer into one simple daily view.</p>
 
         <p>For ${safeCategory} specifically, that also means: ${escapeHtml(categoryPillar)}</p>
 
@@ -138,7 +138,7 @@ export function generateRetailOutreachHtml(
 
 I wanted to follow up once on my note about checkout speed at ${rawBiz}, then I'll leave it with you.
 
-The owners who reply usually care about one thing first: keeping the till selling when the network drops. Zeneva runs cashier lanes locally and reconciles when the connection returns.
+The owners who reply usually care about one thing first: having live, accurate control over their store stock, sales, and staff without manual spreadsheets. Zeneva ties every checkout, stock count, and branch transfer into one simple daily view.
 
 For ${category}: ${categoryPillar}
 
@@ -175,7 +175,7 @@ Reply to this email any time and I'll pick it up from there.`,
     }
 
     return {
-      headline: `Keep cashier checkout moving and match shelf stock to register sales at ${displayBiz}.`,
+      headline: `Make store management and live inventory tracking effortless at ${displayBiz}.`,
       html: `
         <p>Hi ${cleanName},</p>
 
@@ -183,23 +183,23 @@ Reply to this email any time and I'll pick it up from there.`,
 
         ${sourceCard}
 
-        <p>From our work with growing storefronts across Nigeria, owners consistently tell us their two biggest day-to-day headaches are:</p>
+        <p>From our work with growing storefronts, owners consistently tell us their two biggest day-to-day headaches are:</p>
 
         <ol style="padding-left: 20px; margin: 16px 0;">
-          <li style="margin-bottom: 8px;"><strong>Cashier lanes freezing or slowing down</strong> whenever the internet connection fluctuates.</li>
-          <li><strong>Discrepancies at the end of the month</strong> between physical stock on shelves and recorded register sales.</li>
+          <li style="margin-bottom: 8px;"><strong>Keeping inventory accurate across shelves and branches</strong> without spending hours reconciling spreadsheets every week.</li>
+          <li><strong>Discrepancies at the end of the day or month</strong> between physical stock on shelves, recorded register sales, and cashier shifts.</li>
         </ol>
 
-        <p>We engineered <strong>Zeneva (zeneva.space)</strong> specifically to solve this for retail stores like yours:</p>
+        <p>We engineered <strong>Zeneva (zeneva.space)</strong> to make managing stores and tracking inventory seamless for businesses like yours:</p>
 
         <div class="feature-card">
           <div class="feature-item">
-            <div class="feature-title">⚡ 100% Offline-First Cashier Lanes</div>
-            <div style="font-size: 14px; color: #475569;">Keep ringing up sales and printing thermal receipts even during full internet outages. Everything reconciles automatically once back online.</div>
-          </div>
-          <div class="feature-item">
             <div class="feature-title">📦 Tailored for ${safeCategory}</div>
             <div style="font-size: 14px; color: #475569;">${escapeHtml(categoryPillar)}</div>
+          </div>
+          <div class="feature-item">
+            <div class="feature-title">⚡ Fast Checkout &amp; Multi-Branch Sync</div>
+            <div style="font-size: 14px; color: #475569;">Scan barcodes, print thermal receipts or send WhatsApp invoices, and watch stock update live across every branch — with built-in offline support so checkout stays reliable.</div>
           </div>
           <div class="feature-item">
             <div class="feature-title">🛡️ Mathematical Loss Prevention</div>
@@ -211,7 +211,7 @@ Reply to this email any time and I'll pick it up from there.`,
           </div>
         </div>
 
-        <p>Zeneva keeps the till selling when the network drops and puts stock, cash and receipts into one record you can reconcile at the end of the day.</p>
+        <p>Zeneva puts your sales, live inventory, branch stock, and daily cash into one clean record you can check from anywhere.</p>
 
         <div style="text-align: center; margin: 28px 0 20px;">
           <a href="https://zeneva.space/sales/pos" class="btn-primary" target="_blank">
@@ -238,13 +238,13 @@ Reply to this email any time and I'll pick it up from there.`,
 I came across ${rawBiz} while looking at high-performing retail businesses in ${location}.
 ${source.label ? `\nSource: ${source.label}${data.sourceUrl ? ` (${data.sourceUrl})` : ''}` : ''}${data.evidence ? `\nNoticed there: "${data.evidence}"` : ''}
 
-From our work with growing storefronts across Nigeria, owners consistently tell us their two biggest day-to-day headaches are:
-1. Cashier lanes freezing or slowing down whenever the internet connection fluctuates.
-2. Discrepancies at the end of the month between physical stock on shelves and recorded register sales.
+From our work with growing storefronts, owners consistently tell us their two biggest day-to-day headaches are:
+1. Keeping inventory accurate across shelves and branches without manual spreadsheet work.
+2. Discrepancies at the end of the day or month between physical stock on shelves, recorded register sales, and cashier shifts.
 
-We engineered Zeneva (zeneva.space) specifically to solve this for ${rawBiz}:
-- 100% Offline-First Cashier Lanes: Keep ringing up sales and printing thermal receipts even during full internet outages.
+We engineered Zeneva (zeneva.space) to make managing stores and tracking inventory seamless for ${rawBiz}:
 - Tailored for ${category}: ${categoryPillar}
+- Fast Checkout & Multi-Branch Sync: Scan barcodes, send thermal or WhatsApp receipts, and keep branch stock updated live (with offline continuity built in).
 - Loss Prevention Forensics: Instant anomaly audits on cashier voids and cash drawer discrepancies.
 - AI Visual Stock Take: Scan physical shelves with your smartphone camera to audit in-store inventory counts.
 

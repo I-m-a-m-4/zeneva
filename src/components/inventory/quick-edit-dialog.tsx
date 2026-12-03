@@ -19,6 +19,7 @@ import { usePOS } from '@/context/pos-context';
 import { useI18n } from '@/context/i18n-context';
 import { getIndustryConfig } from '@/lib/industry';
 import { diffChangedProductFields } from '@/lib/product-write-guards';
+import { sanitizeOptionalUomPrice } from '@/lib/uom';
 
 interface QuickEditDialogProps {
   product: Product | null;
@@ -29,6 +30,10 @@ interface QuickEditDialogProps {
 
 const makeQuickEditSchema = (t: (key: string) => string) => z.object({
   price: z.coerce.number().min(0, t('inventory.valPricePositive')),
+  wholesalePrice: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+    z.coerce.number().min(0, t('inventory.valPricePositive')).optional()
+  ),
   costPrice: z.coerce.number().min(0, t('inventory.valCostPositive')).optional(),
   material: z.string().optional(),
   variantValue: z.string().optional(),
@@ -55,11 +60,13 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
   const quickEditSchema = React.useMemo(() => makeQuickEditSchema(t), [t]);
 
   const canManageProduct = userProfile?.role === 'admin' || userProfile?.role === 'manager';
+  const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
 
   const form = useForm<QuickEditFormValues>({
     resolver: zodResolver(quickEditSchema),
     defaultValues: {
       price: 0,
+      wholesalePrice: undefined,
       costPrice: 0,
       material: '',
       variantValue: '',
@@ -78,6 +85,7 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
     if (product) {
       form.reset({
         price: product.price || 0,
+        wholesalePrice: sanitizeOptionalUomPrice(product.wholesalePrice),
         costPrice: product.costPrice || 0,
         material: (product as any).material || '',
         variantValue: product.variantValue || '',
@@ -101,12 +109,22 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
       const dataToUpdate: any = {};
 
       if (canManageProduct) {
+        const prevWholesale = sanitizeOptionalUomPrice(product.wholesalePrice);
+        // When Wholesale Mode is disabled, preserve any previously saved wholesalePrice
+        // untouched so toggling Wholesale off never erases catalog wholesale rates.
+        const cleanWholesale = isWholesaleEnabled
+          ? sanitizeOptionalUomPrice(values.wholesalePrice)
+          : prevWholesale;
+
         // Only send fields the user actually modified so a queued quick-edit
         // can never clobber concurrent edits made on another device.
         Object.assign(
           dataToUpdate,
           diffChangedProductFields(product as any, {
             price: values.price,
+            ...(isWholesaleEnabled
+              ? { wholesalePrice: cleanWholesale !== undefined ? cleanWholesale : (prevWholesale !== undefined ? null : undefined) }
+              : {}),
             costPrice: values.costPrice,
             material: values.material,
             variantValue: values.variantValue,
@@ -135,10 +153,12 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
          * matching the stock adjustment above.
          */
         const priceMoved = values.price !== product.price;
+        const wholesaleMoved = (cleanWholesale ?? 0) !== (prevWholesale ?? 0);
         const costMoved = values.costPrice !== (product.costPrice ?? 0);
-        if (priceMoved || costMoved) {
+        if (priceMoved || wholesaleMoved || costMoved) {
           const changes: Record<string, { from: any; to: any }> = {};
           if (priceMoved) changes.price = { from: product.price ?? 0, to: values.price };
+          if (wholesaleMoved) changes.wholesalePrice = { from: prevWholesale ?? 0, to: cleanWholesale ?? 0 };
           if (costMoved) changes.costPrice = { from: product.costPrice ?? 0, to: values.costPrice };
 
           addToQueue({
@@ -204,19 +224,44 @@ export default function QuickEditDialog({ product, userProfile, isOpen, onOpenCh
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(handleUpdate)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="price"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('common.price')}</FormLabel>
-                  <FormControl>
-                    <Input type="number" step="0.01" {...field} disabled={!canManageProduct} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
+            <div className={isWholesaleEnabled ? "grid grid-cols-2 gap-4" : "grid grid-cols-1 gap-4"}>
+              <FormField
+                control={form.control}
+                name="price"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{isWholesaleEnabled ? t('inventory.retailPrice') : t('common.price')}</FormLabel>
+                    <FormControl>
+                      <Input type="number" step="0.01" {...field} disabled={!canManageProduct} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              {isWholesaleEnabled && (
+                <FormField
+                  control={form.control}
+                  name="wholesalePrice"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('inventory.wholesalePriceOptional')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          placeholder={t('inventory.wholesalePricePlaceholder')}
+                          {...field}
+                          value={field.value ?? ''}
+                          disabled={!canManageProduct}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
               )}
-            />
+            </div>
             <FormField
               control={form.control}
               name="costPrice"

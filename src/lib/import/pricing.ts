@@ -62,7 +62,9 @@ export type ImportAiAction =
   /** Invoice & historical sales/receipts importer actions. */
   | 'map-sales-columns'
   | 'parse-sales-text'
-  | 'parse-sales-document';
+  | 'parse-sales-document'
+  /** Organize deduplicated local desktop/shadow OCR text via fast text-only AI (Groq-first). */
+  | 'organize-shadow-capture';
 
 /**
  * Minimum charge per operation, in credits.
@@ -111,6 +113,7 @@ export const IMPORT_CREDIT_FLOORS: Record<ImportAiAction, number> = {
   'map-sales-columns': 1,
   'parse-sales-text': 1,
   'parse-sales-document': 3,
+  'organize-shadow-capture': 1,
 };
 
 /**
@@ -134,6 +137,7 @@ export function estimateCredits(action: ImportAiAction, size = 0): number {
     case 'parse-text':
     case 'parse-customer-text':
     case 'parse-sales-text':
+    case 'organize-shadow-capture':
       // Output dominates, and output is weighted 8×. About 40 tokens of JSON per
       // row against a 20,000-token credit puts the crossover near 60 rows.
       return Math.max(floor, Math.ceil(size / 60));

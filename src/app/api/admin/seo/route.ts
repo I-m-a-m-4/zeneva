@@ -2149,7 +2149,7 @@ STRICT HIGH-REPLY DELIVERABILITY RULES (DO NOT VIOLATE ANY OF THESE):
 2. ZERO URLs / ZERO LINKS in this first email! Do NOT include "https://zeneva.space" or any website URL (links in cold Email #1 trigger Gmail & Microsoft 365 spam filters and cut replies by 60%).
 3. ZERO HTML BULLET LISTS (<ul>, <li>) and ZERO BOLD MARKETING HYPE (<strong>). Use plain conversational paragraphs (<p>) only so it lands in Primary inbox.
 4. SALUTATION: ${naturalFirstName ? `Start with "Hi ${naturalFirstName},"` : `Start with "Hi ${companyName} team,"`} — NEVER use bracketed placeholders like [First Name] or [Company].
-5. ONE SPECIFIC ANGLE ONLY: Pick ONLY ONE sharp operational pain relevant to ${sector} (e.g., drug expiry write-offs, cashier till variance / blind shift balancing, multi-branch stock visibility, or syncing online/WhatsApp stock with physical counters). NEVER cram 4 features into one email!
+5. ONE SPECIFIC ANGLE ONLY: Pick ONLY ONE sharp operational pain relevant to ${sector} (e.g., making store management and live inventory tracking seamless, preventing drug expiry write-offs, multi-branch stock transfers, cashier till variance / blind shift balancing, or syncing online/WhatsApp orders with physical counters). NEVER cram 4 features into one email, and NEVER make "offline-first" or "internet drops" the main hook or punchline (offline support is only a quiet background feature).
 6. REGIONAL ACCURACY: Match ${targetLoc} naturally. NEVER mention "Nigeria", "Lagos", or "₦" unless ${targetLoc} is Nigeria!
 7. LOW-FRICTION INTEREST CTA: End with ONE casual, 1-word-reply question (e.g., "Mind if I send a 90-second video showing how it works?" or "Open to a quick look, or already sorted on this?"). Never demand a 15-minute call on Email #1.
 8. SIGN-OFF: Short human sign-off:
@@ -6450,7 +6450,7 @@ Return ONLY valid JSON matching this exact structure:
         ],
         fitScore: Math.max(88, Math.min(98, Number(lookalike.similarityScore || 92))),
         fitBand: 'A',
-        primaryPainPoint: `High-fit lookalike in ${seedNiche || 'retail'} — needs unified offline POS, inventory & WhatsApp order sync`,
+        primaryPainPoint: `High-fit lookalike in ${seedNiche || 'retail'} — needs effortless POS, live multi-branch inventory & WhatsApp order sync`,
         status: 'auto_discovered',
         discoveredAt: nowIso,
         updatedAt: nowIso,

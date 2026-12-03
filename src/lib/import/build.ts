@@ -130,7 +130,7 @@ export function buildDrafts(
     }
 
     // ── Money ──
-    for (const field of ['price', 'costPrice'] as const) {
+    for (const field of ['price', 'wholesalePrice', 'costPrice'] as const) {
       const rawValue = cell(field);
       if (!rawValue) continue;
       record(field, rawValue);

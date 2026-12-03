@@ -636,13 +636,13 @@ export async function scanCompetitorIntelligence(competitorId: string): Promise<
   const isLocalNigeriaCompetitor = target.id === 'bumpa' || target.id === 'storeharmony';
   const marketLabel = isLocalNigeriaCompetitor ? 'Nigerian & African retail' : 'global multi-branch retail';
   const pricingEdgeLabel = isLocalNigeriaCompetitor
-    ? 'Transparent local Naira pricing, offline-first POS, Blind Shift Balancing (cashier theft protection), AI 3-min Excel importer & native multi-branch sync.'
-    : 'Transparent multi-currency pricing with zero per-register add-on traps, offline-first desktop/mobile POS, Blind Shift Balancing & AI 3-min catalog import.';
+    ? 'Transparent local Naira pricing, effortless multi-branch inventory & POS management, Blind Shift Balancing (cashier theft protection), AI 3-min Excel importer, and built-in offline reliability.'
+    : 'Transparent multi-currency pricing with zero per-register add-on traps, seamless multi-branch inventory & POS control, Blind Shift Balancing, AI 3-min catalog import, and built-in offline support.';
   let battlecard = {
     pricingTrap: pricingSnapshot.slice(0, 130),
     topRealPain: `${topComplaint} — ${target.positioning}`,
     zenevaEdge: pricingEdgeLabel,
-    displacementOpener: `Hi [Store Name] — noticed you're using ${target.name}. A lot of growing store owners switching to Zeneva got tired of ${topComplaint.toLowerCase()}. Want a 2-min demo showing how we import your catalog in 3 mins with offline-first multi-branch sync?`,
+    displacementOpener: `Hi [Store Name] — noticed you're using ${target.name}. A lot of growing store owners switching to Zeneva got tired of ${topComplaint.toLowerCase()}. Want a 2-min demo showing how we import your catalog in 3 mins and keep multi-branch inventory & sales effortless?`,
   };
 
   const groqKey = process.env.GROQ_API_KEY;
@@ -1491,7 +1491,7 @@ export async function findLookalikeBusinessesFromSeed(input: {
   try {
     const dnaRes = await fastJsonCompletion<Record<string, any>>({
       system:
-        'You are an elite B2B growth researcher for Zeneva Retail OS (offline-first POS, multi-branch inventory, WhatsApp receipts & storefront). Given a paying client seed (Instagram profile or website), extract their exact Lookalike DNA so we can find 10+ identical retail businesses to pitch. Output ONLY valid JSON. Zero markdown.',
+        'You are an elite B2B growth researcher for Zeneva Retail OS (seamless multi-branch POS, real-time inventory tracking, cashier audit trails, WhatsApp receipts & storefront, with offline support built in). Given a paying client seed (Instagram profile or website), extract their exact Lookalike DNA so we can find 10+ identical retail businesses to pitch. Output ONLY valid JSON. Zero markdown.',
       user: `Seed Input: ${input.seedInput}
 Instagram Handle: ${seedInstagramHandle ? `@${seedInstagramHandle}` : 'Unknown'}
 Website: ${seedWebsiteUrl || 'Unknown'}

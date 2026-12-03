@@ -22,12 +22,14 @@ import {
   ClipboardPaste,
   FileSpreadsheet,
   MessageSquareText,
+  Monitor,
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { isNativeApp, isMobileApp } from '@/lib/platform';
 import { estimateCredits } from '@/lib/import/pricing';
 import type { CustomerImportSource } from './use-customer-import';
 
@@ -67,6 +69,13 @@ const TILES: Tile[] = [
     label: 'Just type them',
     hint: '"Musa on 0803 123 4567, wholesale"',
     usesAi: true,
+  },
+  {
+    source: 'desktop',
+    icon: Monitor,
+    label: 'Another program',
+    hint: 'Pull customers out of your old software',
+    usesAi: false,
   },
 ];
 
@@ -154,7 +163,7 @@ export function CustomerSourcePicker({
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        {TILES.map((tile) => (
+        {TILES.filter((tile) => tile.source !== 'desktop' || (isNativeApp() && !isMobileApp())).map((tile) => (
           <button
             key={tile.source}
             type="button"

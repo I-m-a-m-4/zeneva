@@ -35,6 +35,7 @@ export const IMPORT_FIELDS = [
   'sku',
   'category',
   'price',
+  'wholesalePrice',
   'costPrice',
   'stock',
   'description',
@@ -51,7 +52,8 @@ export const FIELD_LABELS: Record<ImportField, string> = {
   name: 'Product name',
   sku: 'SKU / barcode',
   category: 'Category',
-  price: 'Selling price',
+  price: 'Selling price (Retail)',
+  wholesalePrice: 'Wholesale price',
   costPrice: 'Cost price',
   stock: 'Stock',
   description: 'Description',
@@ -73,7 +75,7 @@ export const FIELD_LABELS: Record<ImportField, string> = {
 export const REQUIRED_FIELDS: ImportField[] = ['name'];
 
 /** Fields that hold money, so one place decides what gets money-parsed. */
-export const MONEY_FIELDS: ImportField[] = ['price', 'costPrice'];
+export const MONEY_FIELDS: ImportField[] = ['price', 'wholesalePrice', 'costPrice'];
 
 /** Fields that hold a count. */
 export const NUMERIC_FIELDS: ImportField[] = ['stock', 'lowStockThreshold'];
@@ -200,6 +202,7 @@ export type DraftProduct = {
   sku?: string;
   category?: string;
   price?: number;
+  wholesalePrice?: number;
   costPrice?: number;
   stock?: number;
   description?: string;

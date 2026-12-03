@@ -77,10 +77,15 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     'sellprice', 'sell', 'regularprice', 'regularprices', 'pricengn', 'sp',
     'outprice', 'sellingrate', 'sellingamount', 'customerprice', 'shelfprice',
   ],
+  wholesalePrice: [
+    'wholesaleprice', 'wholesale', 'wsprice', 'wholesalerate', 'wholesaleamount',
+    'dealerprice', 'tradeprice', 'resellerprice', 'distributorprice', 'bulkprice',
+    'ws', 'wsp', 'distprice',
+  ],
   costPrice: [
     'costprice', 'cost', 'buy', 'buyingprice', 'buying', 'purchaseprice',
-    'purchase', 'purchaserate', 'landedcost', 'unitcost', 'wholesaleprice',
-    'wholesale', 'supplierprice', 'cp', 'inprice', 'buyprice', 'costeach',
+    'purchase', 'purchaserate', 'landedcost', 'unitcost',
+    'supplierprice', 'cp', 'inprice', 'buyprice', 'costeach',
     'purchaseamount', 'costofgoods', 'cogs', 'lastcost', 'averagecost', 'avgcost',
   ],
   stock: [
@@ -313,7 +318,8 @@ function inferFromValues(
     })
     .sort((a, b) => statFor(b).meanNumber - statFor(a).meanNumber);
 
-  const wantPrice = MONEY_FIELDS.filter((f) => !taken.has(f));
+  const primaryMoneyFields: ImportField[] = ['price', 'costPrice'];
+  const wantPrice = primaryMoneyFields.filter((f) => !taken.has(f));
   if (moneyColumns.length >= 2 && wantPrice.length >= 2) {
     assign(moneyColumns[0], 'price', 0.75);
     assign(moneyColumns[1], 'costPrice', 0.75);

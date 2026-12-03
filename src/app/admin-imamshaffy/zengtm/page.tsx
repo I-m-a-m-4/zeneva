@@ -309,7 +309,7 @@ const INITIAL_CANONICAL_CAMPAIGNS: IcpCampaign[] = [
     title: 'Pharmacy Chains',
     icon: '💊',
     targetAudience: 'Multi-branch community pharmacies, chemist superstores, and licensed pharmaceutical retailers',
-    painPoint: 'Expensive antibiotic expiration, missing batch tracking, and cellular dropouts during prescription sales',
+    painPoint: 'Expensive drug expiration, manual batch tracking, and multi-branch stock transfer headaches across outlets',
     exaQuery: 'leading retail pharmacy chains in Nigeria with multiple branches in Lagos Abuja Ibadan superintendent pharmacist',
     targetTitles: ['Superintendent Pharmacist', 'Managing Director', 'Owner'],
     totalLeads: 0,
@@ -325,7 +325,7 @@ const INITIAL_CANONICAL_CAMPAIGNS: IcpCampaign[] = [
     title: 'Supermarkets & Grocers',
     icon: '🛒',
     targetAudience: 'High-volume grocery stores, neighborhood provision marts, and multi-lane supermarkets',
-    painPoint: 'Rush-hour queue bottlenecks, cashier shrinkage, and offline sync drops during peak customer traffic',
+    painPoint: 'Rush-hour checkout queues, manual stock counts, and cashier shrinkage during peak customer traffic',
     exaQuery: 'supermarket grocery chains and provision retail marts in Lagos Abuja Port Harcourt Nigeria contact',
     targetTitles: ['Store Manager', 'General Manager', 'Managing Director'],
     totalLeads: 0,
@@ -1318,8 +1318,8 @@ export default function ZenGtmDedicatedPage() {
       }
     } catch (_) {
       const salutation = lead.contactName ? `Hi ${lead.contactName.split(' ')[0]}` : `Hi ${lead.company} Team`;
-      setCustomSubject(`Modern POS & Stock Infrastructure for ${lead.company}`);
-      setCustomHtml(`<p>${salutation},<br><br>I noticed your store operations in ${lead.location}. We built an offline-first POS that keeps cashier checkout lanes printing receipts even during network downtime, with zero inventory shrinkage.</p>`);
+      setCustomSubject(`Seamless POS & Inventory Tracking for ${lead.company}`);
+      setCustomHtml(`<p>${salutation},<br><br>I noticed your store operations in ${lead.location}. We built Zeneva to make managing stores, tracking live inventory across branches, and monitoring daily sales &amp; cashier accountability effortless.</p>`);
     } finally {
       setCraftingPitch(false);
     }
@@ -1345,7 +1345,7 @@ export default function ZenGtmDedicatedPage() {
     }
 
     const waName = lead.contactName ? lead.contactName.split(' ')[0] : lead.company;
-    const waMessage = `Hello ${waName}, this is Bello from Zeneva POS! I noticed ${lead.company}'s operations in ${lead.location}. We built an offline-first POS that keeps cashier lanes printing receipts even during network downtime, with zero inventory shrinkage. Would love to show your team a 2-minute walkthrough!`;
+    const waMessage = `Hello ${waName}, this is Bello from Zeneva. I noticed ${lead.company}'s operations in ${lead.location}. We built Zeneva to make managing store sales, tracking live inventory across branches, and spotting cashier discrepancies effortless from one dashboard. Would you like to see a quick 60-second demo?`;
     setCustomWhatsAppText(waMessage);
   };
 
@@ -1898,7 +1898,7 @@ export default function ZenGtmDedicatedPage() {
         ? ` in ${city}`
         : '';
 
-    const core = `I looked at ${lead.company}${stackNote} and saw how much moves through your store daily, yet ${painHint.toLowerCase()}. I build Zeneva specifically for retail businesses like yours — offline-first POS that keeps printing thermal receipts even when internet drops, real-time stock tracking, and cashier anti-theft audit logs on your phone. I have a short 60-second demo video showing how a store like yours runs it — would you like to see it?`;
+    const core = `I looked at ${lead.company}${stackNote} and saw how much moves through your store daily, yet ${painHint.toLowerCase()}. I build Zeneva specifically for retail businesses like yours — fast checkout, live multi-branch inventory & expiry tracking, WhatsApp/thermal receipts, and cashier audit alerts you can check from your phone. I have a short 60-second demo video showing how a store like yours runs on it — would you like to see it?`;
 
     if (style === 'touch2_after_confirm') {
       return `${greeting}, thank you for confirming. ${core}`;

@@ -4,7 +4,7 @@ import * as React from 'react';
 import { motion } from 'framer-motion';
 import {
   Package, DollarSign, Users, Sparkles, CheckCircle2, XCircle,
-  AlertTriangle, TrendingUp, ArrowRight, ReceiptText, LayoutGrid, Table2,
+  AlertTriangle, TrendingUp, ArrowRight, ArrowUpRight, ExternalLink, Globe, ReceiptText, LayoutGrid, Table2,
   Coins, Calculator, Download, Plus, Check, Zap, Layers, RefreshCw,
 } from 'lucide-react';
 import {
@@ -53,6 +53,83 @@ function fmtTile(tile: any, currency?: string) {
   // as NaN.
   if (tile.format === 'text') return String(tile.value ?? '—');
   return Number(tile.value ?? 0).toLocaleString();
+}
+
+function safeHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return url;
+  }
+}
+
+function SourceLinksBar({ sources, label = 'Sources' }: { sources?: any[]; label?: string }) {
+  if (!Array.isArray(sources) || sources.length === 0) return null;
+  const valid = sources
+    .map((s) => {
+      const url = safeHttpUrl(typeof s === 'string' ? s : s?.url);
+      if (!url) return null;
+      const host = hostnameOf(url);
+      const title = typeof s === 'object' && typeof s?.title === 'string' && s.title.trim() ? s.title.trim() : host;
+      return { url, host, title };
+    })
+    .filter((x): x is { url: string; host: string; title: string } => Boolean(x));
+
+  if (!valid.length) return null;
+
+  return (
+    <div className="mt-2.5 pt-2 border-t border-border/40 flex flex-wrap items-center gap-1.5">
+      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground mr-0.5">
+        <Globe className="w-3 h-3 text-primary" />
+        {label}:
+      </span>
+      {valid.slice(0, 8).map((src, idx) => (
+        <a
+          key={`${src.url}-${idx}`}
+          href={src.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={src.title}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-orange-200/80 dark:border-orange-900/60 bg-orange-50/70 dark:bg-orange-950/30 text-orange-700 dark:text-orange-300 hover:bg-orange-100/80 dark:hover:bg-orange-950/60 transition-colors max-w-[200px]"
+        >
+          <span className="truncate">{src.host}</span>
+          <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function ToolActionLinks({ links }: { links?: any[] }) {
+  if (!Array.isArray(links) || links.length === 0) return null;
+  const valid = links.filter((l) => typeof l?.href === 'string' && l.href.startsWith('/'));
+  if (!valid.length) return null;
+  return (
+    <div className="mt-2.5 flex flex-wrap gap-1.5">
+      {valid.slice(0, 3).map((l: any, i: number) => (
+        <Link
+          key={`${l.href}-${i}`}
+          href={l.href}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-background hover:bg-accent transition-colors text-[11px] font-medium text-foreground"
+        >
+          <span className="truncate max-w-[180px]">{l.label ?? 'Open'}</span>
+          <ArrowRight className="w-3 h-3 shrink-0 opacity-60" />
+        </Link>
+      ))}
+    </div>
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -114,7 +191,19 @@ function ProductCard({
       </div>
 
       <div className="px-3 pt-2 pb-3 flex flex-col gap-1.5 flex-grow">
-        <p className="text-xs font-medium leading-snug line-clamp-2 text-foreground">{product.name}</p>
+        {!deleted && product.id && !String(product.id).startsWith('deleted:') ? (
+          <Link
+            href={`/inventory/details?id=${encodeURIComponent(String(product.id))}`}
+            onClick={(e) => e.stopPropagation()}
+            className="group/title inline-flex items-start justify-between gap-1 text-xs font-medium leading-snug text-foreground hover:text-primary transition-colors"
+            title={`Open ${product.name} in Inventory`}
+          >
+            <span className="line-clamp-2">{product.name}</span>
+            <ArrowUpRight className="w-3 h-3 shrink-0 mt-0.5 text-muted-foreground/60 group-hover/title:text-primary transition-colors" />
+          </Link>
+        ) : (
+          <p className="text-xs font-medium leading-snug line-clamp-2 text-foreground">{product.name}</p>
+        )}
 
         <div className="flex items-center gap-1 flex-wrap">
           {isService && (
@@ -183,6 +272,40 @@ function ProductCard({
                 {product.expired ? 'Expired' : `Expires in ${product.daysRemaining} days`}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Live external source links attached to this item (e.g. market price listings). */}
+        {Array.isArray(product.sources) && product.sources.length > 0 && (
+          <div
+            className="border-t border-border/40 pt-1.5 mt-0.5 flex flex-wrap gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {product.sources
+              .map((s: any) => {
+                const url = safeHttpUrl(typeof s === 'string' ? s : s?.url);
+                if (!url) return null;
+                return {
+                  url,
+                  host: hostnameOf(url),
+                  title: typeof s === 'object' && typeof s?.title === 'string' ? s.title : url,
+                };
+              })
+              .filter(Boolean)
+              .slice(0, 2)
+              .map((src: any, idx: number) => (
+                <a
+                  key={`${src.url}-${idx}`}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={src.title}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 text-[10px] font-medium transition-colors max-w-full"
+                >
+                  <span className="truncate max-w-[110px]">{src.host}</span>
+                  <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                </a>
+              ))}
           </div>
         )}
 
@@ -520,6 +643,8 @@ function ProductGrid({ result, onPick }: { result: any; onPick?: (p: any) => voi
         </p>
       )}
       {result.note && <p className="text-[11px] text-muted-foreground mt-1.5">{result.note}</p>}
+      <SourceLinksBar sources={result.sources} label="Live sources" />
+      <ToolActionLinks links={result.links} />
     </div>
   );
 }
@@ -940,6 +1065,7 @@ function MetricTiles({ result }: { result: any }) {
           ))}
         </div>
       )}
+      <SourceLinksBar sources={result.sources} label="Sources checked" />
     </div>
   );
 }
@@ -981,6 +1107,7 @@ function DataTable({ result }: { result: any }) {
               <tr key={i} className="border-t border-border/40">
                 {columns.map((c) => {
                   const v = row[c];
+                  const href = safeHttpUrl(v);
                   const display = typeof v === 'number' && money(c)
                     ? fmtMoney(v, result.currency)
                     : typeof v === 'number' && percent(c) ? `${v.toLocaleString()}%`
@@ -1000,7 +1127,20 @@ function DataTable({ result }: { result: any }) {
                         bad && 'text-red-500 font-medium',
                       )}
                     >
-                      {display}
+                      {href ? (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={href}
+                          className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                        >
+                          <span className="truncate max-w-[160px]">{hostnameOf(href)}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
+                        </a>
+                      ) : (
+                        display
+                      )}
                     </td>
                   );
                 })}
@@ -1037,6 +1177,8 @@ function DataTable({ result }: { result: any }) {
         </p>
       )}
       {result.note && <p className="text-[11px] text-muted-foreground mt-1.5">{result.note}</p>}
+      <SourceLinksBar sources={result.sources} label="Sources" />
+      <ToolActionLinks links={result.links} />
     </div>
   );
 }
@@ -1125,6 +1267,16 @@ export function ProductDetailCard({ result }: { result: any }) {
             </div>
           ))}
         </dl>
+
+        {product.id && (
+          <Link
+            href={`/inventory/details?id=${encodeURIComponent(String(product.id))}`}
+            className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          >
+            <span>Open in Inventory</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </Link>
+        )}
       </div>
     </motion.div>
   );

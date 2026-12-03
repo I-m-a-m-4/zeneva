@@ -47,6 +47,12 @@
 import { safeToDate } from '@/lib/utils';
 import type { Product, Receipt, UserProfile, Expense } from '@/types';
 import { isService } from '@/lib/product-kind';
+import {
+  normalizeMultiplier,
+  resolveBaseUnitsSold,
+  resolveCatalogUnitPrice,
+  resolveReceiptLineUnitCost,
+} from '@/lib/uom';
 
 /* ------------------------------------------------------------------ *
  * Shared helpers
@@ -64,17 +70,9 @@ function realDate(value: any): Date | null {
   return t > 0 ? d : null;
 }
 
-/** Cost is known for a unit only if some source actually carries a number. */
+/** Cost per sold unit is known only if some source actually carries a number. */
 function unitCost(line: any, product: Product | undefined): number | null {
-  const lineCost = line?.costPrice;
-  if (lineCost !== undefined && lineCost !== null && Number.isFinite(Number(lineCost))) {
-    return Number(lineCost);
-  }
-  const productCost = product?.costPrice;
-  if (productCost !== undefined && productCost !== null && Number.isFinite(Number(productCost))) {
-    return Number(productCost);
-  }
-  return null;
+  return resolveReceiptLineUnitCost(line, product, { treatZeroAsMissing: false });
 }
 
 /** Essentially-all-units coverage. Below this, profit reads as unknown. */
@@ -213,6 +211,7 @@ export function aggregateItems(
       }
 
       const qty = num(line.quantity);
+      const baseUnits = resolveBaseUnitsSold(line);
       const revenue = num(line.price) * qty;
       lineRevenueTotal += revenue;
 
@@ -246,7 +245,7 @@ export function aggregateItems(
         acc.set(key, entry);
       }
 
-      entry.stat.units += qty;
+      entry.stat.units += baseUnits;
       entry.stat.revenue += revenue;
       if (r.id) entry.receiptIds.add(r.id);
       if (soldAt && (!entry.stat.lastSoldAt || soldAt > entry.stat.lastSoldAt)) {
@@ -255,12 +254,12 @@ export function aggregateItems(
 
       const cost = unitCost(line, product);
       if (cost !== null) {
-        entry.costedUnits += qty;
+        entry.costedUnits += baseUnits;
         entry.costSum += cost * qty;
       }
 
       if (line.priceOverridden) {
-        entry.stat.overriddenUnits += qty;
+        entry.stat.overriddenUnits += baseUnits;
         const list = num(line.listPrice);
         const paid = num(line.price);
         if (list > paid) entry.stat.overrideGiveaway += (list - paid) * qty;
@@ -516,7 +515,7 @@ export function aggregateStaff(
       entry.discountedSales += 1;
     }
     for (const line of r.items || []) {
-      entry.units += num(line?.quantity);
+      entry.units += resolveBaseUnitsSold(line);
       if (line?.priceOverridden) entry.overriddenLines += 1;
     }
     const at = realDate(r.createdAt);
@@ -686,7 +685,7 @@ export function summarisePeriod(
     if (r.customer?.id) buyers.add(r.customer.id);
     for (const line of r.items || []) {
       const qty = num(line?.quantity);
-      units += qty;
+      units += resolveBaseUnitsSold(line);
       const cost = unitCost(line, line?.productId ? byId.get(String(line.productId)) : undefined);
       if (cost !== null) {
         anyCost = true;
@@ -833,4 +832,443 @@ export function previousWindow(from: Date, to: Date): { from: Date; to: Date } {
   const prevTo = new Date(from.getTime() - 1);
   const prevFrom = new Date(prevTo.getTime() - span);
   return { from: prevFrom, to: prevTo };
+}
+
+/* ------------------------------------------------------------------ *
+ * Retail vs. Wholesale & Pack/Carton Insights (pure, clock-free)
+ * ------------------------------------------------------------------ */
+
+export type ReceiptTierFilter = 'all' | 'retail' | 'wholesale';
+
+/** True when the receipt (or any line inside it) was billed at Wholesale rates. */
+export function isWholesaleReceipt(r: Receipt | null | undefined): boolean {
+  if (!r) return false;
+  if (r.priceTier === 'wholesale') return true;
+  return (r.items || []).some((line) => line?.priceTier === 'wholesale');
+}
+
+/** Filter receipts cleanly by pricing tier without mutating the source array. */
+export function filterReceiptsByTier(
+  receipts: Receipt[] | null | undefined,
+  tier: ReceiptTierFilter,
+): Receipt[] {
+  const list = receipts || [];
+  if (tier === 'all') return list;
+  if (tier === 'wholesale') return list.filter(isWholesaleReceipt);
+  return list.filter((r) => !isWholesaleReceipt(r));
+}
+
+export type TierBucketStat = {
+  sales: number;
+  /** Receipt revenue (`Σ receipt.total`). */
+  revenue: number;
+  revenueShare: number;
+  /** Gross line revenue (`Σ item.price × item.quantity`) used for cost/margin math. */
+  lineRevenue: number;
+  baseUnits: number;
+  baseUnitsShare: number;
+  avgOrderValue: number;
+  cost: number | null;
+  profit: number | null;
+  marginPct: number | null;
+  costKnown: boolean;
+  costCoverage: number;
+};
+
+export type PackagingBucketStat = {
+  lines: number;
+  baseUnits: number;
+  baseUnitsShare: number;
+  revenue: number;
+  revenueShare: number;
+  marginPct: number | null;
+};
+
+export type WholesaleBuyerStat = {
+  customerId: string;
+  name: string;
+  orders: number;
+  revenue: number;
+  profit: number | null;
+  avgOrder: number;
+  lastOrderAt: Date | null;
+  daysSinceLastOrder: number | null;
+};
+
+export type StaffWholesaleStat = {
+  userId: string | null;
+  name: string;
+  role: string | null;
+  totalSales: number;
+  wholesaleSales: number;
+  /** 0..100 share of this cashier's receipts billed at wholesale. */
+  wholesaleSharePct: number;
+  wholesaleRevenue: number;
+  /** Wholesale sales paid in Cash with no identified customer attached. */
+  unnamedCashWholesaleSales: number;
+  unnamedCashWholesaleRevenue: number;
+  /** Median wholesale share % of peer cashiers (subject excluded — Law 4). */
+  peerMedianWholesalePct: number | null;
+  /** Pure-arithmetic review signal for unusual unnamed-cash wholesale concentration. */
+  flagged: boolean;
+};
+
+export type WholesaleInsights = {
+  totalReceipts: number;
+  retail: TierBucketStat;
+  wholesale: TierBucketStat;
+  /** Difference between retail catalog value and wholesale sold price across wholesale lines. */
+  wholesaleDiscountValue: number;
+  packaging: {
+    loose: PackagingBucketStat;
+    bulk: PackagingBucketStat;
+  };
+  topBuyers: WholesaleBuyerStat[];
+  totalWholesaleBuyers: number;
+  walkInWholesaleSales: number;
+  walkInWholesaleRevenue: number;
+  staffWholesale: StaffWholesaleStat[];
+};
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Compute Retail vs. Wholesale economics, Loose vs. Pack/Carton volume,
+ * Top Wholesale Buyers, and Cashier Wholesale Watch using pure arithmetic.
+ *
+ * Clock-free: `now` is passed in so results are deterministic and testable.
+ */
+export function aggregateWholesaleInsights(
+  receipts: Receipt[] | null | undefined,
+  products: Product[] | null | undefined,
+  users: UserProfile[] | null | undefined,
+  now: Date = new Date(),
+): WholesaleInsights {
+  const list = receipts || [];
+  const byId = indexProducts(products);
+  const byName = indexProductsByName(products);
+  const userById = new Map<string, UserProfile>();
+  for (const u of users || []) {
+    if (u?.id) userById.set(u.id, u);
+  }
+
+  type BucketAcc = {
+    sales: number;
+    revenue: number;
+    lineRevenue: number;
+    baseUnits: number;
+    costedUnits: number;
+    costSum: number;
+  };
+  const emptyAcc = (): BucketAcc => ({
+    sales: 0,
+    revenue: 0,
+    lineRevenue: 0,
+    baseUnits: 0,
+    costedUnits: 0,
+    costSum: 0,
+  });
+
+  const retailAcc = emptyAcc();
+  const wholesaleAcc = emptyAcc();
+
+  type PackAcc = {
+    lines: number;
+    baseUnits: number;
+    revenue: number;
+    costedUnits: number;
+    costSum: number;
+  };
+  const looseAcc: PackAcc = { lines: 0, baseUnits: 0, revenue: 0, costedUnits: 0, costSum: 0 };
+  const bulkAcc: PackAcc = { lines: 0, baseUnits: 0, revenue: 0, costedUnits: 0, costSum: 0 };
+
+  let wholesaleDiscountValue = 0;
+  let walkInWholesaleSales = 0;
+  let walkInWholesaleRevenue = 0;
+
+  type BuyerAcc = {
+    customerId: string;
+    name: string;
+    orders: number;
+    revenue: number;
+    lineRevenue: number;
+    baseUnits: number;
+    costedUnits: number;
+    costSum: number;
+    lastOrderAt: Date | null;
+  };
+  const buyers = new Map<string, BuyerAcc>();
+
+  type StaffAcc = {
+    userId: string | null;
+    name: string;
+    role: string | null;
+    totalSales: number;
+    wholesaleSales: number;
+    wholesaleRevenue: number;
+    unnamedCashWholesaleSales: number;
+    unnamedCashWholesaleRevenue: number;
+  };
+  const staffMap = new Map<string, StaffAcc>();
+
+  for (const r of list) {
+    if (!r) continue;
+    const isWsReceipt = isWholesaleReceipt(r);
+    const tierAcc = isWsReceipt ? wholesaleAcc : retailAcc;
+    const receiptTotal = num(r.total);
+    tierAcc.sales += 1;
+    tierAcc.revenue += receiptTotal;
+
+    const soldAt = realDate(r.createdAt);
+
+    // Staff tracking
+    const uid = String(r.createdBy ?? '').trim();
+    const staffKey = uid || '__unattributed__';
+    let staffEntry = staffMap.get(staffKey);
+    if (!staffEntry) {
+      const user = uid ? userById.get(uid) : undefined;
+      staffEntry = {
+        userId: uid || null,
+        name: user?.name || (uid ? 'Removed member' : 'Unattributed'),
+        role: user?.role ?? null,
+        totalSales: 0,
+        wholesaleSales: 0,
+        wholesaleRevenue: 0,
+        unnamedCashWholesaleSales: 0,
+        unnamedCashWholesaleRevenue: 0,
+      };
+      staffMap.set(staffKey, staffEntry);
+    }
+    staffEntry.totalSales += 1;
+
+    const customerId = String(r.customerId || r.customer?.id || '').trim();
+    const customerName = String(r.customer?.name || (r as any).customerName || '').trim();
+    const isNamedCustomer = Boolean(
+      customerId &&
+      customerId.toLowerCase() !== 'walk-in' &&
+      customerName &&
+      customerName.toLowerCase() !== 'walk-in customer' &&
+      customerName.toLowerCase() !== 'walk-in',
+    );
+
+    const paymentLower = String(r.paymentMethod || '').toLowerCase();
+    const isCashPayment =
+      paymentLower === 'cash' ||
+      (paymentLower === 'split' &&
+        Array.isArray(r.splitPayments) &&
+        r.splitPayments.some((sp) => String(sp?.method || '').toLowerCase() === 'cash' && num(sp?.amount) > 0));
+
+    if (isWsReceipt) {
+      staffEntry.wholesaleSales += 1;
+      staffEntry.wholesaleRevenue += receiptTotal;
+      if (!isNamedCustomer) {
+        walkInWholesaleSales += 1;
+        walkInWholesaleRevenue += receiptTotal;
+        if (isCashPayment) {
+          staffEntry.unnamedCashWholesaleSales += 1;
+          staffEntry.unnamedCashWholesaleRevenue += receiptTotal;
+        }
+      }
+    }
+
+    let buyerEntry: BuyerAcc | undefined;
+    if (isWsReceipt && isNamedCustomer) {
+      buyerEntry = buyers.get(customerId);
+      if (!buyerEntry) {
+        buyerEntry = {
+          customerId,
+          name: customerName,
+          orders: 0,
+          revenue: 0,
+          lineRevenue: 0,
+          baseUnits: 0,
+          costedUnits: 0,
+          costSum: 0,
+          lastOrderAt: null,
+        };
+        buyers.set(customerId, buyerEntry);
+      }
+      buyerEntry.orders += 1;
+      buyerEntry.revenue += receiptTotal;
+      if (soldAt && (!buyerEntry.lastOrderAt || soldAt > buyerEntry.lastOrderAt)) {
+        buyerEntry.lastOrderAt = soldAt;
+      }
+    }
+
+    for (const line of r.items || []) {
+      if (!line) continue;
+      const pid = String(line.productId ?? '').trim();
+      let product = pid ? byId.get(pid) : undefined;
+      if (!product) {
+        product = byName.get(String(line.name ?? '').trim().toLowerCase());
+      }
+
+      const qty = num(line.quantity);
+      const mult = normalizeMultiplier(line.multiplier);
+      const baseUnits = resolveBaseUnitsSold(line);
+      const linePrice = num(line.price);
+      const lineRev = linePrice * qty;
+      const cost = unitCost(line, product);
+
+      tierAcc.lineRevenue += lineRev;
+      tierAcc.baseUnits += baseUnits;
+      if (cost !== null) {
+        tierAcc.costedUnits += baseUnits;
+        tierAcc.costSum += cost * qty;
+      }
+
+      // Wholesale discount tradeoff relative to official Retail price
+      const lineIsWs = line.priceTier === 'wholesale' || isWsReceipt;
+      if (lineIsWs && product) {
+        const retailUnitPrice = resolveCatalogUnitPrice(product, line.unit, mult, 'retail');
+        if (retailUnitPrice > linePrice) {
+          wholesaleDiscountValue += (retailUnitPrice - linePrice) * qty;
+        }
+      }
+
+      // Loose (single unit) vs Pack/Carton (multiplier > 1)
+      const pAcc = mult > 1 ? bulkAcc : looseAcc;
+      pAcc.lines += 1;
+      pAcc.baseUnits += baseUnits;
+      pAcc.revenue += lineRev;
+      if (cost !== null) {
+        pAcc.costedUnits += baseUnits;
+        pAcc.costSum += cost * qty;
+      }
+
+      if (buyerEntry) {
+        buyerEntry.lineRevenue += lineRev;
+        buyerEntry.baseUnits += baseUnits;
+        if (cost !== null) {
+          buyerEntry.costedUnits += baseUnits;
+          buyerEntry.costSum += cost * qty;
+        }
+      }
+    }
+  }
+
+  const totalReceiptRev = retailAcc.revenue + wholesaleAcc.revenue;
+  const totalBaseUnits = retailAcc.baseUnits + wholesaleAcc.baseUnits;
+
+  const finalizeBucket = (acc: BucketAcc): TierBucketStat => {
+    const costCoverage = acc.baseUnits > 0 ? acc.costedUnits / acc.baseUnits : 0;
+    const costKnown = acc.baseUnits > 0 && costCoverage >= FULL_COVERAGE;
+    const cost = costKnown ? acc.costSum : null;
+    const profit = costKnown ? acc.lineRevenue - acc.costSum : null;
+    const marginPct = costKnown && acc.lineRevenue > 0 && profit !== null ? (profit / acc.lineRevenue) * 100 : null;
+    return {
+      sales: acc.sales,
+      revenue: acc.revenue,
+      revenueShare: totalReceiptRev > 0 ? acc.revenue / totalReceiptRev : 0,
+      lineRevenue: acc.lineRevenue,
+      baseUnits: acc.baseUnits,
+      baseUnitsShare: totalBaseUnits > 0 ? acc.baseUnits / totalBaseUnits : 0,
+      avgOrderValue: acc.sales > 0 ? acc.revenue / acc.sales : 0,
+      cost,
+      profit,
+      marginPct,
+      costKnown,
+      costCoverage,
+    };
+  };
+
+  const totalPackUnits = looseAcc.baseUnits + bulkAcc.baseUnits;
+  const totalPackRev = looseAcc.revenue + bulkAcc.revenue;
+  const finalizePack = (acc: PackAcc): PackagingBucketStat => {
+    const coverage = acc.baseUnits > 0 ? acc.costedUnits / acc.baseUnits : 0;
+    const costKnown = acc.baseUnits > 0 && coverage >= FULL_COVERAGE;
+    const marginPct =
+      costKnown && acc.revenue > 0 ? ((acc.revenue - acc.costSum) / acc.revenue) * 100 : null;
+    return {
+      lines: acc.lines,
+      baseUnits: acc.baseUnits,
+      baseUnitsShare: totalPackUnits > 0 ? acc.baseUnits / totalPackUnits : 0,
+      revenue: acc.revenue,
+      revenueShare: totalPackRev > 0 ? acc.revenue / totalPackRev : 0,
+      marginPct,
+    };
+  };
+
+  const nowMs = now.getTime();
+  const topBuyers: WholesaleBuyerStat[] = Array.from(buyers.values())
+    .map((b) => {
+      const cov = b.baseUnits > 0 ? b.costedUnits / b.baseUnits : 0;
+      const costKnown = b.baseUnits > 0 && cov >= FULL_COVERAGE;
+      const daysSinceLastOrder = b.lastOrderAt
+        ? Math.max(0, Math.floor((nowMs - b.lastOrderAt.getTime()) / (24 * 60 * 60 * 1000)))
+        : null;
+      return {
+        customerId: b.customerId,
+        name: b.name,
+        orders: b.orders,
+        revenue: b.revenue,
+        profit: costKnown ? b.lineRevenue - b.costSum : null,
+        avgOrder: b.orders > 0 ? b.revenue / b.orders : 0,
+        lastOrderAt: b.lastOrderAt,
+        daysSinceLastOrder,
+      };
+    })
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 6);
+
+  // Cashier Wholesale Watch — peer median excludes the subject (Law 4).
+  const rawStaff = Array.from(staffMap.values()).map((s) => ({
+    ...s,
+    wholesaleSharePct: s.totalSales > 0 ? (s.wholesaleSales / s.totalSales) * 100 : 0,
+  }));
+
+  const staffWholesale: StaffWholesaleStat[] = rawStaff
+    .filter((s) => s.wholesaleSales > 0)
+    .map((s) => {
+      const peerShares = rawStaff
+        .filter((other) => other !== s && other.userId !== null && other.totalSales >= 3)
+        .map((other) => other.wholesaleSharePct);
+      const peerMedianWholesalePct = median(peerShares);
+      // Flag only when a cashier logs >= 3 unnamed walk-in Cash Wholesale sales
+      // AND stands meaningfully above colleagues (or >= 60% when sole cashier).
+      const abovePeers =
+        peerMedianWholesalePct !== null
+          ? s.wholesaleSharePct >= peerMedianWholesalePct + 25
+          : s.wholesaleSharePct >= 60;
+      const flagged = s.unnamedCashWholesaleSales >= 3 && abovePeers;
+
+      return {
+        userId: s.userId,
+        name: s.name,
+        role: s.role,
+        totalSales: s.totalSales,
+        wholesaleSales: s.wholesaleSales,
+        wholesaleSharePct: s.wholesaleSharePct,
+        wholesaleRevenue: s.wholesaleRevenue,
+        unnamedCashWholesaleSales: s.unnamedCashWholesaleSales,
+        unnamedCashWholesaleRevenue: s.unnamedCashWholesaleRevenue,
+        peerMedianWholesalePct,
+        flagged,
+      };
+    })
+    .sort((a, b) => {
+      if (a.flagged !== b.flagged) return a.flagged ? -1 : 1;
+      return b.wholesaleRevenue - a.wholesaleRevenue;
+    });
+
+  return {
+    totalReceipts: list.length,
+    retail: finalizeBucket(retailAcc),
+    wholesale: finalizeBucket(wholesaleAcc),
+    wholesaleDiscountValue,
+    packaging: {
+      loose: finalizePack(looseAcc),
+      bulk: finalizePack(bulkAcc),
+    },
+    topBuyers,
+    totalWholesaleBuyers: buyers.size,
+    walkInWholesaleSales,
+    walkInWholesaleRevenue,
+    staffWholesale,
+  };
 }

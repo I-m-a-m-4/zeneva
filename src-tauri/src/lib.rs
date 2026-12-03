@@ -313,7 +313,15 @@ pub fn run() {
         standalone_install_status,
         launch_standalone_app,
         win_grid::list_desktop_windows,
-        win_grid::read_desktop_grid
+        win_grid::read_desktop_grid,
+        win_grid::read_desktop_snapshot,
+        win_grid::get_cursor_position,
+        win_grid::supervised_scroll_page,
+        win_grid::poll_watched_process,
+        win_grid::start_shadow_daemon,
+        win_grid::stop_shadow_daemon,
+        win_grid::drain_shadow_buffer,
+        win_grid::clear_shadow_spool
     ])
     .plugin(tauri_plugin_sql::Builder::default().build())
     .plugin(tauri_plugin_fs::init())
@@ -502,6 +510,22 @@ pub fn run() {
   }
 
   builder
+    .on_window_event(|window, event| {
+        #[cfg(desktop)]
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            use tauri::{Emitter, Manager};
+            // Only keep Zeneva alive in the system tray when 48-Hour Shadow Watch is actively
+            // running — otherwise clicking X closes Zeneva normally as existing users expect.
+            if window.label() == "main"
+                && stress_test_lab::production_install_actions_allowed(&window.app_handle().config().identifier)
+                && win_grid::is_shadow_daemon_active()
+            {
+                api.prevent_close();
+                let _ = window.hide();
+                let _ = window.app_handle().emit("zeneva://shadow-hidden-to-tray", ());
+            }
+        }
+    })
     .setup(|app| {
         println!("Zeneva: Entering setup...");
 

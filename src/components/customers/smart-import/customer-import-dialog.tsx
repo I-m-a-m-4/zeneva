@@ -33,6 +33,7 @@ import {
 } from './input-panels';
 import { CustomerMappingReview, CustomerReviewStep } from './review';
 import { ExcelUploadGuidePanel } from '@/components/shared/excel-upload-guide-panel';
+import { DesktopPanel } from '@/components/inventory/smart-import/input-panels';
 
 export default function CustomerImportDialog({
   isOpen,
@@ -180,6 +181,14 @@ export default function CustomerImportDialog({
                 onSubmit={importer.loadImage}
                 creditsLeft={importer.creditsLeft}
                 initialFile={handoff}
+              />
+            )}
+
+            {importer.bookLoaded && stage === 'pick' && picked === 'desktop' && (
+              <DesktopPanel
+                entityKind="customers"
+                busy={importer.busy}
+                onDone={importer.loadCaptured}
               />
             )}
 

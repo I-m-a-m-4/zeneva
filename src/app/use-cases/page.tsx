@@ -91,14 +91,23 @@ const USE_CASES: UseCase[] = [
     title: 'Pharmacies & Health Stores',
     sector: 'Health & Beauty',
     icon: Pill,
-    pain: 'Expiry is a compliance matter, not a nuisance, and every price change needs to be attributable.',
+    pain: 'Sachets, packs and cartons come out of one stock pool, FX shifts prices weekly, and NAFDAC recalls and expiries are a compliance matter.',
     solves: [
-      { label: 'Expiry tracking', detail: 'Products carry an expiry date, so short-dated stock surfaces while it can still be moved or returned.' },
-      { label: 'Audit log', detail: 'Every change is recorded with who made it and when. Nothing is edited anonymously.' },
-      { label: 'Locked-down pricing', detail: 'Override Prices and Apply Discounts are separate permissions you can withhold from counter staff.' },
+      {
+        label: 'Sachet, Pack & Carton UoM + Retail/Wholesale',
+        detail: 'Sell single sachets, full packs, or cartons from one live stock count, flip the till between Retail and Wholesale in 1 click, and track Retail vs. Wholesale margins automatically.',
+      },
+      {
+        label: 'NAFDAC safety scanner & expiry tracking',
+        detail: 'Sweep active inventory against live NAFDAC public recalls and counterfeit alerts inside Zen AI, while short-dated batches surface before they turn into waste.',
+      },
+      {
+        label: '1-click drug auto-fill, alternatives & market pricing',
+        detail: 'Auto-fill manufacturer, dosage, pack size, and packaging photo from a drug name or barcode, find in-stock generic equivalents at the counter, and benchmark against live pharmacy prices.',
+      },
     ],
-    offline: 'Dispensing and receipt printing continue; the log syncs in order once you reconnect.',
-    keywords: ['pharmacy', 'chemist', 'drugs', 'medication', 'health', 'clinic'],
+    offline: 'Dispensing, pack deductions and receipt printing continue offline; audit logs sync in order once you reconnect.',
+    keywords: ['pharmacy', 'chemist', 'drugs', 'medication', 'health', 'clinic', 'nafdac', 'sachet', 'pack', 'carton', 'dosage', 'generic', 'recall', 'wholesale'],
   },
   {
     slug: 'fashion',
@@ -147,14 +156,23 @@ const USE_CASES: UseCase[] = [
     title: 'Wholesale & Distribution',
     sector: 'Retail & E-commerce',
     icon: Truck,
-    pain: 'Everybody pays later. Money is owed to you and by you, and both sides need to be visible at once.',
+    pain: 'Retail and bulk buyers pay different tiers, cartons and loose units mix on every order, and credit runs both ways.',
     solves: [
-      { label: 'Customer invoice ledger', detail: 'Track what each buyer still owes, separately from completed receipts.' },
-      { label: 'Supplier debts', detail: 'Inventory > Debts records what you owe upstream, so cash planning uses both directions.' },
-      { label: 'Bulk price updates', detail: 'Export the catalogue, reprice in a spreadsheet, import it back.' },
+      {
+        label: '1-click Retail ↔ Wholesale POS & margin reports',
+        detail: 'Opt in from Settings to price single units, packs, and cartons across Retail and Wholesale tiers, auto-switch tagged wholesale buyers, and compare Retail vs. Wholesale profit in Reports.',
+      },
+      {
+        label: 'Live market price check & distributor discovery',
+        detail: 'Benchmark your Retail and Wholesale rates against live market listings in Zen AI, and discover verified regional distributors right inside the Reorder Invoice modal.',
+      },
+      {
+        label: 'Customer invoices & supplier debt ledgers',
+        detail: 'Track unpaid buyer balances and upstream supplier debts side by side, plus cashier wholesale-watch audits to stop unauthorized cash discounting.',
+      },
     ],
-    offline: 'Order taking and invoice creation do not need a connection.',
-    keywords: ['wholesale', 'distribution', 'bulk', 'supplier', 'trade', 'depot', 'b2b'],
+    offline: 'Order taking, pack deductions and invoice creation work cleanly with no connection.',
+    keywords: ['wholesale', 'distribution', 'bulk', 'supplier', 'distributor', 'trade', 'depot', 'b2b', 'carton', 'pack'],
   },
   {
     slug: 'furniture',
@@ -218,7 +236,7 @@ const USE_CASES: UseCase[] = [
 const UNIVERSAL: { icon: IconType; title: string; detail: string }[] = [
   { icon: WifiOff, title: 'Offline-first register', detail: 'Sales queue locally in order and upload when the connection returns. The till never waits for the internet.' },
   { icon: Boxes, title: 'One write path', detail: 'Every sale, stock change and customer edit goes through the same queue, which is why offline survival and branch attribution are consistent.' },
-  { icon: Zap, title: 'Zen AI over your own data', detail: '41 typed tools covering sales velocity, margins, replenishment and slow stock. It proposes; you approve.' },
+  { icon: Zap, title: 'Zen AI over your own data', detail: '58 typed tools covering sales velocity, live market price benchmarking, product recall & safety scans, in-stock alternative lookup, wholesale supplier discovery, and replenishment. It proposes; you approve.' },
   { icon: ShieldCheck, title: 'Roles and granular permissions', detail: 'Three roles plus eight individual permissions, re-verified server-side rather than hidden in the UI.' },
   { icon: CheckCircle2, title: 'Audit log', detail: 'Every change, by whom, when.' },
   { icon: Star, title: 'Receipts and invoices', detail: 'Print to a thermal printer, export a PDF, email a digital copy, or track an unpaid balance in the ledger.' },

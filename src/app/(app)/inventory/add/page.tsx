@@ -9,6 +9,7 @@ import * as z from "zod";
 import {
   ChevronLeft,
   Search,
+  Sparkles,
   Upload,
   CalendarIcon,
   QrCode,
@@ -41,6 +42,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { useFirestore } from '@/firebase';
 import { addDoc, collection, serverTimestamp, doc, updateDoc } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
+import { apiBase } from '@/lib/platform';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, ChevronDown } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -57,6 +60,12 @@ import { format } from 'date-fns';
 import { BarcodeScanner } from '@/components/inventory/barcode-scanner';
 import { useI18n } from '@/context/i18n-context';
 import { getIndustryConfig } from '@/lib/industry';
+import {
+  normalizeMultiplier,
+  resolveVariantUomConversions,
+  sanitizeOptionalUomPrice,
+  sanitizeUomConversions,
+} from '@/lib/uom';
 
 import { Combobox } from '@/components/ui/combobox';
 import { UpgradeOverlay } from '@/components/shared/upgrade-overlay';
@@ -71,6 +80,10 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
   name: z.string().min(3, t('inventory.valNameMin')),
   description: z.string().optional(),
   price: z.coerce.number().min(0.01, t('inventory.valPriceRequired')),
+  wholesalePrice: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+    z.coerce.number().min(0, t('inventory.valPriceRequired')).optional()
+  ),
   costPrice: z.coerce.number().optional(),
   stock: z.coerce.number().int(t('inventory.valStockWhole')).optional(),
   sku: z.string().optional(),
@@ -86,7 +99,15 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
   uomConversions: z.array(z.object({
     unitName: z.string().min(1, t('inventory.valUnitNameRequired')),
     multiplier: z.coerce.number().min(1, t('inventory.valMultiplierMin')),
-    price: z.coerce.number().optional()
+    price: z.preprocess(
+      (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+      z.coerce.number().min(0, t('inventory.valPriceRequired')).optional()
+    ),
+    wholesalePrice: z.preprocess(
+      (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+      z.coerce.number().min(0, t('inventory.valPriceRequired')).optional()
+    ),
+    barcode: z.string().optional(),
   })).optional(),
   components: z.array(z.object({
     productId: z.string().min(1, t('inventory.valProductRequired')),
@@ -104,9 +125,11 @@ export default function AddProductPage() {
   const productSchema = React.useMemo(() => makeProductSchema(t), [t]);
   const { business, products, currentUserProfile, isLoading, addToQueue, addProductWithImage } = usePOS();
   const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
+  const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
   const industryConfig = React.useMemo(() => getIndustryConfig(business?.settings?.industry), [business?.settings?.industry]);
   const firestore = useFirestore();
   const [isSaving, setIsSaving] = React.useState(false);
+  const [isAutoFilling, setIsAutoFilling] = React.useState(false);
   const isSubmitting = React.useRef(false);
   const [imageFile, setImageFile] = React.useState<File | null>(null);
   const [imagePreview, setImagePreview] = React.useState<string | null>(null);
@@ -422,9 +445,13 @@ export default function AddProductPage() {
         : [];
       
       const { serialNumbersInput: _, ...pureValues } = values;
+      const cleanUoms = sanitizeUomConversions(pureValues.uomConversions);
+      const cleanWholesalePrice = sanitizeOptionalUomPrice(pureValues.wholesalePrice);
 
       const dataToSave = {
         ...pureValues,
+        wholesalePrice: cleanWholesalePrice,
+        uomConversions: cleanUoms.length > 0 ? cleanUoms : undefined,
         id: newProductId,
         businessId: userProfile.businessId,
         isSerializable: rawSerials.length > 0 || !!values.isSerializable || !!industryConfig.hasSerialNumbers,
@@ -447,8 +474,17 @@ export default function AddProductPage() {
         // Child Variants
         variantMatrix.forEach(variant => {
           const childId = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString() + Math.random();
+          const variantUoms = resolveVariantUomConversions(
+            Number(cleanData.price) || 0,
+            Number(variant.price) || 0,
+            cleanUoms,
+          );
+          const { uomConversions: _parentUoms, wholesalePrice: _parentWs, ...childBaseData } = cleanData as any;
+          const sameAsParentPrice = Math.abs((Number(cleanData.price) || 0) - (Number(variant.price) || 0)) < 0.001;
           const childData = {
-            ...cleanData,
+            ...childBaseData,
+            ...(sameAsParentPrice && cleanWholesalePrice !== undefined ? { wholesalePrice: cleanWholesalePrice } : {}),
+            ...(variantUoms && variantUoms.length > 0 ? { uomConversions: variantUoms } : {}),
             id: childId,
             type: 'single', // child is effectively a single item
             parentId: newProductId,
@@ -498,6 +534,110 @@ export default function AddProductPage() {
     }
   };
 
+  const handleAutoFillFromWeb = React.useCallback(async () => {
+    const rawName = (form.getValues('name') || '').trim();
+    const rawSku = (form.getValues('sku') || '').trim();
+    const lookupQuery = rawName || rawSku;
+    if (lookupQuery.length < 2) {
+      toast({
+        variant: 'destructive',
+        title: t('inventory.autoFillNeedNameTitle'),
+        description: t('inventory.autoFillNeedNameBody'),
+      });
+      return;
+    }
+
+    setIsAutoFilling(true);
+    try {
+      const token = await getAuth().currentUser?.getIdToken();
+      if (!token) {
+        throw new Error(t('inventory.autoFillAuthError'));
+      }
+
+      const res = await fetch(`${apiBase()}/api/ai/product-autofill`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          query: lookupQuery,
+          barcode: rawSku || undefined,
+          industry: business?.settings?.industry,
+          availableCategories: business?.settings?.productCategories || [],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.spec) {
+        throw new Error(data?.error || t('inventory.autoFillFailedBody'));
+      }
+
+      const spec = data.spec;
+      const filled: string[] = [];
+
+      if (!rawName && spec.canonicalName) {
+        form.setValue('name', spec.canonicalName, { shouldDirty: true });
+        filled.push(t('common.name'));
+      }
+      if (!form.getValues('description') && spec.description) {
+        form.setValue('description', spec.description, { shouldDirty: true });
+        filled.push(t('common.description'));
+      }
+      if (!(form.getValues as any)('manufacturer') && spec.manufacturer) {
+        (form.setValue as any)('manufacturer', spec.manufacturer, { shouldDirty: true });
+        filled.push(spec.manufacturer);
+      }
+      if (!(form.getValues as any)('dosage') && spec.dosage) {
+        (form.setValue as any)('dosage', spec.dosage, { shouldDirty: true });
+        filled.push(spec.dosage);
+      }
+      if (!(form.getValues as any)('brand') && spec.brand) {
+        (form.setValue as any)('brand', spec.brand, { shouldDirty: true });
+      }
+      if (!form.getValues('category') && spec.category) {
+        form.setValue('category', spec.category, { shouldDirty: true });
+        filled.push(spec.category);
+      }
+      const currentBase = (form.getValues('baseUnit') || '').trim();
+      if ((!currentBase || currentBase.toLowerCase() === 'piece') && spec.baseUnit) {
+        form.setValue('baseUnit', spec.baseUnit, { shouldDirty: true });
+        filled.push(spec.baseUnit);
+      }
+      const currentUoms = form.getValues('uomConversions') || [];
+      if (currentUoms.length === 0 && spec.suggestedUom?.unitName && spec.suggestedUom?.multiplier >= 2) {
+        appendUom({
+          unitName: spec.suggestedUom.unitName,
+          multiplier: spec.suggestedUom.multiplier,
+          price: undefined,
+          wholesalePrice: undefined,
+          barcode: '',
+        });
+        filled.push(`1 ${spec.suggestedUom.unitName} = ${spec.suggestedUom.multiplier}`);
+      }
+      if (!imagePreview && spec.imageUrl) {
+        setImagePreview(spec.imageUrl);
+        filled.push(t('inventory.productImage'));
+      }
+
+      toast({
+        variant: 'success',
+        title: t('inventory.autoFillSuccessTitle'),
+        description:
+          filled.length > 0
+            ? t('inventory.autoFillSuccessBody', { fields: filled.join(', ') })
+            : t('inventory.autoFillNoNewFields'),
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: t('inventory.autoFillFailedTitle'),
+        description: err?.message || t('inventory.autoFillFailedBody'),
+      });
+    } finally {
+      setIsAutoFilling(false);
+    }
+  }, [form, business?.settings?.industry, business?.settings?.productCategories, imagePreview, appendUom, toast, t]);
+
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="grid flex-1 auto-rows-max gap-4 w-full max-w-full px-1.5 sm:px-0 overflow-x-hidden">
@@ -545,11 +685,28 @@ export default function AddProductPage() {
                       <FormItem>
                         <div className="flex items-center justify-between gap-2">
                           <FormLabel>{t('common.name')}</FormLabel>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap justify-end">
                             {imagePreview && (
                               <div className="relative w-7 h-7 rounded-md overflow-hidden border border-border shadow-2xs shrink-0">
                                 <Image src={imagePreview} alt="Preview" fill className="object-cover" />
                               </div>
+                            )}
+                            {categoryType === 'product' && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={isReadOnly || isAutoFilling}
+                                onClick={handleAutoFillFromWeb}
+                                className="h-7 text-xs gap-1.5 bg-orange-50/80 dark:bg-orange-950/40 text-primary border-orange-200 dark:border-orange-500/30 hover:bg-orange-100/80 dark:hover:bg-orange-950/70 hover:text-primary transition-all font-semibold cursor-pointer"
+                              >
+                                {isAutoFilling ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Sparkles className="h-3.5 w-3.5" />
+                                )}
+                                <span>{isAutoFilling ? t('inventory.autoFilling') : t('inventory.autoFillWeb')}</span>
+                              </Button>
                             )}
                             <UnsplashImagePicker
                               onImageSelect={(url, file) => {
@@ -666,7 +823,7 @@ export default function AddProductPage() {
                           </Tooltip>
                         </TooltipProvider>
                       </FormLabel>
-                      <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 12 })}>
+                      <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" })}>
                         <Plus className="h-4 w-4 mr-2" /> {t('inventory.addUom')}
                       </Button>
                     </div>
@@ -690,8 +847,22 @@ export default function AddProductPage() {
                       />
                     </div>
 
-                    {uomFields.map((field, index) => (
-                      <div key={field.id} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end p-3 border rounded-lg bg-muted/30">
+                    {uomFields.map((field, index) => {
+                      const watchedBaseUnit = form.watch('baseUnit') || 'base unit';
+                      const watchedBasePrice = Number(form.watch('price')) || 0;
+                      const watchedBaseWs = sanitizeOptionalUomPrice(form.watch('wholesalePrice'));
+                      const watchedUnitName = form.watch(`uomConversions.${index}.unitName`) || 'pack';
+                      const watchedMult = normalizeMultiplier(form.watch(`uomConversions.${index}.multiplier`));
+                      const watchedPackRetail = sanitizeOptionalUomPrice(form.watch(`uomConversions.${index}.price`));
+                      const watchedPackWs = sanitizeOptionalUomPrice(form.watch(`uomConversions.${index}.wholesalePrice`));
+                      const autoPrice = watchedBasePrice * watchedMult;
+                      const autoWsPrice = watchedBaseWs !== undefined ? watchedBaseWs * watchedMult : 0;
+                      const effectiveRetailPack = watchedPackRetail ?? autoPrice;
+                      const effectiveWsPack = watchedPackWs ?? (autoWsPrice > 0 ? autoWsPrice : undefined);
+                      const currSym = business?.settings?.currency || '₦';
+
+                      return (
+                      <div key={field.id} className={cn("grid grid-cols-1 sm:grid-cols-2 gap-3 items-start p-3 border rounded-lg bg-muted/30", isWholesaleEnabled ? "lg:grid-cols-5" : "lg:grid-cols-4")}>
                         <FormField
                           control={form.control}
                           name={`uomConversions.${index}.unitName`}
@@ -700,9 +871,9 @@ export default function AddProductPage() {
                               <FormLabel className="text-xs">{t('inventory.unitName')}</FormLabel>
                               <FormControl><Input placeholder={t('inventory.unitNamePlaceholder')} {...field} /></FormControl>
                               <FormMessage />
-                            <FormDescription className="text-[11px] text-muted-foreground">
-                              {t('inventory.baseUnitHint')}
-                            </FormDescription>
+                              <FormDescription className="text-[11px] text-muted-foreground">
+                                {t('inventory.uomUnitNameHint')}
+                              </FormDescription>
                             </FormItem>
                           )}
                         />
@@ -712,33 +883,107 @@ export default function AddProductPage() {
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel className="text-xs">{t('inventory.uomMultiplier')}</FormLabel>
-                              <FormControl><Input type="number" {...field} /></FormControl>
+                              <FormControl><Input type="number" min={1} {...field} /></FormControl>
                               <FormMessage />
-                            <FormDescription className="text-[11px] text-muted-foreground">
-                              {t('inventory.baseUnitHint')}
-                            </FormDescription>
+                              <FormDescription className="text-[11px] text-muted-foreground">
+                                {t('inventory.uomMultiplierHint', { baseUnit: watchedBaseUnit, unitName: watchedUnitName })}
+                              </FormDescription>
                             </FormItem>
                           )}
                         />
-                        <div className="flex gap-2">
+                        <FormField
+                          control={form.control}
+                          name={`uomConversions.${index}.price`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="text-xs">{t('inventory.priceOptional')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  step="0.01"
+                                  placeholder={autoPrice > 0 ? `${autoPrice}` : t('inventory.priceOverride')}
+                                  {...field}
+                                  value={field.value ?? ''}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                              <FormDescription className="text-[11px] text-muted-foreground">
+                                {autoPrice > 0
+                                  ? t('inventory.uomPriceAutoHint', { price: `${currSym}${autoPrice.toLocaleString()}` })
+                                  : t('inventory.uomPriceOptionalHint')}
+                              </FormDescription>
+                            </FormItem>
+                          )}
+                        />
+                        {isWholesaleEnabled && (
                           <FormField
                             control={form.control}
-                            name={`uomConversions.${index}.price`}
+                            name={`uomConversions.${index}.wholesalePrice`}
                             render={({ field }) => (
-                              <FormItem className="flex-1">
-                                <FormLabel className="text-xs">{t('inventory.priceOptional')}</FormLabel>
-                                <FormControl><Input type="number" placeholder={t('inventory.priceOverride')} {...field} /></FormControl>
+                              <FormItem>
+                                <FormLabel className="text-xs">{t('inventory.wholesalePriceOptional')}</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    min={0}
+                                    step="0.01"
+                                    placeholder={autoWsPrice > 0 ? `${autoWsPrice}` : t('inventory.wholesalePricePlaceholder')}
+                                    {...field}
+                                    value={field.value ?? ''}
+                                  />
+                                </FormControl>
                                 <FormMessage />
-                            <FormDescription className="text-[11px] text-muted-foreground">
-                              {t('inventory.baseUnitHint')}
-                            </FormDescription>
+                                <FormDescription className="text-[11px] text-muted-foreground">
+                                  {autoWsPrice > 0
+                                    ? t('inventory.uomPriceAutoHint', { price: `${currSym}${autoWsPrice.toLocaleString()}` })
+                                    : t('inventory.uomWholesaleHint')}
+                                </FormDescription>
                               </FormItem>
                             )}
                           />
-                          <Button type="button" variant="ghost" size="icon" onClick={() => removeUom(index)} className="text-destructive"><Trash className="h-4 w-4" /></Button>
+                        )}
+                        <div className="flex gap-2 items-start">
+                          <FormField
+                            control={form.control}
+                            name={`uomConversions.${index}.barcode`}
+                            render={({ field }) => (
+                              <FormItem className="flex-1">
+                                <FormLabel className="text-xs">{t('inventory.uomBarcodeLabel')}</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder={t('inventory.uomBarcodePlaceholder')}
+                                    {...field}
+                                    value={field.value ?? ''}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                                <FormDescription className="text-[11px] text-muted-foreground">
+                                  {t('inventory.uomBarcodeHint', { unitName: watchedUnitName })}
+                                </FormDescription>
+                              </FormItem>
+                            )}
+                          />
+                          <Button type="button" variant="ghost" size="icon" onClick={() => removeUom(index)} className="text-destructive mt-6 shrink-0"><Trash className="h-4 w-4" /></Button>
+                        </div>
+                        <div className={cn("sm:col-span-2 pt-2 border-t border-border/50 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground", isWholesaleEnabled ? "lg:col-span-5" : "lg:col-span-4")}>
+                          <span className="font-semibold text-foreground">
+                            1 {watchedUnitName} = {watchedMult} {watchedBaseUnit}
+                          </span>
+                          {effectiveRetailPack > 0 && (
+                            <span>
+                              {isWholesaleEnabled ? t('pos.retailMode') : t('common.price')}: <strong className="text-foreground">{currSym}{effectiveRetailPack.toLocaleString()}</strong> ({currSym}{(Math.round((effectiveRetailPack / watchedMult) * 100) / 100).toLocaleString()}/{watchedBaseUnit})
+                            </span>
+                          )}
+                          {isWholesaleEnabled && effectiveWsPack !== undefined && effectiveWsPack > 0 && (
+                            <span>
+                              {t('pos.wholesaleMode')}: <strong className="text-primary">{currSym}{effectiveWsPack.toLocaleString()}</strong> ({currSym}{(Math.round((effectiveWsPack / watchedMult) * 100) / 100).toLocaleString()}/{watchedBaseUnit})
+                            </span>
+                          )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                     {productType === 'variant' && (
@@ -987,9 +1232,6 @@ export default function AddProductPage() {
                                 Enter initial stock quantity.
                             </FormDescription>
                             <FormMessage />
-                            <FormDescription className="text-[11px] text-muted-foreground">
-                              {t('inventory.baseUnitHint')}
-                            </FormDescription>
                           </FormItem>
                         )
                       }}
@@ -1000,7 +1242,7 @@ export default function AddProductPage() {
                     name="price"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>{t('common.price')}</FormLabel>
+                        <FormLabel>{isWholesaleEnabled ? t('inventory.retailPrice') : t('common.price')}</FormLabel>
                         <FormControl>
                           <Input type="number" step="0.01" placeholder="349.99" {...field} value={field.value ?? ''} />
                         </FormControl>
@@ -1008,6 +1250,36 @@ export default function AddProductPage() {
                       </FormItem>
                     )}
                   />
+                  {isWholesaleEnabled && (
+                    <FormField
+                      control={form.control}
+                      name="wholesalePrice"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="flex items-center gap-1.5">
+                            {t('inventory.wholesalePriceOptional')}
+                            <TooltipProvider>
+                              <Tooltip delayDuration={300}>
+                                <TooltipTrigger asChild>
+                                  <Info className="h-4 w-4 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-[250px]">
+                                  <p>{t('inventory.wholesalePriceTooltip')}</p>
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          </FormLabel>
+                          <FormControl>
+                            <Input type="number" step="0.01" min={0} placeholder={t('inventory.wholesalePricePlaceholder')} {...field} value={field.value ?? ''} />
+                          </FormControl>
+                          <FormDescription className="text-[11px] text-muted-foreground">
+                            {t('inventory.wholesalePriceHint')}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                   <FormField
                     control={form.control}
                     name="costPrice"

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
     WifiOff,
     CreditCard,
@@ -10,7 +11,9 @@ import {
     Copy,
     Check,
     Sparkles,
+    ArrowUpRight,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
     Card,
     CardContent,
@@ -255,9 +258,17 @@ export default function PlatformProofCards({
                                 Live-computed traction highlights from {totalSalesText} verified sales across {stats.revenueGeneratingBusinessesCount} active stores.
                             </CardDescription>
                         </div>
-                        <Badge variant="outline" className="w-fit font-mono text-xs text-muted-foreground">
-                            Live Telemetry
-                        </Badge>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <Badge variant="outline" className="w-fit font-mono text-xs text-muted-foreground">
+                                Live Telemetry
+                            </Badge>
+                            <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
+                                <Link href="/admin-imamshaffy/proof">
+                                    Open Proof Studio
+                                    <ArrowUpRight className="h-3.5 w-3.5" />
+                                </Link>
+                            </Button>
+                        </div>
                     </div>
                 </CardHeader>
 

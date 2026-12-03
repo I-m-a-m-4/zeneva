@@ -21,6 +21,7 @@ import type { Receipt, BusinessInstance } from "@/types";
 import { usePOS } from "@/context/pos-context";
 import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
+import { exportDocumentToPdf } from "@/lib/document-pdf";
 import { safeToDate } from "@/lib/utils";
 import Link from 'next/link';
 import NProgress from 'nprogress';
@@ -62,6 +63,7 @@ function ReceiptContent() {
   const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
   const [isVoiding, setIsVoiding] = React.useState(false);
   const [hasVoided, setHasVoided] = React.useState(false);
+  const [isDownloading, setIsDownloading] = React.useState(false);
 
   React.useEffect(() => {
       setMounted(true);
@@ -104,47 +106,30 @@ function ReceiptContent() {
   };
 
   const handleDownload = async () => {
-    if (receiptContentRef.current) {
-      toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
+    if (!receiptContentRef.current || isDownloading) return;
+    setIsDownloading(true);
+    toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
 
-      const scroller = receiptScrollerRef.current;
-      const prevCss = scroller ? scroller.style.cssText : null;
-      if (scroller) {
-        // Unclip the scroll wrapper so the capture spans the whole
-        // document, not just the slice visible in the preview.
-        scroller.style.maxHeight = 'none';
-        scroller.style.overflow = 'visible';
-      }
-      try {
-        // Dynamic imports to prevent SSR/Build errors
-        const html2canvas = (await import('html2canvas')).default;
-        const { jsPDF } = await import('jspdf');
-        const canvas = await html2canvas(receiptContentRef.current, {
-          scale: 2,
-          useCORS: true,
-          logging: false,
-          backgroundColor: '#ffffff'
-        });
-        const imgData = canvas.toDataURL('image/png');
-        const pdf = new jsPDF({
-          orientation: 'p',
-          unit: 'px',
-          format: [canvas.width, canvas.height]
-        });
-        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
-        const filename = isInvoice ? `invoice-${receipt.id.substring(0, 8)}.pdf` : `receipt-${receipt.id.substring(0, 8)}.pdf`;
-        pdf.save(filename);
-        toast({ title: "Download Started", description: `${isInvoice ? 'Invoice' : 'Receipt'} has been generated.`, variant: 'success' });
-      } catch (err) {
-        console.error('Receipt PDF generation failed:', err);
-        toast({
-          title: "Download Failed",
-          description: "Could not generate the PDF right now. Please refresh or use Print.",
-          variant: 'destructive'
-        });
-      } finally {
-        if (scroller && prevCss !== null) scroller.style.cssText = prevCss;
-      }
+    try {
+      const filename = isInvoice
+        ? `invoice-${receipt.id.substring(0, 8)}.pdf`
+        : `receipt-${receipt.id.substring(0, 8)}.pdf`;
+      await exportDocumentToPdf({
+        element: receiptContentRef.current,
+        scroller: receiptScrollerRef.current,
+        filename,
+        mode: isInvoice ? 'invoice' : 'receipt',
+      });
+      toast({ title: "Download Started", description: `${isInvoice ? 'Invoice' : 'Receipt'} has been generated.`, variant: 'success' });
+    } catch (err) {
+      console.error('Receipt PDF generation failed:', err);
+      toast({
+        title: "Download Failed",
+        description: "Could not generate the PDF right now. Please refresh or use Print.",
+        variant: 'destructive'
+      });
+    } finally {
+      setIsDownloading(false);
     }
   };
 
@@ -370,8 +355,9 @@ function ReceiptContent() {
         <Button onClick={handlePrint} variant="outline">
           <Printer className="mr-2 h-4 w-4" /> Print
         </Button>
-        <Button onClick={handleDownload} variant="default">
-          <Download className="mr-2 h-4 w-4" /> Download PDF
+        <Button onClick={handleDownload} variant="default" disabled={isDownloading}>
+          {isDownloading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+          {isDownloading ? 'Generating...' : 'Download PDF'}
         </Button>
         <Button onClick={handleShare} variant="outline">
           <Share2 className="mr-2 h-4 w-4" /> Share

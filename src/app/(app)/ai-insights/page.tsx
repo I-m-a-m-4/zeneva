@@ -192,15 +192,6 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     }
   }, [urlSession, sessionId]);
 
-  // Current session & its messages
-  const currentSession = React.useMemo(() => {
-    return sessions.find((s) => s.id === sessionId);
-  }, [sessions, sessionId]);
-
-  const currentSessionMessages = React.useMemo(() => {
-    return (currentSession?.messages || []).map(normaliseMessage);
-  }, [currentSession]);
-
   // Filtered sessions by title and conversation message content
   const filteredSessions = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -208,8 +199,11 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     return sessions.filter((session) => {
       const title = (session.title || '').toLowerCase();
       if (title.includes(q)) return true;
-      if (Array.isArray(session.messages)) {
-        return session.messages.some((m: any) => textOf(m).toLowerCase().includes(q));
+      const msgs = Array.isArray(session.messages) && session.messages.length > 0
+        ? session.messages
+        : (Array.isArray(session.adminMessages) ? session.adminMessages : []);
+      if (msgs.length > 0) {
+        return msgs.some((m: any) => textOf(m).toLowerCase().includes(q));
       }
       return false;
     });
@@ -235,7 +229,10 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
 
   const [proposalStatuses, setProposalStatuses] = useState<Record<string, 'APPROVED' | 'REJECTED'>>({});
   const skipNextSyncRef = useRef(false);
-  const lastLoadedSessionIdRef = useRef<string | null>(null);
+  // A fresh session (no ?session= query param) is already owned locally — marking it
+  // loaded upfront ensures a server metadata write to `ai_sessions/{sessionId}` never
+  // triggers Firestore hydration over live streaming/completed tool parts.
+  const lastLoadedSessionIdRef = useRef<string | null>(searchParams.get('session') ? null : sessionId);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Auto rotate carousel every 6s
@@ -456,6 +453,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     const assistantMsgId = `zen-sheet-${Date.now()}`;
     const previewUrls = attachments.map((a) => a.previewUrl);
 
+    lastLoadedSessionIdRef.current = authRef.current.sessionId;
     // Append user message with text prompt and thumbnail gallery
     setMessages((prev) => [
       ...prev,
@@ -647,7 +645,6 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     stop,
   } = useChat({
     id: sessionId,
-    messages: currentSessionMessages,
     transport,
     onError: (err) => {
       console.error('Zen AI error:', err);
@@ -671,25 +668,33 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     },
   });
 
-  // Ensure messages populate when switching sessions or when Firestore sessions are loaded
-  useEffect(() => {
-    if (!sessionId) return;
-    const session = sessions.find((s) => s.id === sessionId);
-    if (session && lastLoadedSessionIdRef.current !== sessionId) {
-      lastLoadedSessionIdRef.current = sessionId;
-      skipNextSyncRef.current = true;
-      const loadedMsgs = (session.messages || []).map(normaliseMessage);
-      setMessages(loadedMsgs);
-    }
-  }, [sessionId, sessions, setMessages]);
-
   useEffect(() => {
     if (status === 'streaming') setCreditsExhausted(null);
   }, [status]);
 
   const isLoading = status === 'submitted' || status === 'streaming';
 
-  // Sync messages to Firestore
+  // Ensure messages populate when opening an existing saved session via URL (?session=...)
+  // without ever clobbering live in-memory messages (and their rich tool-output parts).
+  useEffect(() => {
+    if (!sessionId || isLoading) return;
+    if (messages.length > 0) {
+      lastLoadedSessionIdRef.current = sessionId;
+      return;
+    }
+    const session = sessions.find((s) => s.id === sessionId);
+    if (session && lastLoadedSessionIdRef.current !== sessionId) {
+      const rawMsgs = Array.isArray(session.messages) && session.messages.length > 0
+        ? session.messages
+        : (Array.isArray(session.adminMessages) ? session.adminMessages : []);
+      if (rawMsgs.length === 0) return;
+      lastLoadedSessionIdRef.current = sessionId;
+      skipNextSyncRef.current = true;
+      setMessages(rawMsgs.map(normaliseMessage));
+    }
+  }, [sessionId, sessions, isLoading, messages.length, setMessages]);
+
+  // Sync messages to Firestore (preserving full UI parts & tool outputs)
   useEffect(() => {
     if (!firestore || !businessId || !user || messages.length === 0) return;
     if (isLoading) return;
@@ -698,6 +703,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
       return;
     }
     try {
+      lastLoadedSessionIdRef.current = sessionId;
       const cleanMessages = JSON.parse(JSON.stringify(messages));
       const firstUser = cleanMessages.find((m: any) => m.role === 'user');
       const title = (textOf(firstUser).slice(0, 40) || 'New Chat').trim();
@@ -730,6 +736,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
       return;
     }
 
+    lastLoadedSessionIdRef.current = authRef.current.sessionId;
     setLastUserPrompt(trimmed);
     turnStartRef.current = Date.now();
     sendMessage({ text: trimmed });
@@ -911,7 +918,10 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     lastLoadedSessionIdRef.current = session.id;
     skipNextSyncRef.current = true;
     setSessionId(session.id);
-    const loadedMsgs = (session.messages || []).map(normaliseMessage);
+    const rawMsgs = Array.isArray(session.messages) && session.messages.length > 0
+      ? session.messages
+      : (Array.isArray(session.adminMessages) ? session.adminMessages : []);
+    const loadedMsgs = rawMsgs.map(normaliseMessage);
     setMessages(loadedMsgs);
     setCreditsExhausted(null);
     router.push(`/ai-insights?session=${session.id}`, { scroll: false });

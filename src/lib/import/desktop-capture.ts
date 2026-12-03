@@ -269,13 +269,42 @@ export function captureInstructions(platform: 'windows' | 'mac' | 'other'): stri
  * property and nothing that can send input.
  */
 
-export type DesktopWindow = { handle: number; title: string; minimized: boolean };
+export type DesktopWindow = {
+  handle: number;
+  title: string;
+  appName?: string;
+  processName?: string;
+  iconDataUrl?: string | null;
+  minimized: boolean;
+};
 
 export type DesktopGrid = {
   headers: string[];
   rows: string[][];
   kind: string;
   truncated: boolean;
+};
+
+export type DesktopSnapshot = {
+  method: 'uia_grid' | 'uia_text' | 'windows_ocr' | string;
+  headers: string[];
+  rows: string[][];
+  rawLines: string[];
+  windowTitle: string;
+  appName: string;
+  processName: string;
+  contentHash: string;
+  truncated: boolean;
+};
+
+export type CursorPoint = { x: number; y: number };
+
+export type ScrollStepResult = {
+  aborted: boolean;
+  abortReason: string | null;
+  snapshot: DesktopSnapshot | null;
+  cursorX: number;
+  cursorY: number;
 };
 
 /** True when the automatic path could exist at all: the Windows desktop shell. */
@@ -288,60 +317,508 @@ export function canReadWindowsDirectly(): boolean {
 /**
  * Open windows worth offering, most likely first.
  *
- * Zeneva's own windows are filtered out — offering to read ourselves is nonsense and
- * would succeed, producing a grid of our own product rows. Minimized windows are kept
- * but sorted last: UIA can usually still read one, and a shop that minimised the old
- * program to find Zeneva should not have to go and un-minimise it.
+ * Rust already drops cloaked OS shells, tool windows, `*-siw` helpers, and Zeneva's
+ * own process ID. Here we apply a second defensive title filter and sort active windows
+ * before minimized ones.
  */
 export async function listDesktopWindows(): Promise<DesktopWindow[]> {
   const { invoke } = await import('@tauri-apps/api/core');
   const found = await invoke<DesktopWindow[]>('list_desktop_windows');
   return (found ?? [])
-    .filter((w) => w.title && !/^zeneva\b/i.test(w.title.trim()))
-    .sort((a, b) => Number(a.minimized) - Number(b.minimized) || a.title.localeCompare(b.title));
+    .filter((w) => {
+      const title = (w.title || '').trim();
+      const proc = (w.processName || '').trim().toLowerCase();
+      if (!title) return false;
+      if (/^zeneva\b/i.test(title) || /-siw$/i.test(title) || /^com\.zeneva\./i.test(title)) return false;
+      if (proc === 'zeneva.exe') return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (Number(a.minimized) !== Number(b.minimized)) return Number(a.minimized) - Number(b.minimized);
+      const aName = (a.appName || a.title).toLowerCase();
+      const bName = (b.appName || b.title).toLowerCase();
+      return aName.localeCompare(bName);
+    });
 }
 
-/** Read one window's grid into the shared `RawTable` shape. */
-export async function readDesktopWindow(handle: number): Promise<{ table: RawTable; notes: string[] }> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  const grid = await invoke<DesktopGrid>('read_desktop_grid', { handle });
+/** Convert a hybrid UIA/OCR snapshot into the shared `RawTable` shape. */
+export function snapshotToRawTable(snapshot: DesktopSnapshot): { table: RawTable; notes: string[] } {
+  const rows = snapshot.rows ?? [];
+  const rawLines = snapshot.rawLines ?? [];
+  const methodLabel =
+    snapshot.method === 'uia_grid'
+      ? 'direct grid read'
+      : snapshot.method === 'windows_ocr'
+        ? 'built-in Windows OCR ($0 local)'
+        : 'window text read';
 
-  if (!grid?.rows?.length) {
-    throw new Error('No product rows could be read from that window. Try the copy-and-paste method.');
-  }
-
-  /*
-   * A single-cell row means UIA exposed the whole line as one string rather than as
-   * cells — common for an old ListView. Handing those to the paste reader recovers the
-   * columns with the same delimiter detection a pasted table gets, so the two paths
-   * share one implementation rather than growing a second splitter here.
-   */
-  const singleColumn = grid.rows.every((row) => row.length <= 1);
-  if (singleColumn) {
-    const parsed = parseTabular(grid.rows.map((row) => row[0] ?? '').join('\n'));
+  // If every row came back as 1 cell (ListView or plain lines), split with parseTabular.
+  const singleColumn = rows.length > 0 && rows.every((row) => row.length <= 1);
+  if (singleColumn || (rows.length === 0 && rawLines.length > 0)) {
+    const joined = (rows.length > 0 ? rows.map((r) => r[0] ?? '') : rawLines).join('\n');
+    const parsed = parseTabular(joined);
     if (parsed && parsed.table.rows.length > 0) {
       return {
-        table: { ...parsed.table, label: 'read from another program' },
+        table: { ...parsed.table, label: `${snapshot.appName || 'another program'} (${methodLabel})` },
         notes: [
-          'That program exposed its rows as plain lines, so Zeneva split the columns itself — check them.',
+          `Read ${parsed.table.rows.length.toLocaleString()} rows from ${snapshot.appName || snapshot.windowTitle} via ${methodLabel}.`,
         ],
       };
     }
   }
 
-  const notes: string[] = [`Read ${grid.rows.length.toLocaleString()} rows straight from the other program.`];
-  if (grid.truncated) {
+  const cleanRows = rows.filter((r) => r.some((c) => String(c ?? '').trim().length > 0));
+  const headers = (snapshot.headers ?? []).filter((h) => h && h.trim());
+  const notes: string[] = [
+    `Read ${cleanRows.length.toLocaleString()} rows from ${snapshot.appName || snapshot.windowTitle} via ${methodLabel}.`,
+  ];
+  if (snapshot.truncated) {
     notes.push('Only the first 20,000 rows were read. Import these, then read the rest.');
   }
-
-  const headers = (grid.headers ?? []).filter((h) => h && h.trim());
   return {
     table: {
       headers,
-      rows: grid.rows,
+      rows: cleanRows,
       hasHeaderRow: headers.length > 0,
-      label: 'read from another program',
+      label: `${snapshot.appName || 'another program'} (${methodLabel})`,
     },
     notes,
+  };
+}
+
+const BROWSER_PROCESSES = new Set([
+  'chrome.exe',
+  'msedge.exe',
+  'brave.exe',
+  'firefox.exe',
+  'opera.exe',
+  'vivaldi.exe',
+  'arc.exe',
+]);
+
+/** True when the selected app is a web browser hosting a cloud POS (e.g., Loyverse, QuickBooks Online). */
+export function isBrowserProcess(processName?: string | null): boolean {
+  return BROWSER_PROCESSES.has(String(processName ?? '').trim().toLowerCase());
+}
+
+/**
+ * Derive a sensible default tab-title keyword from a browser window title so Shadow Watch
+ * only captures the merchant's web POS tab (and ignores WhatsApp, Gmail, YouTube, etc.).
+ */
+export function suggestBrowserTabFilter(win: Pick<DesktopWindow, 'title' | 'appName'>): string {
+  const raw = (win.title || '').trim();
+  if (!raw) return '';
+  // Strip trailing browser suffix like " - Google Chrome", " — Mozilla Firefox", " - Brave"
+  const stripped = raw
+    .replace(/\s*[-–—|]\s*(google chrome|microsoft edge|brave|mozilla firefox|opera|vivaldi|arc).*$/i, '')
+    .trim();
+  // Take the first meaningful brand segment if separated by " - ", " — ", or " | "
+  const segments = stripped.split(/\s*(?:\s[-–—|]\s)\s*/).map((s) => s.trim()).filter(Boolean);
+  const pick = segments[segments.length - 1] || segments[0] || stripped;
+  return pick.slice(0, 48);
+}
+
+/** Hybrid instant capture: UIA grid -> substantial UIA text -> Windows built-in OCR ($0 local). */
+export async function readDesktopSnapshot(
+  handle: number,
+  bringToFront = false,
+): Promise<DesktopSnapshot> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<DesktopSnapshot>('read_desktop_snapshot', { handle, bringToFront });
+}
+
+/** Read one window's content into the shared `RawTable` shape (uses hybrid UIA + Windows OCR). */
+export async function readDesktopWindow(handle: number): Promise<{ table: RawTable; notes: string[]; method: string }> {
+  try {
+    const snapshot = await readDesktopSnapshot(handle);
+    const converted = snapshotToRawTable(snapshot);
+    if (converted.table.rows.length > 0) {
+      return { ...converted, method: snapshot.method };
+    }
+  } catch (snapErr) {
+    // Fallback to legacy grid-only command if snapshot failed unexpectedly
+    const { invoke } = await import('@tauri-apps/api/core');
+    try {
+      const grid = await invoke<DesktopGrid>('read_desktop_grid', { handle });
+      if (grid?.rows?.length) {
+        const headers = (grid.headers ?? []).filter((h) => h && h.trim());
+        return {
+          table: {
+            headers,
+            rows: grid.rows,
+            hasHeaderRow: headers.length > 0,
+            label: 'read from another program',
+          },
+          notes: [`Read ${grid.rows.length.toLocaleString()} rows straight from the other program.`],
+          method: 'uia_grid',
+        };
+      }
+    } catch {
+      // Throw the richer snapshot error below
+    }
+    throw snapErr;
+  }
+
+  throw new Error('No product rows could be read from that window. Try Supervised Auto-Scroll or copy-and-paste.');
+}
+
+/** Current OS mouse cursor coordinates (for mouse-move abort during Supervised Auto-Scroll). */
+export async function getCursorPosition(): Promise<CursorPoint> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<CursorPoint>('get_cursor_position');
+}
+
+/** Send one safe read-only PageDown or Mouse Wheel scroll to the target window and return the captured page. */
+export async function supervisedScrollPage(
+  handle: number,
+  anchorX?: number,
+  anchorY?: number,
+  scrollMode: 'pagedown' | 'wheel' = 'pagedown',
+): Promise<ScrollStepResult> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<ScrollStepResult>('supervised_scroll_page', {
+    handle,
+    anchorX: anchorX ?? null,
+    anchorY: anchorY ?? null,
+    scrollMode,
+  });
+}
+
+/** Ultra-lightweight Shadow Mode poll: returns a snapshot ONLY when `targetProcess` (and optional browser tab filter) is focused. */
+export async function pollWatchedProcess(
+  targetProcess: string,
+  titleFilter?: string | null,
+): Promise<DesktopSnapshot | null> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<DesktopSnapshot | null>('poll_watched_process', {
+    targetProcess,
+    titleFilter: titleFilter && titleFilter.trim() ? titleFilter.trim() : null,
+  });
+}
+
+/** Start the native Rust OS-thread Shadow Daemon (tenant-scoped per Law 2). */
+export async function startShadowDaemon(
+  businessId: string,
+  targetProcess: string,
+  titleFilter: string | null | undefined,
+  expiresAtMs: number,
+): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('start_shadow_daemon', {
+    businessId,
+    targetProcess,
+    titleFilter: titleFilter && titleFilter.trim() ? titleFilter.trim() : null,
+    expiresAtMs,
+  });
+}
+
+/** Stop the native Rust OS-thread Shadow Daemon immediately. */
+export async function stopShadowDaemon(): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('stop_shadow_daemon');
+}
+
+/** Atomically drain ONLY this tenant's snapshots buffered by the Rust daemon (RAM + persistent disk spool). */
+export async function drainShadowBuffer(businessId: string): Promise<DesktopSnapshot[]> {
+  if (!businessId) return [];
+  const { invoke } = await import('@tauri-apps/api/core');
+  const list = await invoke<DesktopSnapshot[]>('drain_shadow_buffer', { businessId });
+  return Array.isArray(list) ? list : [];
+}
+
+/** Clear ONLY this tenant's native Rust disk spool when the user explicitly clears the staged inbox. */
+export async function clearShadowSpool(businessId: string): Promise<void> {
+  if (!businessId) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('clear_shadow_spool', { businessId });
+}
+
+export type LegacyAppProfileId =
+  | 'tally'
+  | 'quickbooks'
+  | 'sage'
+  | 'aronium'
+  | 'loyverse'
+  | 'marg_pharmacy'
+  | 'excel'
+  | 'generic';
+
+export interface LegacyAppProfile {
+  id: LegacyAppProfileId;
+  label: string;
+  /** True when customer balances follow accounting Dr/Cr convention (Dr = owes you, Cr = advance credit). */
+  usesAccountingDrCr: boolean;
+  recommendedMode: 'instant' | 'scroll' | 'shadow';
+  /** App-specific screens to visit for complete Products + Costs + Customers + Sales coverage. */
+  productScreenHint: string;
+  costScreenHint: string;
+  customerScreenHint: string;
+  salesScreenHint: string;
+}
+
+/**
+ * Lightweight app fingerprint detection keyed by process name, friendly app name, and window title.
+ * Tailors extraction rules (e.g., Tally/Sage Dr/Cr ledger signs) and Coverage Coach hints.
+ */
+export function detectLegacyAppProfile(
+  processName?: string | null,
+  appName?: string | null,
+  windowTitle?: string | null,
+): LegacyAppProfile {
+  const hay = `${processName ?? ''} ${appName ?? ''} ${windowTitle ?? ''}`.toLowerCase();
+
+  if (/\btally\b|tallyprime|tally\.exe/.test(hay)) {
+    return {
+      id: 'tally',
+      label: 'TallyPrime / Tally.ERP Profile',
+      usesAccountingDrCr: true,
+      recommendedMode: 'shadow',
+      productScreenHint: 'Open Stock Summary (Gateway → Stock Summary)',
+      costScreenHint: 'Open Purchase Register or Stock Item Alter to fill buying costs',
+      customerScreenHint: 'Open Sundry Debtors / Party Ledgers (Dr balances become debt, Cr stays advance credit)',
+      salesScreenHint: 'Open Day Book or Sales Register to capture historical sales',
+    };
+  }
+  if (/quickbooks|qbpos|qbw32|qbw\.exe/.test(hay)) {
+    return {
+      id: 'quickbooks',
+      label: 'QuickBooks POS / Desktop Profile',
+      usesAccountingDrCr: true,
+      recommendedMode: 'scroll',
+      productScreenHint: 'Open Item List (Inventory → Item List)',
+      costScreenHint: 'Show Avg Unit Cost column or open Receiving History',
+      customerScreenHint: 'Open Customer List to capture phones and open balances',
+      salesScreenHint: 'Open Sales History to capture past receipts',
+    };
+  }
+  if (/\bsage\b|peachw|pastel/.test(hay)) {
+    return {
+      id: 'sage',
+      label: 'Sage 50 / Pastel Profile',
+      usesAccountingDrCr: true,
+      recommendedMode: 'shadow',
+      productScreenHint: 'Open Inventory & Services List',
+      costScreenHint: 'Open Purchase Invoices or Item Maintenance for Last Unit Cost',
+      customerScreenHint: 'Open Customer Ledgers (Dr/Cr signs handled safely)',
+      salesScreenHint: 'Open Sales Invoices / Receipts list',
+    };
+  }
+  if (/aronium/.test(hay)) {
+    return {
+      id: 'aronium',
+      label: 'Aronium POS Profile',
+      usesAccountingDrCr: false,
+      recommendedMode: 'scroll',
+      productScreenHint: 'Open Management → Products grid',
+      costScreenHint: 'Open Products grid with Cost & Sale Price columns visible',
+      customerScreenHint: 'Open Management → Customers & Suppliers',
+      salesScreenHint: 'Open Management → Documents / Sales History',
+    };
+  }
+  if (/loyverse|bumpa|shopify|square|odoo|erply|vend|lightspeed/.test(hay)) {
+    return {
+      id: 'loyverse',
+      label: 'Web POS Tab Profile',
+      usesAccountingDrCr: false,
+      recommendedMode: 'shadow',
+      productScreenHint: 'Open Items / Product List tab',
+      costScreenHint: 'Open Item cards or Purchase Orders to capture cost prices',
+      customerScreenHint: 'Open Customers directory tab',
+      salesScreenHint: 'Open Receipts / Sales History tab',
+    };
+  }
+  if (/\bmarg\b|pharmacy|rxpos|medplus|redbook|retailgraph|busy/.test(hay)) {
+    return {
+      id: 'marg_pharmacy',
+      label: 'Pharmacy / Retail ERP Profile',
+      usesAccountingDrCr: true,
+      recommendedMode: 'shadow',
+      productScreenHint: 'Open Item Master / Stock List (Expiry & Batch captured automatically)',
+      costScreenHint: 'Open Purchase Entry / Supplier Bills to capture purchase rate',
+      customerScreenHint: 'Open Party / Patient Accounts',
+      salesScreenHint: 'Open Bill Book / Sales Register',
+    };
+  }
+  if (/excel\.exe|calc\.exe|libreoffice|spreadsheet/.test(hay)) {
+    return {
+      id: 'excel',
+      label: 'Spreadsheet Window Profile',
+      usesAccountingDrCr: false,
+      recommendedMode: 'instant',
+      productScreenHint: 'Select your product sheet (or drop the .xlsx file directly for 100% fidelity)',
+      costScreenHint: 'Make sure Cost / Buying Price column is visible on screen',
+      customerScreenHint: 'Switch to your Customers sheet if separate',
+      salesScreenHint: 'Switch to your Sales Log sheet if separate',
+    };
+  }
+
+  return {
+    id: 'generic',
+    label: 'Universal Windows POS Profile',
+    usesAccountingDrCr: false,
+    recommendedMode: 'shadow',
+    productScreenHint: 'Open your Product / Stock List',
+    costScreenHint: 'Open a Purchase Bill or Edit Product card to fill cost prices',
+    customerScreenHint: 'Open your Customer / Debtors list once',
+    salesScreenHint: 'Open your Sales History / Receipts list once',
+  };
+}
+
+export type AutoScrollProgress = {
+  page: number;
+  uniqueRows: number;
+  method: string;
+  status: string;
+};
+
+/**
+ * Layer 2: Supervised Auto-Scroll Capture for long virtualized lists.
+ *
+ * Captures the currently visible page, then sends safe read-only PageDown steps until:
+ *  - 2 consecutive pages return the exact same content hash (reached bottom),
+ *  - the user moves the mouse (>28px) or presses Esc, or
+ *  - `maxPages` (default 80) is reached.
+ */
+export async function runSupervisedAutoScroll(
+  handle: number,
+  options: {
+    maxPages?: number;
+    shouldStop?: () => boolean;
+    onProgress?: (p: AutoScrollProgress) => void;
+  } = {},
+): Promise<{
+  table: RawTable | null;
+  notes: string[];
+  pagesCaptured: number;
+  stoppedReason: string;
+}> {
+  const maxPages = options.maxPages ?? 80;
+  const seenRowKeys = new Set<string>();
+  const seenPageHashes = new Set<string>();
+  let headers: string[] = [];
+  const allRows: string[][] = [];
+  let pagesCaptured = 0;
+  let lastMethod = 'uia_grid';
+  let appLabel = 'another program';
+
+  const appendSnapshot = (snap: DesktopSnapshot): number => {
+    lastMethod = snap.method;
+    if (snap.appName) appLabel = snap.appName;
+    const { table } = snapshotToRawTable(snap);
+    if (headers.length === 0 && table.headers.length > 0) {
+      headers = table.headers;
+    }
+    const headerSig = headers.map((h) => h.trim().toLowerCase()).join('|');
+    let added = 0;
+    for (const row of table.rows) {
+      const key = row.map((c) => String(c ?? '').trim().toLowerCase()).join('|');
+      if (!key || (headerSig && key === headerSig)) continue;
+      if (seenRowKeys.has(key)) continue;
+      seenRowKeys.add(key);
+      allRows.push(row);
+      added++;
+    }
+    return added;
+  };
+
+  // Bring target window to front BEFORE capturing Page 1 so an occluded/minimized app reads cleanly
+  const first = await readDesktopSnapshot(handle, true);
+  seenPageHashes.add(first.contentHash);
+  appendSnapshot(first);
+  pagesCaptured = 1;
+  options.onProgress?.({
+    page: 1,
+    uniqueRows: allRows.length,
+    method: lastMethod,
+    status: `Page 1 captured (${allRows.length.toLocaleString()} rows). Keep hands off mouse or press Esc to stop.`,
+  });
+
+  // Record anchor cursor position right after bringing target window forward
+  let anchor = await getCursorPosition();
+  let scrollMode: 'pagedown' | 'wheel' = 'pagedown';
+  let triedWheelFallback = false;
+  let unchangedStreak = 0;
+  let stoppedReason = 'Reached the end of the list.';
+
+  for (let step = 2; step <= maxPages; step++) {
+    if (options.shouldStop?.()) {
+      stoppedReason = 'Stopped by you.';
+      break;
+    }
+
+    const res = await supervisedScrollPage(handle, anchor.x, anchor.y, scrollMode);
+    if (res.aborted) {
+      stoppedReason = res.abortReason || 'Stopped by user.';
+      break;
+    }
+    if (scrollMode === 'wheel') {
+      // Wheel mode repositions cursor over the target list body — update anchor to new center
+      anchor = { x: res.cursorX, y: res.cursorY };
+    }
+    if (!res.snapshot) {
+      stoppedReason = 'Could not read next page.';
+      break;
+    }
+
+    const added = appendSnapshot(res.snapshot);
+    const sameHash = seenPageHashes.has(res.snapshot.contentHash);
+    seenPageHashes.add(res.snapshot.contentHash);
+
+    if (sameHash || added === 0) {
+      // If PageDown didn't advance the list on the first try (e.g. search box has focus or web POS),
+      // automatically switch to read-only Mouse Wheel scroll before assuming end of list.
+      if (scrollMode === 'pagedown' && !triedWheelFallback) {
+        triedWheelFallback = true;
+        scrollMode = 'wheel';
+        unchangedStreak = 0;
+        options.onProgress?.({
+          page: pagesCaptured,
+          uniqueRows: allRows.length,
+          method: res.snapshot.method,
+          status: `PageDown didn't scroll this grid — switching automatically to read-only scroll wheel…`,
+        });
+        continue;
+      }
+
+      unchangedStreak += 1;
+      if (unchangedStreak >= 2) {
+        stoppedReason = 'Reached the bottom of the list automatically.';
+        break;
+      }
+    } else {
+      unchangedStreak = 0;
+      pagesCaptured += 1;
+    }
+
+    options.onProgress?.({
+      page: pagesCaptured,
+      uniqueRows: allRows.length,
+      method: res.snapshot.method,
+      status: `Page ${pagesCaptured} · ${allRows.length.toLocaleString()} unique rows (${scrollMode === 'wheel' ? 'scroll wheel' : 'PageDown'} · Esc or move mouse to stop).`,
+    });
+  }
+
+  if (allRows.length === 0) {
+    return {
+      table: null,
+      notes: [stoppedReason],
+      pagesCaptured,
+      stoppedReason,
+    };
+  }
+
+  return {
+    table: {
+      headers,
+      rows: allRows,
+      hasHeaderRow: headers.length > 0,
+      label: `${appLabel} (${pagesCaptured} auto-scrolled page${pagesCaptured === 1 ? '' : 's'})`,
+    },
+    notes: [
+      `Auto-scrolled ${pagesCaptured} page${pagesCaptured === 1 ? '' : 's'} of ${appLabel} (${allRows.length.toLocaleString()} unique rows via ${lastMethod === 'windows_ocr' ? 'Windows local OCR' : 'Windows UI Automation'}).`,
+      stoppedReason,
+    ],
+    pagesCaptured,
+    stoppedReason,
   };
 }

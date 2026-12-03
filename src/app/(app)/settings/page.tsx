@@ -45,7 +45,7 @@ const CURRENCY_COUNTRY_CODES: Record<string, string> = {
     HNL: 'hn', HRK: 'hr', HTG: 'ht', HUF: 'hu', IDR: 'id', ILS: 'il', IQD: 'iq', IRR: 'ir', ISK: 'is',
     JMD: 'jm', JOD: 'jo', KGS: 'kg', KHR: 'kh', KMF: 'km', KPW: 'kp', KRW: 'kr', KWD: 'kw', KYD: 'ky',
     KZT: 'kz', LAK: 'la', LBP: 'lb', LKR: 'lk', LRD: 'lr', LSL: 'ls', LYD: 'ly', MAD: 'ma', MDL: 'md',
-    MGA: 'mg', MKD: 'mk', MMK: 'mm', MNT: 'mn', MOP: 'mo', MRU: 'mr', MUR: 'mu', MVR: 'mv', MWK: 'mw',
+    MGA: 'mg', MKD: 'mk', MMK: 'mm', MNT: 'mn', MOP: 'mo', MRU: 'mr', MVR: 'mv', MWK: 'mw',
     MXN: 'mx', MYR: 'my', MZN: 'mz', NAD: 'na', NOK: 'no', NPR: 'np', NZD: 'nz', OMR: 'om', PAB: 'pa',
     PEN: 'pe', PGK: 'pg', PHP: 'ph', PLN: 'pl', PYG: 'py', QAR: 'qa', RON: 'ro', RSD: 'rs', RUB: 'ru',
     RWF: 'rw', SGD: 'sg', SHP: 'sh', SLL: 'sl', SOS: 'so', SRD: 'sr', SSP: 'ss', STN: 'st', SYP: 'sy',
@@ -223,6 +223,9 @@ function SettingsPageContent() {
     // visible *is* the asking, and saving it therefore records a real decision
     // either way. See the field note in `src/types.ts`.
     const [ratingEnabled, setRatingEnabled] = React.useState(false);
+    // Opt-in toggle for Wholesale pricing mode across POS, Inventory, and Reports.
+    // Units of Measure (UoM packs/cartons) stay visible regardless of this setting.
+    const [wholesaleEnabled, setWholesaleEnabled] = React.useState(false);
 
     const [industry, setIndustry] = React.useState('');
     const [country, setCountry] = React.useState('Nigeria');
@@ -272,6 +275,7 @@ function SettingsPageContent() {
             setLoyaltyEnabled(business.settings.loyaltyProgramEnabled || false);
             setPointsPerUnit(String(business.settings.pointsPerUnit || 1));
             setRatingEnabled(business.settings?.ratingEnabled === true);
+            setWholesaleEnabled(business.settings?.wholesaleEnabled === true);
 
             setIndustry(business.settings?.industry || '');
             setCountry(business.settings?.country || 'Nigeria');
@@ -797,12 +801,13 @@ function SettingsPageContent() {
             case 'organization': return t('settings.sectionOrganization');
             case 'operating-hours': return t('settings.sectionOperatingHours');
             case 'compliance': return t('settings.sectionCompliance');
+            case 'wholesale': return t('settings.sectionWholesale');
             default: return formName.charAt(0).toUpperCase() + formName.slice(1);
         }
     };
 
     const handleSettingsSubmit = async (formName: string, dataToSave: Record<string, any>) => {
-        if (!business?.id || !businessName) return;
+        if (!business?.id || (formName === 'profile' && !businessName)) return;
         setIsSaving(prev => ({ ...prev, [formName]: true }));
 
         let finalData = { ...dataToSave };
@@ -1147,6 +1152,25 @@ function SettingsPageContent() {
                         <CardContent className="space-y-4">
                             <ThemeSwitcher />
                             <LanguageSwitcher onPersist={handleLanguagePersist} />
+                            {isOwnerOrAdmin && (
+                                <div className="flex items-center justify-between rounded-lg border p-4">
+                                    <div className="space-y-0.5 pe-4">
+                                        <Label htmlFor="wholesale-appearance-switch" className="text-base">{t('settings.wholesaleEnableTitle')}</Label>
+                                        <p className="text-sm text-muted-foreground">
+                                            {t('settings.wholesaleEnableDescription')}
+                                        </p>
+                                    </div>
+                                    <Switch
+                                        id="wholesale-appearance-switch"
+                                        checked={wholesaleEnabled}
+                                        disabled={isSaving["wholesale"]}
+                                        onCheckedChange={(checked) => {
+                                            setWholesaleEnabled(checked);
+                                            void handleSettingsSubmit('wholesale', { 'settings.wholesaleEnabled': checked });
+                                        }}
+                                    />
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
 
@@ -1900,6 +1924,20 @@ function SettingsPageContent() {
                             <CardDescription>Personalize point of sale rules and checkout behavior.</CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-6">
+                            {isOwnerOrAdmin && (
+                                <div className="flex items-center justify-between rounded-lg border p-4">
+                                    <div className="space-y-0.5 pe-4">
+                                        <Label htmlFor="wholesale-personalization-switch" className="text-base text-stone-900 dark:text-stone-100">{t('settings.wholesaleEnableTitle')}</Label>
+                                        <p className="text-sm text-muted-foreground">{t('settings.wholesaleEnableDescription')}</p>
+                                    </div>
+                                    <Switch
+                                        id="wholesale-personalization-switch"
+                                        checked={wholesaleEnabled}
+                                        onCheckedChange={setWholesaleEnabled}
+                                    />
+                                </div>
+                            )}
+
                             <div className="flex items-center justify-between rounded-lg border p-4">
                                 <div className="space-y-0.5">
                                     <Label className="text-base text-stone-900">Allow Price Override at Checkout</Label>
@@ -1943,6 +1981,7 @@ function SettingsPageContent() {
                             <Button
                                 type="button"
                                 onClick={() => handleSettingsSubmit('pos', {
+                                    ...(isOwnerOrAdmin ? { 'settings.wholesaleEnabled': wholesaleEnabled } : {}),
                                     'settings.allowPosPriceOverride': allowPosPriceOverride,
                                     'settings.allowCashierExpenseLogging': allowCashierExpenseLogging,
                                     'settings.allowManagerCostPriceView': allowManagerCostPriceView,

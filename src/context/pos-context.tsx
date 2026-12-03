@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, ReactNode, useEffect, useMemo, useCallback, useRef } from 'react';
-import type { Customer, Product, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale } from '@/types';
+import type { Customer, Product, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier } from '@/types';
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
 import { getAuth } from 'firebase/auth';
@@ -42,6 +42,15 @@ import {   syncProductsToOffline,
   offlineDbUsable
 } from '@/lib/sqlite-sync';
 import { isNativeApp, isMobileApp, apiBase } from '@/lib/platform';
+import {
+  getCartItemId,
+  getProductCartBaseUnits,
+  isWholesaleCustomer,
+  normalizeMultiplier,
+  repriceCartForTier,
+  resolveCatalogUnitPrice,
+  sanitizeOptionalUomPrice,
+} from '@/lib/uom';
 import { reportAnomaly } from '@/lib/error-logger';
 import {
   classifyProductSyncFailure,
@@ -104,6 +113,7 @@ import { useBranch } from './branch-context';
  *     adopted once and stamped, so nobody pays a re-sync for this change.
  */
 const CACHE_OWNER_KEY = 'pos_cache_owner_business_id';
+const POS_PRICING_TIER_KEY = 'pos_pricing_tier';
 
 /** Global-key caches that are only ever valid for one business at a time. */
 const OWNED_CACHE_KEYS = [
@@ -242,6 +252,10 @@ interface POSContextType {
   isUserLoading: boolean;
   user: any;
   cart: CartItem[];
+  pricingTier: PricingTier;
+  setPricingTier: (tier: PricingTier) => void;
+  isWholesaleEnabled: boolean;
+  canUseWholesalePricing: boolean;
   addToCart: (product: Product, unitName?: string, multiplier?: number, priceOverride?: number, selectedSerialNumber?: string) => void;
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
@@ -848,6 +862,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   // --- POS Local States ---
   const [cart, setCart] = useState<CartItem[]>(() => secureStorage.getItem<CartItem[]>(POS_CART_KEY) || []);
+  const [pricingTier, setPricingTierState] = useState<PricingTier>(() => {
+    const saved = secureStorage.getItem<PricingTier>(POS_PRICING_TIER_KEY);
+    return saved === 'wholesale' ? 'wholesale' : 'retail';
+  });
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(() => secureStorage.getItem<Customer>(POS_CUSTOMER_KEY));
   const [taxRate, setTaxRate] = useState<number>(() => secureStorage.getItem<number>(POS_TAX_RATE_KEY) || 0);
   const [discount, setDiscount] = useState<number>(() => secureStorage.getItem<number>(POS_DISCOUNT_KEY) || 0);
@@ -3696,8 +3714,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const resetPOS = useCallback(async () => {
     setCart([]); setSelectedCustomer(null); setDiscount(0); setTaxRate(0); setPaymentMethod('Cash'); setSplitPayments([]);
+    setPricingTierState('retail');
     secureStorage.removeItem(POS_CART_KEY); 
     secureStorage.removeItem(POS_CUSTOMER_KEY);
+    secureStorage.removeItem(POS_PRICING_TIER_KEY);
   }, []);
 
   const nuclearReset = useCallback(async (clearBusinessId?: string) => {
@@ -4103,12 +4123,66 @@ export function POSProvider({ children }: { children: ReactNode }) {
     return result;
   }, [businessId, firestore, syncedReceipts, receipts, user, queuedActions, isRealOnline, activeBranchId]);
 
+  const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
+
+  const canUseWholesalePricing = useMemo(() => {
+    if (!isWholesaleEnabled) return false;
+    const activeProfile = currentUserProfile || profile || offlineProfile;
+    if (!activeProfile) return true;
+    const isAdminOrOwner = activeProfile.role === 'admin' || business?.ownerId === activeProfile.id;
+    if (isAdminOrOwner) return true;
+    return activeProfile.permissions?.allow_wholesale_pricing !== false;
+  }, [isWholesaleEnabled, currentUserProfile, profile, offlineProfile, business?.ownerId]);
+
+  // If Wholesale Mode is turned off in Settings while a session still had
+  // 'wholesale' cached in storage, force back to Retail cleanly.
+  useEffect(() => {
+    if (!business) return;
+    if (!isWholesaleEnabled && pricingTier === 'wholesale') {
+      setPricingTierState('retail');
+      secureStorage.setItem(POS_PRICING_TIER_KEY, 'retail');
+      setCart(prev => (prev.length === 0 ? prev : repriceCartForTier(prev, products, 'retail')));
+    }
+  }, [business, isWholesaleEnabled, pricingTier, products]);
+
+  const setPricingTier = useCallback((nextTier: PricingTier) => {
+    if (nextTier === 'wholesale' && !canUseWholesalePricing) {
+      toast({
+        variant: 'destructive',
+        title: 'Wholesale Pricing Restricted',
+        description: 'Ask a manager or admin to enable wholesale pricing for your account.',
+      });
+      return;
+    }
+    setPricingTierState(nextTier);
+    secureStorage.setItem(POS_PRICING_TIER_KEY, nextTier);
+    setCart(prev => {
+      if (prev.length === 0) return prev;
+      return repriceCartForTier(prev, products, nextTier);
+    });
+  }, [canUseWholesalePricing, products, toast]);
+
+  const selectCustomer = useCallback((customer: Customer | null) => {
+    setSelectedCustomer(customer);
+    if (customer && isWholesaleCustomer(customer) && canUseWholesalePricing && pricingTier !== 'wholesale') {
+      setPricingTierState('wholesale');
+      secureStorage.setItem(POS_PRICING_TIER_KEY, 'wholesale');
+      setCart(prev => (prev.length === 0 ? prev : repriceCartForTier(prev, products, 'wholesale')));
+      toast({
+        title: 'Wholesale Pricing Active',
+        description: `Switched to wholesale rates for ${customer.name}.`,
+      });
+    }
+  }, [canUseWholesalePricing, pricingTier, products, toast]);
+
   const addToCart = useCallback((product: Product, unitName?: string, multiplier?: number, priceOverride?: number, selectedSerialNumber?: string) => {
-    const cartItemId = selectedSerialNumber ? `${product.id}-${selectedSerialNumber}` : (unitName ? `${product.id}-${unitName}` : product.id);
+    const safeMultiplier = normalizeMultiplier(multiplier);
+    const cartItemId = getCartItemId({ product, unit: unitName, selectedSerialNumber });
     const isService = product.categoryType === 'service';
-    const existingItem = cart.find(item => (item.selectedSerialNumber ? `${item.product.id}-${item.selectedSerialNumber}` : (item.unit ? `${item.product.id}-${item.unit}` : item.product.id)) === cartItemId);
+    const existingItem = cart.find(item => getCartItemId(item) === cartItemId);
     const newQuantity = (existingItem?.quantity || 0) + 1;
-    const totalQuantityInBaseUnit = newQuantity * (multiplier || 1);
+    const otherBaseUnitsInCart = getProductCartBaseUnits(cart, product.id, cartItemId);
+    const totalQuantityInBaseUnit = otherBaseUnitsInCart + (newQuantity * safeMultiplier);
 
     if (!isService && totalQuantityInBaseUnit > (product.stock || 0)) {
         if (business?.settings?.allowBackorders ?? true) {
@@ -4119,32 +4193,44 @@ export function POSProvider({ children }: { children: ReactNode }) {
         }
     }
 
+    // Resolve the official catalog price for this unit & active pricing tier (Retail or Wholesale).
+    // Passing a configured UoM/wholesale price is NOT a manual cashier price override —
+    // only a price that differs from the active tier's catalog price flags `isPriceOverride`.
+    const catalogUnitPrice = resolveCatalogUnitPrice(product, unitName, safeMultiplier, pricingTier);
+    const explicitPrice = unitName
+      ? sanitizeOptionalUomPrice(priceOverride)
+      : (priceOverride !== undefined && Number.isFinite(priceOverride) && priceOverride >= 0 ? priceOverride : undefined);
+    const effectiveUnitPrice = explicitPrice !== undefined ? explicitPrice : catalogUnitPrice;
+    const isManualPriceOverride = explicitPrice !== undefined && Math.abs(explicitPrice - catalogUnitPrice) > 0.001;
+
     setCart(prev => {
-      const exists = prev.find(item => (item.selectedSerialNumber ? `${item.product.id}-${item.selectedSerialNumber}` : (item.unit ? `${item.product.id}-${item.unit}` : item.product.id)) === cartItemId);
-      if (exists) return prev.map(item => (item.selectedSerialNumber ? `${item.product.id}-${item.selectedSerialNumber}` : (item.unit ? `${item.product.id}-${item.unit}` : item.product.id)) === cartItemId ? { ...item, quantity: item.quantity + 1 } : item);
-      const finalProduct = priceOverride ? { ...product, price: priceOverride } : product;
+      const exists = prev.find(item => getCartItemId(item) === cartItemId);
+      if (exists) return prev.map(item => getCartItemId(item) === cartItemId ? { ...item, quantity: item.quantity + 1 } : item);
+      const finalProduct = effectiveUnitPrice !== product.price ? { ...product, price: effectiveUnitPrice } : product;
       return [...prev, { 
         product: finalProduct, 
         quantity: 1, 
         unit: unitName, 
-        multiplier,
-        isPriceOverride: !!priceOverride,
-        originalPrice: product.price,
+        multiplier: safeMultiplier,
+        priceTier: pricingTier,
+        isPriceOverride: isManualPriceOverride,
+        originalPrice: catalogUnitPrice,
         selectedSerialNumber
       }];
     });
-  }, [toast, cart]);
+  }, [toast, cart, business?.settings?.allowBackorders, pricingTier]);
 
-  const removeFromCart = useCallback((cartItemId: string) => setCart(prev => prev.filter(item => (item.unit ? `${item.product.id}-${item.unit}` : item.product.id) !== cartItemId)), []);
+  const removeFromCart = useCallback((cartItemId: string) => setCart(prev => prev.filter(item => getCartItemId(item) !== cartItemId)), []);
 
   const updateQuantity = useCallback((cartItemId: string, quantity: number) => {
     if (quantity <= 0) { removeFromCart(cartItemId); return; }
     
-    // Stock Check for Backorder Notification
-    const item = cart.find(i => (i.unit ? `${i.product.id}-${i.unit}` : i.product.id) === cartItemId);
+    // Stock Check for Backorder Notification (including other units of the same product in cart)
+    const item = cart.find(i => getCartItemId(i) === cartItemId);
     if (item && item.product.categoryType !== 'service') {
-        const multiplier = item.multiplier || 1;
-        if (quantity * multiplier > (item.product.stock || 0)) {
+        const multiplier = normalizeMultiplier(item.multiplier);
+        const otherBaseUnits = getProductCartBaseUnits(cart, item.product.id, cartItemId);
+        if (otherBaseUnits + (quantity * multiplier) > (item.product.stock || 0)) {
             if (business?.settings?.allowBackorders ?? true) {
                 toast({
                     title: 'Entering Backorder',
@@ -4162,15 +4248,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
         }
     }
 
-    setCart(prev => prev.map(item => (item.unit ? `${item.product.id}-${item.unit}` : item.product.id) === cartItemId ? { ...item, quantity } : item));
-  }, [removeFromCart, cart, toast]);
+    setCart(prev => prev.map(item => getCartItemId(item) === cartItemId ? { ...item, quantity } : item));
+  }, [removeFromCart, cart, toast, business?.settings?.allowBackorders]);
 
   const updateCartItemPrice = useCallback((cartItemId: string, newPrice?: number, newCostPrice?: number, overrideNote?: string) => {
     setCart(prev => prev.map(item => {
-      if ((item.unit ? `${item.product.id}-${item.unit}` : item.product.id) === cartItemId) {
+      if (getCartItemId(item) === cartItemId) {
+        const refOriginalPrice = item.originalPrice ?? item.product.price;
+        const priceChanged = newPrice !== undefined && Math.abs(newPrice - refOriginalPrice) > 0.001;
         return {
           ...item,
-          isPriceOverride: newPrice !== undefined ? true : item.isPriceOverride,
+          isPriceOverride: newPrice !== undefined ? priceChanged : item.isPriceOverride,
           product: newPrice !== undefined ? { ...item.product, price: newPrice } : item.product,
           costPriceOverride: newCostPrice,
           priceOverrideNote: overrideNote,
@@ -4973,7 +5061,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
       customer: selectedCustomer,
       timestamp: Date.now(),
       total: total,
-      notes
+      notes,
+      pricingTier,
     };
     
     setHeldSales(prev => {
@@ -4987,13 +5076,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
       title: "Sale Parked",
       description: "You can resume this sale later from the 'Parked Sales' list.",
     });
-  }, [cart, selectedCustomer, total, resetPOS, toast]);
+  }, [cart, selectedCustomer, total, pricingTier, resetPOS, toast]);
 
   const resumeHeldSale = useCallback((heldSaleId: string) => {
     const saleToResume = heldSales.find(s => s.id === heldSaleId);
     if (!saleToResume) return;
     
     // Clear current POS state then set to resumed sale
+    const resumedTier: PricingTier = saleToResume.pricingTier === 'wholesale' && canUseWholesalePricing ? 'wholesale' : 'retail';
+    setPricingTierState(resumedTier);
+    secureStorage.setItem(POS_PRICING_TIER_KEY, resumedTier);
     setCart(saleToResume.items);
     setSelectedCustomer(saleToResume.customer || null);
     
@@ -5001,7 +5093,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     const updatedHeldSales = heldSales.filter(s => s.id !== heldSaleId);
     setHeldSales(updatedHeldSales);
     secureStorage.setItem(POS_HELD_SALES_KEY, updatedHeldSales);
-  }, [heldSales]);
+  }, [heldSales, canUseWholesalePricing]);
 
   const deleteHeldSale = useCallback((heldSaleId: string) => {
     const updated = heldSales.filter(s => s.id !== heldSaleId);
@@ -5283,8 +5375,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
     isUserLoading: isUserLoading || (!!user && !profile), 
     user, firestore,
     isProfileReady,
-    cart, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
-    selectedCustomer, selectCustomer: setSelectedCustomer,
+    cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
+    selectedCustomer, selectCustomer,
     subtotal, tax, taxRate, discount, total, setTax: setTaxRate, setDiscount,
       paymentMethod,
       setPaymentMethod,
@@ -5314,7 +5406,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats, 
     isSubscriptionActive: resolveSubscriptionActive(business),
     isReadOnly: isCoreFeatureBlocked(business)
-  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, selectedCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
 
   return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
 }

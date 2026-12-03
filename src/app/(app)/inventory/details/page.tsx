@@ -114,6 +114,13 @@ import { BarcodeScanner } from '@/components/inventory/barcode-scanner';
 import { cn } from '@/lib/utils';
 import { Combobox } from '@/components/ui/combobox';
 import { getIndustryConfig } from '@/lib/industry';
+import {
+    normalizeMultiplier,
+    resolveBaseUnitsSold,
+    resolveReceiptLineUnitCost,
+    sanitizeOptionalUomPrice,
+    sanitizeUomConversions,
+} from '@/lib/uom';
 import { ProductStockHistoryChart } from '@/components/inventory/product-stock-history-chart';
 import { TransactionDetailsModal } from '@/components/inventory/transaction-details-modal';
 
@@ -121,6 +128,10 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
     name: z.string().min(3, t('inventory.valNameMin')),
     description: z.string().optional(),
     price: z.coerce.number().min(0, t('inventory.valPricePositive')),
+    wholesalePrice: z.preprocess(
+        (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+        z.coerce.number().min(0, t('inventory.valPricePositive')).optional()
+    ),
     costPrice: z.coerce.number().min(0, t('inventory.valCostPositive')).optional(),
     stock: z.coerce.number().int(t('inventory.valStockWhole')),
     sku: z.string().optional(),
@@ -137,7 +148,15 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
     uomConversions: z.array(z.object({
         unitName: z.string().min(1, t('inventory.valUnitNameRequired')),
         multiplier: z.coerce.number().min(1, t('inventory.valMultiplierMin')),
-        price: z.coerce.number().optional()
+        price: z.preprocess(
+            (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+            z.coerce.number().min(0, t('inventory.valPricePositive')).optional()
+        ),
+        wholesalePrice: z.preprocess(
+            (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+            z.coerce.number().min(0, t('inventory.valPricePositive')).optional()
+        ),
+        barcode: z.string().optional(),
     })).optional(),
     components: z.array(z.object({
         productId: z.string().min(1, t('inventory.valProductRequired')),
@@ -171,6 +190,7 @@ function EditProductContent() {
     const { toast } = useToast();
     const { currentUserProfile, business, queuedActions, addToQueue, products, users, receipts, auditLogs, currencySymbol } = usePOS();
     const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
+    const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
     const { t } = useI18n();
     const firestore = useFirestore();
 
@@ -849,24 +869,35 @@ function EditProductContent() {
             if (dataMap[key] !== undefined) {
                 const soldQty = log.quantity ? Math.abs(log.quantity) : 0;
                 
-                // Determine selling price and cost price
-                let itemPrice = Number(product?.price) || 0;
-                let itemCost = Number(product?.costPrice) || 0;
+                // Determine per-base-unit selling price and cost price.
+                // `log.quantity` is recorded in base units (e.g. 10 sachets for 1 Pack),
+                // while `matchedItem.price` and `matchedItem.costPrice` are per sold unit (Pack).
+                let itemPricePerBase = Number(product?.price) || 0;
+                let itemCostPerBase = Number(product?.costPrice) || 0;
 
                 const ref = log.referenceId || log.receiptRef;
                 if (ref) {
                     const r = receiptMap.get(String(ref).toLowerCase());
                     if (r && Array.isArray(r.items)) {
-                        const matchedItem = r.items.find((it: any) => it.productId === product?.id);
+                        const productLines = r.items.filter((it: any) => it.productId === product?.id);
+                        const matchedItem =
+                            productLines.find((it: any) => Math.abs(resolveBaseUnitsSold(it) - soldQty) < 0.001) ||
+                            productLines[0];
                         if (matchedItem) {
-                            if (matchedItem.price !== undefined) itemPrice = Number(matchedItem.price) || 0;
-                            if (matchedItem.costPrice !== undefined) itemCost = Number(matchedItem.costPrice) || 0;
+                            const lineMult = normalizeMultiplier(matchedItem.multiplier ?? matchedItem.unitMultiplier ?? 1);
+                            if (matchedItem.price !== undefined) {
+                                itemPricePerBase = (Number(matchedItem.price) || 0) / lineMult;
+                            }
+                            const resolvedLineCost = resolveReceiptLineUnitCost(matchedItem, product);
+                            if (resolvedLineCost !== null) {
+                                itemCostPerBase = resolvedLineCost / lineMult;
+                            }
                         }
                     }
                 }
 
-                const rev = soldQty * itemPrice;
-                const cost = soldQty * itemCost;
+                const rev = soldQty * itemPricePerBase;
+                const cost = soldQty * itemCostPerBase;
                 const profit = rev - cost;
 
                 dataMap[key].sold += soldQty;
@@ -937,8 +968,16 @@ function EditProductContent() {
         if (product) {
             form.reset({
                 ...product,
+                wholesalePrice: sanitizeOptionalUomPrice(product.wholesalePrice),
                 categoryType: product.categoryType || 'product',
                 type: product.type || 'single',
+                uomConversions: (product.uomConversions || []).map((u) => ({
+                    unitName: u.unitName || '',
+                    multiplier: normalizeMultiplier(u.multiplier),
+                    price: sanitizeOptionalUomPrice(u.price),
+                    wholesalePrice: sanitizeOptionalUomPrice(u.wholesalePrice),
+                    barcode: u.barcode || '',
+                })),
                 serialNumbersInput: product.serialNumbers ? product.serialNumbers.join('\n') : ''
             });
             setQuantityToAddInput('');
@@ -1071,9 +1110,30 @@ function EditProductContent() {
                 : [];
             
             const { serialNumbersInput: _, stock: submittedStock, ...pureNonStockValues } = values;
+            const existingUomsByUnit = new Map(
+                (product.uomConversions || []).map(u => [u.unitName.trim().toLowerCase(), u])
+            );
+            const rawCleanUoms = sanitizeUomConversions(pureNonStockValues.uomConversions);
+            // When Wholesale Mode is disabled, preserve any previously saved wholesale rates on
+            // the base product and existing UoM rows so routine edits never erase them.
+            const cleanUoms = !isWholesaleEnabled && rawCleanUoms
+                ? rawCleanUoms.map(u => {
+                    const prevUom = existingUomsByUnit.get(u.unitName.trim().toLowerCase());
+                    const preservedWs = sanitizeOptionalUomPrice(prevUom?.wholesalePrice);
+                    return preservedWs !== undefined ? { ...u, wholesalePrice: preservedWs } : u;
+                })
+                : rawCleanUoms;
+            const prevWholesalePrice = sanitizeOptionalUomPrice(product.wholesalePrice);
+            const cleanWholesalePrice = isWholesaleEnabled
+                ? sanitizeOptionalUomPrice(pureNonStockValues.wholesalePrice)
+                : prevWholesalePrice;
 
             const candidateValues: Record<string, any> = {
                 ...pureNonStockValues,
+                ...(isWholesaleEnabled
+                    ? { wholesalePrice: cleanWholesalePrice !== undefined ? cleanWholesalePrice : (prevWholesalePrice !== undefined ? null : undefined) }
+                    : { wholesalePrice: prevWholesalePrice }),
+                uomConversions: cleanUoms,
                 imageUrl,
                 isSerializable: rawSerials.length > 0 || !!values.isSerializable || !!industryConfig.hasSerialNumbers,
                 serialNumbers: rawSerials,
@@ -1120,14 +1180,16 @@ function EditProductContent() {
             // is the only trace it happened. See src/lib/forensics.ts, check S7.
             const nameMoved = values.name !== product.name;
             const priceMoved = values.price !== product.price;
+            const wholesaleMoved = (cleanWholesalePrice ?? 0) !== (prevWholesalePrice ?? 0);
             const costMoved = (values.costPrice ?? 0) !== (product.costPrice ?? 0);
             const skuMoved = (values.sku ?? '') !== (product.sku ?? '');
             const categoryMoved = (values.category ?? '') !== (product.category ?? '');
 
-            if (nameMoved || priceMoved || costMoved || skuMoved || categoryMoved) {
+            if (nameMoved || priceMoved || wholesaleMoved || costMoved || skuMoved || categoryMoved) {
                 const changes: Record<string, { from: any; to: any }> = {};
                 if (nameMoved) changes.name = { from: product.name, to: values.name };
                 if (priceMoved) changes.price = { from: product.price ?? 0, to: values.price };
+                if (wholesaleMoved) changes.wholesalePrice = { from: prevWholesalePrice ?? 0, to: cleanWholesalePrice ?? 0 };
                 if (costMoved) changes.costPrice = { from: product.costPrice ?? 0, to: values.costPrice ?? 0 };
                 if (skuMoved) changes.sku = { from: product.sku ?? '', to: values.sku ?? '' };
                 if (categoryMoved) changes.category = { from: product.category ?? '', to: values.category ?? '' };
@@ -1516,7 +1578,7 @@ function EditProductContent() {
                                                     </Tooltip>
                                                 </TooltipProvider>
                                             </FormLabel>
-                                            <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 1 })} disabled={!canManageProduct}>
+                                            <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" })} disabled={!canManageProduct}>
                                                 <Plus className="h-4 w-4 mr-2" /> {t('inventory.addUom')}
                                             </Button>
                                         </div>
@@ -1540,8 +1602,21 @@ function EditProductContent() {
                                             />
                                         </div>
 
-                                        {uomFields.map((field, index) => (
-                                            <div key={field.id} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end p-3 border rounded-lg bg-muted/30">
+                                        {uomFields.map((field, index) => {
+                                            const watchedBaseUnit = form.watch('baseUnit') || 'base unit';
+                                            const watchedBasePrice = Number(form.watch('price')) || 0;
+                                            const watchedBaseWs = sanitizeOptionalUomPrice(form.watch('wholesalePrice'));
+                                            const watchedUnitName = form.watch(`uomConversions.${index}.unitName`) || 'pack';
+                                            const watchedMult = normalizeMultiplier(form.watch(`uomConversions.${index}.multiplier`));
+                                            const watchedPackRetail = sanitizeOptionalUomPrice(form.watch(`uomConversions.${index}.price`));
+                                            const watchedPackWs = sanitizeOptionalUomPrice(form.watch(`uomConversions.${index}.wholesalePrice`));
+                                            const autoPrice = watchedBasePrice * watchedMult;
+                                            const autoWsPrice = watchedBaseWs !== undefined ? watchedBaseWs * watchedMult : 0;
+                                            const effectiveRetailPack = watchedPackRetail ?? autoPrice;
+                                            const effectiveWsPack = watchedPackWs ?? (autoWsPrice > 0 ? autoWsPrice : undefined);
+
+                                            return (
+                                            <div key={field.id} className={cn("grid grid-cols-1 sm:grid-cols-2 gap-3 items-start p-3 border rounded-lg bg-muted/30", isWholesaleEnabled ? "lg:grid-cols-5" : "lg:grid-cols-4")}>
                                                 <FormField
                                                     control={form.control}
                                                     name={`uomConversions.${index}.unitName`}
@@ -1550,9 +1625,9 @@ function EditProductContent() {
                                                             <FormLabel className="text-xs">{t('inventory.unitName')}</FormLabel>
                                                             <FormControl><Input placeholder={t('inventory.unitNamePlaceholder')} {...field} disabled={!canManageProduct} /></FormControl>
                                                             <FormMessage />
-                                                        <FormDescription className="text-[11px] text-muted-foreground">
-                                                            {t('inventory.baseUnitHint')}
-                                                        </FormDescription>
+                                                            <FormDescription className="text-[11px] text-muted-foreground">
+                                                                {t('inventory.uomUnitNameHint')}
+                                                            </FormDescription>
                                                         </FormItem>
                                                     )}
                                                 />
@@ -1562,33 +1637,110 @@ function EditProductContent() {
                                                     render={({ field }) => (
                                                         <FormItem>
                                                             <FormLabel className="text-xs">{t('inventory.uomMultiplier')}</FormLabel>
-                                                            <FormControl><Input type="number" {...field} disabled={!canManageProduct} /></FormControl>
+                                                            <FormControl><Input type="number" min={1} {...field} disabled={!canManageProduct} /></FormControl>
                                                             <FormMessage />
-                                                        <FormDescription className="text-[11px] text-muted-foreground">
-                                                            {t('inventory.baseUnitHint')}
-                                                        </FormDescription>
+                                                            <FormDescription className="text-[11px] text-muted-foreground">
+                                                                {t('inventory.uomMultiplierHint', { baseUnit: watchedBaseUnit, unitName: watchedUnitName })}
+                                                            </FormDescription>
                                                         </FormItem>
                                                     )}
                                                 />
-                                                <div className="flex gap-2">
+                                                <FormField
+                                                    control={form.control}
+                                                    name={`uomConversions.${index}.price`}
+                                                    render={({ field }) => (
+                                                        <FormItem>
+                                                            <FormLabel className="text-xs">{t('inventory.priceOptional')}</FormLabel>
+                                                            <FormControl>
+                                                                <Input
+                                                                    type="number"
+                                                                    min={0}
+                                                                    step="0.01"
+                                                                    placeholder={autoPrice > 0 ? `${autoPrice}` : t('inventory.priceOverride')}
+                                                                    {...field}
+                                                                    value={field.value ?? ''}
+                                                                    disabled={!canManageProduct}
+                                                                />
+                                                            </FormControl>
+                                                            <FormMessage />
+                                                            <FormDescription className="text-[11px] text-muted-foreground">
+                                                                {autoPrice > 0
+                                                                    ? t('inventory.uomPriceAutoHint', { price: `${currencySymbol}${autoPrice.toLocaleString()}` })
+                                                                    : t('inventory.uomPriceOptionalHint')}
+                                                            </FormDescription>
+                                                        </FormItem>
+                                                    )}
+                                                />
+                                                {isWholesaleEnabled && (
                                                     <FormField
                                                         control={form.control}
-                                                        name={`uomConversions.${index}.price`}
+                                                        name={`uomConversions.${index}.wholesalePrice`}
                                                         render={({ field }) => (
-                                                            <FormItem className="flex-1">
-                                                                <FormLabel className="text-xs">{t('inventory.priceOptional')}</FormLabel>
-                                                                <FormControl><Input type="number" placeholder={t('inventory.priceOverride')} {...field} disabled={!canManageProduct} /></FormControl>
+                                                            <FormItem>
+                                                                <FormLabel className="text-xs">{t('inventory.wholesalePriceOptional')}</FormLabel>
+                                                                <FormControl>
+                                                                    <Input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        step="0.01"
+                                                                        placeholder={autoWsPrice > 0 ? `${autoWsPrice}` : t('inventory.wholesalePricePlaceholder')}
+                                                                        {...field}
+                                                                        value={field.value ?? ''}
+                                                                        disabled={!canManageProduct}
+                                                                    />
+                                                                </FormControl>
                                                                 <FormMessage />
-                                                        <FormDescription className="text-[11px] text-muted-foreground">
-                                                            {t('inventory.baseUnitHint')}
-                                                        </FormDescription>
+                                                                <FormDescription className="text-[11px] text-muted-foreground">
+                                                                    {autoWsPrice > 0
+                                                                        ? t('inventory.uomPriceAutoHint', { price: `${currencySymbol}${autoWsPrice.toLocaleString()}` })
+                                                                        : t('inventory.uomWholesaleHint')}
+                                                                </FormDescription>
                                                             </FormItem>
                                                         )}
                                                     />
-                                                    <Button type="button" variant="ghost" size="icon" onClick={() => removeUom(index)} className="text-destructive" disabled={!canManageProduct}><Trash className="h-4 w-4" /></Button>
+                                                )}
+                                                <div className="flex gap-2 items-start">
+                                                    <FormField
+                                                        control={form.control}
+                                                        name={`uomConversions.${index}.barcode`}
+                                                        render={({ field }) => (
+                                                            <FormItem className="flex-1">
+                                                                <FormLabel className="text-xs">{t('inventory.uomBarcodeLabel')}</FormLabel>
+                                                                <FormControl>
+                                                                    <Input
+                                                                        placeholder={t('inventory.uomBarcodePlaceholder')}
+                                                                        {...field}
+                                                                        value={field.value ?? ''}
+                                                                        disabled={!canManageProduct}
+                                                                    />
+                                                                </FormControl>
+                                                                <FormMessage />
+                                                                <FormDescription className="text-[11px] text-muted-foreground">
+                                                                    {t('inventory.uomBarcodeHint', { unitName: watchedUnitName })}
+                                                                </FormDescription>
+                                                            </FormItem>
+                                                        )}
+                                                    />
+                                                    <Button type="button" variant="ghost" size="icon" onClick={() => removeUom(index)} className="text-destructive mt-6 shrink-0" disabled={!canManageProduct}><Trash className="h-4 w-4" /></Button>
+                                                </div>
+                                                <div className={cn("sm:col-span-2 pt-2 border-t border-border/50 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground", isWholesaleEnabled ? "lg:col-span-5" : "lg:col-span-4")}>
+                                                    <span className="font-semibold text-foreground">
+                                                        1 {watchedUnitName} = {watchedMult} {watchedBaseUnit}
+                                                    </span>
+                                                    {effectiveRetailPack > 0 && (
+                                                        <span>
+                                                            {isWholesaleEnabled ? t('pos.retailMode') : t('common.price')}: <strong className="text-foreground">{currencySymbol}{effectiveRetailPack.toLocaleString()}</strong> ({currencySymbol}{(Math.round((effectiveRetailPack / watchedMult) * 100) / 100).toLocaleString()}/{watchedBaseUnit})
+                                                        </span>
+                                                    )}
+                                                    {isWholesaleEnabled && effectiveWsPack !== undefined && effectiveWsPack > 0 && (
+                                                        <span>
+                                                            {t('pos.wholesaleMode')}: <strong className="text-primary">{currencySymbol}{effectiveWsPack.toLocaleString()}</strong> ({currencySymbol}{(Math.round((effectiveWsPack / watchedMult) * 100) / 100).toLocaleString()}/{watchedBaseUnit})
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
 
                                 </CardContent>
@@ -1780,9 +1932,6 @@ function EditProductContent() {
                                                             )}
                                                         </FormDescription>
                                                         <FormMessage />
-                                                        <FormDescription className="text-[11px] text-muted-foreground">
-                                                            {t('inventory.baseUnitHint')}
-                                                        </FormDescription>
                                                     </FormItem>
                                                 )
                                             }}
@@ -1823,7 +1972,7 @@ function EditProductContent() {
                                         name="price"
                                         render={({ field }) => (
                                             <FormItem>
-                                                <FormLabel>{t('common.price')}</FormLabel>
+                                                <FormLabel>{isWholesaleEnabled ? t('inventory.retailPrice') : t('common.price')}</FormLabel>
                                                 <FormControl>
                                                     <Input type="number" step="0.01" placeholder="349.99" {...field} disabled={!canManageProduct} />
                                                 </FormControl>
@@ -1831,6 +1980,36 @@ function EditProductContent() {
                                             </FormItem>
                                         )}
                                     />
+                                    {isWholesaleEnabled && (
+                                        <FormField
+                                            control={form.control}
+                                            name="wholesalePrice"
+                                            render={({ field }) => (
+                                                <FormItem>
+                                                    <FormLabel className="flex items-center gap-1.5">
+                                                        {t('inventory.wholesalePriceOptional')}
+                                                        <TooltipProvider>
+                                                            <Tooltip delayDuration={300}>
+                                                                <TooltipTrigger asChild>
+                                                                    <Info className="h-4 w-4 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
+                                                                </TooltipTrigger>
+                                                                <TooltipContent className="max-w-[250px]">
+                                                                    <p>{t('inventory.wholesalePriceTooltip')}</p>
+                                                                </TooltipContent>
+                                                            </Tooltip>
+                                                        </TooltipProvider>
+                                                    </FormLabel>
+                                                    <FormControl>
+                                                        <Input type="number" step="0.01" min={0} placeholder={t('inventory.wholesalePricePlaceholder')} {...field} value={field.value ?? ''} disabled={!canManageProduct} />
+                                                    </FormControl>
+                                                    <FormDescription className="text-[11px] text-muted-foreground">
+                                                        {t('inventory.wholesalePriceHint')}
+                                                    </FormDescription>
+                                                    <FormMessage />
+                                                </FormItem>
+                                            )}
+                                        />
+                                    )}
                                     <FormField
                                         control={form.control}
                                         name="costPrice"

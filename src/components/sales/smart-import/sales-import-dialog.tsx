@@ -18,6 +18,7 @@ import {
   FileText,
   Loader2,
   MessageSquareText,
+  Monitor,
   PartyPopper,
   Receipt as ReceiptIcon,
   ShieldCheck,
@@ -57,6 +58,8 @@ import {
 } from '@/lib/import/sales';
 import { useSalesImport, type SalesImportSource } from './use-sales-import';
 import { ExcelUploadGuidePanel } from '@/components/shared/excel-upload-guide-panel';
+import { DesktopPanel } from '@/components/inventory/smart-import/input-panels';
+import { isNativeApp, isMobileApp } from '@/lib/platform';
 
 export default function SalesImportDialog({
   mode,
@@ -271,6 +274,31 @@ export default function SalesImportDialog({
                       <Sparkles className="h-2.5 w-2.5" /> AI · ~{importer.textQuote} credit
                     </span>
                   </button>
+
+                  {isNativeApp() && !isMobileApp() && (
+                    <button
+                      type="button"
+                      onClick={() => setPicked('desktop')}
+                      className="col-span-2 sm:col-span-4 flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/[0.04] p-3 text-start transition-colors hover:border-primary/60 hover:bg-primary/[0.08]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                          <Monitor className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-sm font-medium leading-tight">
+                            Pull from another desktop program
+                          </span>
+                          <span className="block text-xs leading-tight text-muted-foreground">
+                            Instant read, supervised auto-scroll, or 48h Shadow Watch on your old POS / accounting app
+                          </span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                        Free · Local
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 <input
@@ -285,6 +313,15 @@ export default function SalesImportDialog({
                   }}
                 />
               </div>
+            )}
+
+            {/* ── DESKTOP CAPTURE PANEL (WINDOWS DESKTOP) ── */}
+            {stage === 'pick' && picked === 'desktop' && (
+              <DesktopPanel
+                entityKind="sales"
+                busy={importer.busy}
+                onDone={importer.loadCaptured}
+              />
             )}
 
             {/* ── EXCEL / CSV FORMAT GUIDE PANEL ── */}

@@ -355,3 +355,38 @@ export function aiParseSalesDocument(
     currency: opts.currency,
   });
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Desktop / 48-Hour Shadow Capture — Groq-First Text-Only Organizer
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type AiShadowSnippet = {
+  appName: string;
+  windowTitle: string;
+  text: string;
+};
+
+export type AiOrganizedShadowResponse = {
+  products: AiRow[];
+  categories: string[];
+  customers: AiCustomerRow[];
+  sales: AiSaleDocumentRecord[];
+  note?: string | null;
+  credits?: CreditReceipt;
+};
+
+/**
+ * Send deduplicated local desktop/shadow OCR text snippets (zero images) to Zeneva's
+ * Groq-first fast-JSON endpoint to clean OCR noise, rejoin multi-line forms, classify
+ * Products / Customers / Historical Sales, and auto-assign clean store categories.
+ */
+export function aiOrganizeShadowCapture(
+  snippets: AiShadowSnippet[],
+  opts: { currency?: string; categories?: string[] } = {},
+): Promise<AiOrganizedShadowResponse> {
+  return call('organize-shadow-capture', {
+    snippets,
+    currency: opts.currency,
+    categories: opts.categories,
+  });
+}

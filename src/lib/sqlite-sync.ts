@@ -51,6 +51,24 @@ async function ensureSchema(loadedDb: Database) {
     console.error('SQLite Migration Error (sync_queue.business_id):', err);
   }
 
+  try {
+    const sessCols = await loadedDb.select<any[]>('PRAGMA table_info(shadow_sessions)');
+    if (sessCols.length > 0 && !sessCols.some((c) => c.name === 'target_title_filter')) {
+      await loadedDb.execute('ALTER TABLE shadow_sessions ADD COLUMN target_title_filter TEXT');
+    }
+  } catch (err) {
+    console.error('SQLite Migration Error (shadow_sessions.target_title_filter):', err);
+  }
+
+  try {
+    const obsCols = await loadedDb.select<any[]>('PRAGMA table_info(shadow_observations)');
+    if (obsCols.length > 0 && !obsCols.some((c) => c.name === 'raw_text')) {
+      await loadedDb.execute('ALTER TABLE shadow_observations ADD COLUMN raw_text TEXT');
+    }
+  } catch (err) {
+    console.error('SQLite Migration Error (shadow_observations.raw_text):', err);
+  }
+
   /*
    * Every lookup the app makes addressed these tables by `business_id` with no
    * supporting index, so each read was a table scan plus a temporary B-tree. The
@@ -70,6 +88,8 @@ async function ensureSchema(loadedDb: Database) {
     'CREATE INDEX IF NOT EXISTS idx_audit_logs_business ON audit_logs(business_id)',
     'CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue(status)',
     'CREATE INDEX IF NOT EXISTS idx_sync_queue_business_status ON sync_queue(business_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_shadow_obs_business_hash ON shadow_observations(business_id, content_hash)',
+    'CREATE INDEX IF NOT EXISTS idx_shadow_cand_business_status ON shadow_candidates(business_id, status, kind)',
     "CREATE INDEX IF NOT EXISTS idx_receipts_customer ON receipts(business_id, json_extract(data, '$.customer.id')) WHERE json_valid(data)",
   ];
   for (const sql of statements) {
@@ -277,6 +297,44 @@ export async function getOfflineDb() {
           business_id TEXT,
           data TEXT,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS shadow_sessions (
+          business_id TEXT PRIMARY KEY,
+          target_process TEXT,
+          target_app_name TEXT,
+          target_icon TEXT,
+          target_title_filter TEXT,
+          status TEXT,
+          started_at INTEGER,
+          expires_at INTEGER,
+          pages_captured INTEGER DEFAULT 0,
+          last_capture_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS shadow_observations (
+          id TEXT PRIMARY KEY,
+          business_id TEXT,
+          content_hash TEXT,
+          source_app TEXT,
+          window_title TEXT,
+          method TEXT,
+          raw_text TEXT,
+          captured_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS shadow_candidates (
+          id TEXT PRIMARY KEY,
+          business_id TEXT,
+          kind TEXT,
+          dedupe_key TEXT,
+          name TEXT,
+          payload TEXT,
+          confidence REAL,
+          sightings INTEGER DEFAULT 1,
+          first_seen_at INTEGER,
+          last_seen_at INTEGER,
+          status TEXT DEFAULT 'staged'
         );
       `);
       
@@ -1170,6 +1228,21 @@ export async function clearAllTables(businessId?: string): Promise<boolean> {
       ? [`DELETE FROM profiles WHERE json_valid(data) AND json_extract(data, '$.businessId') = $1`, [businessId]]
       : ['DELETE FROM profiles', []]
   );
+  statements.push(
+    businessId
+      ? ['DELETE FROM shadow_sessions WHERE business_id = $1', [businessId]]
+      : ['DELETE FROM shadow_sessions', []]
+  );
+  statements.push(
+    businessId
+      ? ['DELETE FROM shadow_observations WHERE business_id = $1', [businessId]]
+      : ['DELETE FROM shadow_observations', []]
+  );
+  statements.push(
+    businessId
+      ? ['DELETE FROM shadow_candidates WHERE business_id = $1', [businessId]]
+      : ['DELETE FROM shadow_candidates', []]
+  );
 
   try {
     for (const [sql, args] of statements) {
@@ -1181,4 +1254,411 @@ export async function clearAllTables(businessId?: string): Promise<boolean> {
     console.error('SQLite Clear Error:', err);
     return false;
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 48-Hour Shadow Migration Store (strictly scoped by businessId)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface StoredShadowSession {
+  businessId: string;
+  targetProcess: string;
+  targetAppName: string;
+  targetIcon: string | null;
+  targetTitleFilter?: string | null;
+  status: 'active' | 'paused' | 'completed';
+  startedAt: number;
+  expiresAt: number;
+  pagesCaptured: number;
+  lastCaptureAt: number | null;
+}
+
+export interface StoredShadowSnippet {
+  id: string;
+  sourceApp: string;
+  windowTitle: string;
+  rawText: string;
+  capturedAt: number;
+}
+
+export interface StoredShadowCandidate {
+  id: string;
+  businessId: string;
+  kind: 'product' | 'customer' | 'sale';
+  dedupeKey: string;
+  name: string;
+  payload: Record<string, any>;
+  confidence: number;
+  sightings: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  status: 'staged' | 'imported' | 'ignored';
+}
+
+const lsSessionKey = (businessId: string) => `zeneva_shadow_session_${businessId}`;
+const lsCandidatesKey = (businessId: string) => `zeneva_shadow_candidates_${businessId}`;
+const lsHashesKey = (businessId: string) => `zeneva_shadow_hashes_${businessId}`;
+const lsSnippetsKey = (businessId: string) => `zeneva_shadow_snippets_${businessId}`;
+
+export async function getShadowSession(businessId: string): Promise<StoredShadowSession | null> {
+  if (!businessId) return null;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      const rows = await db.select<any[]>(
+        'SELECT * FROM shadow_sessions WHERE business_id = $1 LIMIT 1',
+        [businessId],
+      );
+      if (rows.length > 0) {
+        const r = rows[0];
+        return {
+          businessId: r.business_id,
+          targetProcess: r.target_process || '',
+          targetAppName: r.target_app_name || '',
+          targetIcon: r.target_icon || null,
+          targetTitleFilter: r.target_title_filter || null,
+          status: (r.status as StoredShadowSession['status']) || 'paused',
+          startedAt: Number(r.started_at) || 0,
+          expiresAt: Number(r.expires_at) || 0,
+          pagesCaptured: Number(r.pages_captured) || 0,
+          lastCaptureAt: r.last_capture_at ? Number(r.last_capture_at) : null,
+        };
+      }
+      return null;
+    } catch (err) {
+      console.warn('SQLite getShadowSession fallback:', err);
+    }
+  }
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(lsSessionKey(businessId)) : null;
+    return raw ? (JSON.parse(raw) as StoredShadowSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveShadowSession(session: StoredShadowSession): Promise<void> {
+  if (!session.businessId) return;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      await executeWithRetry(
+        db,
+        `INSERT OR REPLACE INTO shadow_sessions
+         (business_id, target_process, target_app_name, target_icon, target_title_filter, status, started_at, expires_at, pages_captured, last_capture_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          session.businessId,
+          session.targetProcess,
+          session.targetAppName,
+          session.targetIcon,
+          session.targetTitleFilter ?? null,
+          session.status,
+          session.startedAt,
+          session.expiresAt,
+          session.pagesCaptured,
+          session.lastCaptureAt,
+        ],
+      );
+      return;
+    } catch (err) {
+      console.warn('SQLite saveShadowSession fallback:', err);
+    }
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(lsSessionKey(session.businessId), JSON.stringify(session));
+    }
+  } catch {}
+}
+
+export async function deleteShadowSession(businessId: string): Promise<void> {
+  if (!businessId) return;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      await executeWithRetry(db, 'DELETE FROM shadow_sessions WHERE business_id = $1', [businessId]);
+    } catch (err) {
+      console.warn('SQLite deleteShadowSession warning:', err);
+    }
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(lsSessionKey(businessId));
+    }
+  } catch {}
+}
+
+export async function hasShadowObservationHash(businessId: string, contentHash: string): Promise<boolean> {
+  if (!businessId || !contentHash) return false;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      const rows = await db.select<any[]>(
+        'SELECT id FROM shadow_observations WHERE business_id = $1 AND content_hash = $2 LIMIT 1',
+        [businessId, contentHash],
+      );
+      return rows.length > 0;
+    } catch {}
+  }
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(lsHashesKey(businessId)) : null;
+    const list: string[] = raw ? JSON.parse(raw) : [];
+    return list.includes(contentHash);
+  } catch {
+    return false;
+  }
+}
+
+export async function recordShadowObservation(obs: {
+  id: string;
+  businessId: string;
+  contentHash: string;
+  sourceApp: string;
+  windowTitle: string;
+  method: string;
+  rawText?: string;
+  capturedAt: number;
+}): Promise<void> {
+  if (!obs.businessId) return;
+  const trimmedText = obs.rawText ? obs.rawText.slice(0, 3500) : '';
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      await executeWithRetry(
+        db,
+        `INSERT OR IGNORE INTO shadow_observations
+         (id, business_id, content_hash, source_app, window_title, method, raw_text, captured_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          obs.id,
+          obs.businessId,
+          obs.contentHash,
+          obs.sourceApp,
+          obs.windowTitle,
+          obs.method,
+          trimmedText,
+          obs.capturedAt,
+        ],
+      );
+      // Keep local observation text bounded (most recent 80 distinct screens per tenant)
+      await executeWithRetry(
+        db,
+        `DELETE FROM shadow_observations
+         WHERE business_id = $1
+           AND id NOT IN (
+             SELECT id FROM shadow_observations
+             WHERE business_id = $1
+             ORDER BY captured_at DESC
+             LIMIT 80
+           )`,
+        [obs.businessId],
+      );
+      return;
+    } catch {}
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      const raw = localStorage.getItem(lsHashesKey(obs.businessId));
+      const list: string[] = raw ? JSON.parse(raw) : [];
+      if (!list.includes(obs.contentHash)) {
+        list.push(obs.contentHash);
+        localStorage.setItem(lsHashesKey(obs.businessId), JSON.stringify(list.slice(-500)));
+      }
+      if (trimmedText) {
+        const rawSnips = localStorage.getItem(lsSnippetsKey(obs.businessId));
+        const snips: StoredShadowSnippet[] = rawSnips ? JSON.parse(rawSnips) : [];
+        snips.unshift({
+          id: obs.id,
+          sourceApp: obs.sourceApp,
+          windowTitle: obs.windowTitle,
+          rawText: trimmedText,
+          capturedAt: obs.capturedAt,
+        });
+        localStorage.setItem(lsSnippetsKey(obs.businessId), JSON.stringify(snips.slice(0, 40)));
+      }
+    }
+  } catch {}
+}
+
+export async function getShadowObservationSnippets(
+  businessId: string,
+  limit = 80,
+): Promise<StoredShadowSnippet[]> {
+  if (!businessId) return [];
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      const rows = await db.select<any[]>(
+        `SELECT id, source_app, window_title, raw_text, captured_at
+         FROM shadow_observations
+         WHERE business_id = $1 AND raw_text IS NOT NULL AND length(trim(raw_text)) > 0
+         ORDER BY captured_at DESC
+         LIMIT $2`,
+        [businessId, limit],
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        sourceApp: r.source_app || 'Legacy POS',
+        windowTitle: r.window_title || '',
+        rawText: r.raw_text || '',
+        capturedAt: Number(r.captured_at) || 0,
+      }));
+    } catch (err) {
+      console.warn('SQLite getShadowObservationSnippets fallback:', err);
+    }
+  }
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(lsSnippetsKey(businessId)) : null;
+    const list: StoredShadowSnippet[] = raw ? JSON.parse(raw) : [];
+    return list.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+export async function getShadowCandidates(businessId: string): Promise<StoredShadowCandidate[]> {
+  if (!businessId) return [];
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      const rows = await db.select<any[]>(
+        'SELECT * FROM shadow_candidates WHERE business_id = $1 ORDER BY last_seen_at DESC',
+        [businessId],
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        businessId: r.business_id,
+        kind: r.kind,
+        dedupeKey: r.dedupe_key,
+        name: r.name,
+        payload: (() => {
+          try {
+            return JSON.parse(r.payload || '{}');
+          } catch {
+            return {};
+          }
+        })(),
+        confidence: Number(r.confidence) || 0.75,
+        sightings: Number(r.sightings) || 1,
+        firstSeenAt: Number(r.first_seen_at) || 0,
+        lastSeenAt: Number(r.last_seen_at) || 0,
+        status: r.status || 'staged',
+      }));
+    } catch (err) {
+      console.warn('SQLite getShadowCandidates fallback:', err);
+    }
+  }
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(lsCandidatesKey(businessId)) : null;
+    return raw ? (JSON.parse(raw) as StoredShadowCandidate[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertShadowCandidates(
+  businessId: string,
+  candidates: StoredShadowCandidate[],
+): Promise<void> {
+  if (!businessId || candidates.length === 0) return;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      // Chunked multi-row atomic INSERT via `upsertRows` so 200 staged items execute in
+      // 2-3 SQLite statements instead of 200 sequential IPC hops contending with live POS checkouts.
+      const rows = candidates.map((c) => [
+        c.id,
+        businessId,
+        c.kind,
+        c.dedupeKey,
+        c.name,
+        JSON.stringify(c.payload),
+        c.confidence,
+        c.sightings,
+        c.firstSeenAt,
+        c.lastSeenAt,
+        c.status,
+      ]);
+      await upsertRows(
+        db,
+        'shadow_candidates',
+        [
+          'id',
+          'business_id',
+          'kind',
+          'dedupe_key',
+          'name',
+          'payload',
+          'confidence',
+          'sightings',
+          'first_seen_at',
+          'last_seen_at',
+          'status',
+        ],
+        rows,
+      );
+      return;
+    } catch (err) {
+      console.warn('SQLite upsertShadowCandidates fallback:', err);
+    }
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      const existing = await getShadowCandidates(businessId);
+      const map = new Map(existing.map((c) => [c.id, c]));
+      for (const c of candidates) map.set(c.id, c);
+      localStorage.setItem(lsCandidatesKey(businessId), JSON.stringify([...map.values()]));
+    }
+  } catch {}
+}
+
+export async function updateShadowCandidateStatus(
+  businessId: string,
+  ids: string[],
+  status: 'staged' | 'imported' | 'ignored',
+): Promise<void> {
+  if (!businessId || ids.length === 0) return;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      for (const id of ids) {
+        await executeWithRetry(
+          db,
+          'UPDATE shadow_candidates SET status = $1 WHERE id = $2 AND business_id = $3',
+          [status, id, businessId],
+        );
+      }
+      return;
+    } catch (err) {
+      console.warn('SQLite updateShadowCandidateStatus fallback:', err);
+    }
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      const idSet = new Set(ids);
+      const list = (await getShadowCandidates(businessId)).map((c) =>
+        idSet.has(c.id) ? { ...c, status } : c,
+      );
+      localStorage.setItem(lsCandidatesKey(businessId), JSON.stringify(list));
+    }
+  } catch {}
+}
+
+export async function clearShadowCandidates(businessId: string): Promise<void> {
+  if (!businessId) return;
+  const db = await getOfflineDb();
+  if (db) {
+    try {
+      await executeWithRetry(db, 'DELETE FROM shadow_candidates WHERE business_id = $1', [businessId]);
+      await executeWithRetry(db, 'DELETE FROM shadow_observations WHERE business_id = $1', [businessId]);
+    } catch {}
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(lsCandidatesKey(businessId));
+      localStorage.removeItem(lsHashesKey(businessId));
+      localStorage.removeItem(lsSnippetsKey(businessId));
+    }
+  } catch {}
 }

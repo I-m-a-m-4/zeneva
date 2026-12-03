@@ -169,8 +169,8 @@ function extractMessageText(msg: any, defaultFallback?: string): string {
           const totalAmt = out.totalPurchasesAmount ? ' (Total: ' + (out.currency || '₦') + Number(out.totalPurchasesAmount).toLocaleString() + ')' : '';
           return '[Checked Purchases: ' + (out.total || out.purchases?.length || 0) + ' records' + totalAmt + ']';
         }
-        if (out?.type === 'PRODUCT_LIST') {
-          return '[Found Products: ' + (out.totalMatches || out.products?.length || 0) + ' items for "' + (out.title || '') + '"]';
+        if (out?.type === 'PRODUCT_LIST' || out?.type === 'PRODUCT_TABLE') {
+          return '[Found Products: ' + (out.totalMatches || out.products?.length || out.rows?.length || 0) + ' items for "' + (out.title || '') + '"]';
         }
         if (out?.type === 'PROPOSAL') {
           return '[Generated Proposal: ' + (out.title || out.proposalType || 'Action Proposal') + ']';
@@ -737,19 +737,20 @@ export default function AdminAIUsage() {
       const bMatch = businessRows.find(b => b.id === session.businessId);
       const storeName = bMatch?.name || session.businessName || 'Unnamed Store';
       
+      const msgCount = (session.messages?.length || session.adminMessages?.length || 0);
       if (!grouped.has(session.businessId)) {
         grouped.set(session.businessId, {
           ...session,
           businessName: storeName,
           allSessions: [session],
-          totalTurnsCount: session.turnsCount || (session.messages?.length ? Math.ceil(session.messages.length / 2) : 1),
+          totalTurnsCount: session.turnsCount || (msgCount ? Math.ceil(msgCount / 2) : 1),
           totalTokens: (session.tokensIn || 0) + (session.tokensOut || 0),
           bMatchTokens: bMatch?.windowTokens || 0,
         });
       } else {
         const existing = grouped.get(session.businessId);
         existing.allSessions.push(session);
-        existing.totalTurnsCount += session.turnsCount || (session.messages?.length ? Math.ceil(session.messages.length / 2) : 1);
+        existing.totalTurnsCount += session.turnsCount || (msgCount ? Math.ceil(msgCount / 2) : 1);
         existing.totalTokens += (session.tokensIn || 0) + (session.tokensOut || 0);
       }
     }
@@ -2309,7 +2310,7 @@ export default function AdminAIUsage() {
               </div>
             ) : (
               selectedSessionForModal.allSessions.slice().reverse().flatMap((sess: any, sIdx: number) => {
-                const msgs = sess.messages || [];
+                const msgs = (Array.isArray(sess.messages) && sess.messages.length > 0 ? sess.messages : sess.adminMessages) || [];
                 return [
                   <div key={`sep-${sIdx}`} className="flex items-center gap-4 my-6">
                     <div className="h-px bg-slate-200 flex-1" />
@@ -2374,7 +2375,7 @@ export default function AdminAIUsage() {
                 if (!selectedSessionForModal?.allSessions) return;
                 const transcriptText = selectedSessionForModal.allSessions.slice().reverse()
                   .flatMap((sess: any) => {
-                    const messages = sess.messages || [];
+                    const messages = (Array.isArray(sess.messages) && sess.messages.length > 0 ? sess.messages : sess.adminMessages) || [];
                     const sessionPrefix = `--- Session: ${formatSessionTime(sess.updatedAt || sess.createdAt)} ---\n`;
                     const msgsText = messages.map((m: any) => `[${m.role?.toUpperCase()}]: ${extractMessageText(m)}`).join('\n\n');
                     return sessionPrefix + msgsText;

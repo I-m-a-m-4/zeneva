@@ -91,6 +91,11 @@ export const TRACE_TOOL_LABELS: Record<string, string> = {
   proposeLowStockThreshold: 'Drafting threshold change',
   proposeSale: 'Ringing up the sale',
   searchWebForImages: 'Searching web for images',
+  lookupProductSpecs: 'Looking up product specs',
+  checkLiveMarketPrices: 'Checking live market prices',
+  scanNafdacSafetyAlerts: 'Scanning recall & safety alerts',
+  findInStockAlternatives: 'Finding in-stock alternatives',
+  findWholesaleSuppliers: 'Searching wholesale distributors',
   getProductStockHistory: 'Reading stock history',
   setPageTimeRange: 'Setting date filter',
   executePageAction: 'Executing page action',
@@ -161,13 +166,13 @@ export function classifyToolCategory(toolName: string): TraceCategory {
     return 'navigation';
   }
   if (/Customer|Loyalty|AtRisk/i.test(toolName)) return 'customer';
-  if (/Staff|Branch|Audit|LossPrevention|BusinessRating|BusinessOverview/i.test(toolName)) {
+  if (/Staff|Branch|Audit|LossPrevention|BusinessRating|BusinessOverview|Nafdac/i.test(toolName)) {
     return 'audit';
   }
-  if (/Sales|DailyReport|Revenue|Growth|Peak|ComparePeriods|Transactions|Invoice|Expense|Purchase|Margin|TopSelling|WorstSelling/i.test(toolName)) {
+  if (/Sales|DailyReport|Revenue|Growth|Peak|ComparePeriods|Transactions|Invoice|Expense|Purchase|Margin|TopSelling|WorstSelling|MarketPrices/i.test(toolName)) {
     return 'sales';
   }
-  if (/Product|Stock|Inventory|DeadStock|Expir|Category|Reorder|Image|DataHealth/i.test(toolName)) {
+  if (/Product|Stock|Inventory|DeadStock|Expir|Category|Reorder|Image|DataHealth|Alternatives|Suppliers/i.test(toolName)) {
     return 'inventory';
   }
   return 'analysis';

@@ -40,6 +40,8 @@
  * write-off, the price edit and the timestamp.
  */
 
+import { resolveCatalogUnitPrice, resolveReceiptLineUnitCost } from '@/lib/uom';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Public shapes
 // ─────────────────────────────────────────────────────────────────────────────
@@ -573,7 +575,8 @@ function buildContext(input: ForensicInput): Ctx {
     for (const item of r.items ?? []) {
       const qty = num(item?.quantity);
       const price = num(item?.price);
-      const cost = num(item?.costPrice);
+      const product = productById.get(item?.productId);
+      const cost = resolveReceiptLineUnitCost(item, product, { treatZeroAsMissing: true }) ?? 0;
       if (qty <= 0) continue;
 
       if (cost > 0 && price < cost) {
@@ -1079,7 +1082,10 @@ const detectBelowCost: Detector = {
       const receipts = ctx.paid.filter(
         (r) =>
           r.createdBy === s.id &&
-          (r.items ?? []).some((i: any) => num(i.costPrice) > 0 && num(i.price) < num(i.costPrice)),
+          (r.items ?? []).some((i: any) => {
+            const cost = resolveReceiptLineUnitCost(i, ctx.productById.get(i?.productId), { treatZeroAsMissing: true }) ?? 0;
+            return cost > 0 && num(i.price) < cost;
+          }),
       );
 
       out.push({
@@ -1127,7 +1133,10 @@ const detectPriceOverrides: Detector = {
         if (!r.createdBy) continue;
         for (const item of r.items ?? []) {
           const product = ctx.productById.get(item?.productId);
-          const listed = num(product?.price);
+          const itemTier = item?.priceTier === 'wholesale' || r?.priceTier === 'wholesale' ? 'wholesale' : 'retail';
+          const listed = product
+            ? resolveCatalogUnitPrice(product, item?.unit, item?.multiplier, itemTier)
+            : 0;
           const paidPrice = num(item?.price);
           const qty = num(item?.quantity);
           if (listed <= 0 || qty <= 0 || paidPrice >= listed * 0.8) continue;

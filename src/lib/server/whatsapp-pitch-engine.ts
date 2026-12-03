@@ -228,14 +228,14 @@ function detectPlatformAndGap(
     return {
       platform,
       gapHint:
-        'high-value prescriptions, skincare & OTC stock with batch/expiry dates and walk-in counter queues — one missed expiry, network drop, or unlogged cashier void quietly eats margin every week',
+        'managing prescriptions, imported skincare & OTC stock with batch/expiry dates and branch transfers — one missed expiry, stock mismatch, or unlogged cashier void quietly eats margin every week',
     };
   }
   if (/supermarket|grocery|grocer|minimart|mart|provisions/i.test(vertical)) {
     return {
       platform,
       gapHint:
-        'fast-moving checkout queues across hundreds of daily SKUs where slow network freezes tills and unlogged cashier voids/discounts quietly leak daily cash',
+        'managing fast-moving aisles across hundreds of daily SKUs where manual stock counts, branch reconciliation, and unlogged cashier voids/discounts quietly leak daily margin',
     };
   }
   if (/electronic|phone|gadget|laptop|solar|inverter|appliance|computer/i.test(vertical)) {
@@ -263,13 +263,13 @@ function detectPlatformAndGap(
     return {
       platform,
       gapHint:
-        `online orders run on ${platform}, while in-store walk-in sales, thermal receipts, offline checkout, and cashier anti-theft logs still sit disconnected`,
+        `online orders run on ${platform}, while in-store walk-in sales, live branch inventory, thermal receipts, and cashier audit logs still sit disconnected`,
     };
   }
   return {
     platform,
     gapHint:
-      'walk-in counter sales, WhatsApp orders, stock levels, and end-of-day cashier balancing have to be reconciled manually — especially when internet drops during busy hours',
+      'walk-in counter sales, stock levels across shelves/branches, WhatsApp orders, and end-of-day cashier balancing still have to be reconciled manually',
   };
 }
 
@@ -459,12 +459,12 @@ function buildGroundedFallbackPitches(params: {
         : `I looked at ${params.companyName} in ${city}`;
 
   const solutionPicture = verticalRaw.includes('pharmac')
-    ? 'offline-first POS that keeps printing receipts even when network drops, batch/expiry alerts, and automatic cashier anti-theft logs so you see true daily profit from your phone'
+    ? 'a clean multi-branch pharmacy POS & inventory system that tracks batch expiry, syncs stock transfers across outlets, flags cashier voids automatically, and sends WhatsApp receipts directly to patients'
     : verticalRaw.includes('electronic') || verticalRaw.includes('phone')
-      ? 'offline-first POS with IMEI/serial tracking, instant WhatsApp warranty receipts, and strict cashier audit trails so every high-ticket unit is accounted for'
+      ? 'a clean store POS & inventory system with IMEI/serial tracking, instant WhatsApp warranty receipts, and strict cashier audit trails so every high-ticket unit is accounted for'
       : verticalRaw.includes('wholesale')
-        ? 'offline-first POS that handles carton-to-piece stock, B2B credit invoices, and customer debt tracking cleanly from your phone or counter PC'
-        : 'offline-first POS that keeps printing thermal receipts even when internet drops, real-time stock control, and cashier anti-theft audit logs you can check live from your phone';
+        ? 'a clean POS & inventory system that handles carton-to-piece stock, B2B credit invoices, and customer debt tracking smoothly from your phone or counter PC'
+        : 'a clean POS & inventory system that keeps live stock, multi-branch sales, WhatsApp/thermal receipts, and cashier audit logs in one place you can check from your phone';
 
   const firstName = params.recipientName ? params.recipientName.split(' ')[0] : '';
   const salutation = firstName ? `${greeting} ${firstName}` : greeting;
@@ -560,7 +560,7 @@ export async function craftCompellingWhatsAppPitch(params: {
     touch2AfterConfirm?: string;
     observedGap?: string;
   }>({
-    system: `You are Bello Imam, founder of Zeneva (an offline-first POS, inventory, B2B invoicing, thermal receipt, WhatsApp receipt & anti-theft cashier audit OS for retail businesses on Windows, Android, and Web).
+    system: `You are Bello Imam, founder of Zeneva (a modern POS, real-time inventory, multi-branch management, B2B invoicing, WhatsApp/thermal receipt & cashier audit OS for retail businesses on Windows, Android, and Web — with offline reliability built in quietly under the hood).
 
 Your job is to write a hyper-compelling WhatsApp outreach pitch modeled strictly on this proven winning benchmark that closed a paying Nigerian client:
 BENCHMARK STYLE:
@@ -568,13 +568,14 @@ BENCHMARK STYLE:
 
 STUDY WHY THIS CONVERTED AND REPLICATE THE EXACT 4 BEATS FOR ZENEVA:
 1. SPECIFIC PROOF YOU LOOKED: Name their real business + 2–3 REAL products, services, prices, or branches ONLY from the FACTS PROVIDED BELOW. NEVER invent prices, branches, or products that are not in the facts. If no prices appear in the facts, mention their real products/niche/city/platform instead — never make up numbers.
-2. CONCRETE OBSERVED GAP: Point out the real operational/revenue gap tied to their exact items or storefront (e.g., high-value stock without live cashier anti-theft audit logs, WhatsApp/DM orders disconnected from counter stock, cloud POS halting when network drops, manual expiry/IMEI tracking, or slow spreadsheet reconciliation).
-3. CRYSTAL-CLEAR PICTURE OF ZENEVA: In 1 crisp plain-English sentence, paint what Zeneva does specifically for their type of store (offline-first POS that prints receipts even without internet, real-time stock & cashier void alerts on the owner's phone, WhatsApp receipts/invoices, and instant Excel catalog import).
+2. CONCRETE OBSERVED GAP: Point out the real operational/revenue gap tied to their exact items or storefront (e.g., manual batch expiry & multi-branch stock transfers, high-value stock without live cashier void/audit alerts, WhatsApp/DM orders disconnected from counter stock, or slow end-of-day spreadsheet reconciliation). NEVER make "internet drops" or "offline support" the main pain point or hook.
+3. CRYSTAL-CLEAR PICTURE OF ZENEVA: In 1 crisp plain-English sentence, paint how Zeneva makes running their store and tracking inventory effortless (fast barcode checkout, live multi-branch inventory & expiry tracking, real-time cashier void & profit visibility on the owner's phone, WhatsApp receipts/invoices, and instant Excel catalog import). NEVER lead with or use "offline-first" or "prints receipts without internet" as the punchline — offline support is only a quiet background capability, never the headline.
 4. PERMISSION MICRO-CTA: End with a warm, zero-pressure question like "I have a short 60-second demo video showing how a [their vertical] runs on it — would you like to see it?"
 
 HARD RULES:
 - ZERO URLs, ZERO links, ZERO "zeneva.space", ZERO hashtags, ZERO emojis in the messages (prevents WhatsApp bans and sounds like a calm, high-status founder).
-- NEVER use buzzwords ("game-changer", "revolutionize", "seamless", "leverage", "unlock", "skyrocket", "robust").
+- NEVER lead with "offline-first", "works offline", or "prints without internet" as the punchline — lead with making store management, inventory accuracy, branch tracking, and daily profit effortless.
+- NEVER use hype buzzwords ("game-changer", "revolutionize", "leverage", "unlock", "skyrocket", "robust").
 - Length: 55–85 words for directPitch and touch2AfterConfirm.
 - Start directPitch with "${greeting}" (and recipient first name if known).
 - Start touch2AfterConfirm with "${greeting}, thank you for confirming."

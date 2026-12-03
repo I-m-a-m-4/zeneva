@@ -62,6 +62,7 @@ import {
   Check,
   X,
   Camera,
+  Globe,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import MarketingHeader from '@/components/layout/marketing-header';
@@ -329,6 +330,18 @@ const CAPABILITIES: {
       'Interactive restock proposals with 1-tap inventory updates',
       'Visual shelf counting and facing audits from shelf photos',
       'Instant product recognition and price lookup from a picture',
+    ],
+  },
+  {
+    icon: Globe,
+    accent: 'var(--zia-cyan)',
+    title: 'Live market, product & supplier intelligence',
+    blurb: 'Cross-check your store against live market prices, product recalls, in-stock substitutes, and regional distributors.',
+    points: [
+      'Live market price benchmarking compares Retail, Wholesale & Cost against online listings — with 1-tap price proposal cards',
+      'Product recall & safety scanner sweeps active catalog items against official regulatory and counterfeit alerts (including NAFDAC)',
+      'Out-of-stock alternative finder resolves product specs or ingredients and surfaces comparable in-stock items on your shelves',
+      '1-click product spec & pack auto-fill plus verified wholesale supplier discovery on low-stock reorders',
     ],
   },
   {
@@ -682,7 +695,7 @@ function Hero() {
           </motion.div>
 
           <p className="zia-caption mt-8" style={{ color: 'rgba(255,255,255,.5)' }}>
-            44 tools over your own data · included in every plan · no card to try
+            58 tools over your own data &amp; live web intelligence · included in every plan · no card to try
           </p>
         </div>
       </div>
@@ -697,7 +710,7 @@ function Capabilities() {
       <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-12">
         <div className="max-w-3xl">
           <Eyebrow tone="light">What you can ask</Eyebrow>
-          <h2 className="zia-display-lg mt-6">One assistant. Forty-four tools.</h2>
+          <h2 className="zia-display-lg mt-6">One assistant. Fifty-eight tools.</h2>
           <p className="zia-body-md zia-measure mt-6" style={{ color: 'var(--zia-ink-soft)' }}>
             Grouped by the question you actually have, not by what the tools are
             called. Every line below is backed by something Zen AI can really
