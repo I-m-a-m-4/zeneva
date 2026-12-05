@@ -2,6 +2,7 @@
 'use client';
 
 import * as React from 'react';
+import { hasUserPermission } from '@/lib/permissions';
 import Link from "next/link";
 import { useRouter, useSearchParams } from 'next/navigation';
 import NProgress from 'nprogress';
@@ -39,10 +40,13 @@ import {
   Camera,
   Archive,
   ArchiveRestore,
-  QrCode
+  QrCode,
+  CalendarClock
 } from "lucide-react";
 import { ReorderInvoiceModal } from '@/components/inventory/reorder-invoice-modal';
 import { formatStockBreakdown } from '@/lib/uom';
+import { ExpiryTrackerTab } from '@/components/inventory/expiry-tracker-tab';
+import { daysUntilExpiry, parseExpiryDate, summarizeInventoryExpiry } from '@/lib/expiry';
 import InventoryDepletionCard from '@/components/reports/inventory-depletion-card';
 import {
   ResponsiveContainer,
@@ -334,7 +338,6 @@ function InventoryPageContent() {
   const [barcodeProduct, setBarcodeProduct] = React.useState<Product | null>(null);
   const [isScannerOpen, setIsScannerOpen] = React.useState(false);
   const [isVisionScannerOpen, setIsVisionScannerOpen] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState('all');
   const [healthFilter, setHealthFilter] = React.useState<'all'|'missing-image'|'out-of-stock'|'low-stock'|'negative'|'missing-cost-price'>('all');
   const [analyticsPeriod, setAnalyticsPeriod] = React.useState<'30d' | '90d' | '6m' | '1y' | 'all'>('30d');
   const [isManualSearching, setIsManualSearching] = React.useState(false);
@@ -389,6 +392,12 @@ function InventoryPageContent() {
 
   const searchParams = useSearchParams();
   const initialSortBy = (searchParams.get('sortBy') as any) || 'name';
+  const initialTabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = React.useState(
+    initialTabParam === 'health' || initialTabParam === 'expiry' || initialTabParam === 'analytics' || initialTabParam === 'history'
+      ? initialTabParam
+      : 'all'
+  );
 
   const [stockFilter, setStockFilter] = React.useState('all');
   const [categoryFilter, setCategoryFilter] = React.useState('all');
@@ -425,6 +434,10 @@ function InventoryPageContent() {
     if (s === 'stock-desc' || s === 'stock-asc' || s === 'name' || s === 'newest') {
       setSortBy(s as any);
     }
+    const tab = searchParams.get('tab');
+    if (tab === 'all' || tab === 'health' || tab === 'expiry' || tab === 'analytics' || tab === 'history') {
+      setActiveTab(tab);
+    }
   }, [searchParams]);
 
   // AI Co-Pilot Page Action Listener
@@ -460,11 +473,11 @@ function InventoryPageContent() {
   // Subscription logic removed here as it is now handled by the root layout's subscription guard overlay.
 
   const userRole = currentUserProfile?.role;
-  const canManageStock = currentUserProfile?.permissions?.manage_inventory ?? (userRole === 'admin' || userRole === 'manager');
-  const canViewCostPrice = userRole === 'admin' || userRole === 'owner' || 
+  const canManageStock = hasUserPermission(currentUserProfile, 'manage_inventory', { businessOwnerId: business?.ownerId });
+  const canViewCostPrice = userRole === 'admin' || (userRole as string) === 'owner' || 
     (userRole === 'manager' && business?.settings?.allowManagerCostPriceView !== false) ||
     currentUserProfile?.permissions?.view_cost_price === true;
-  const canExportData = (userRole === 'admin' || userRole === 'owner' || currentUserProfile?.permissions?.export_data === true) && business?.settings?.allowDataExport !== false;
+  const canExportData = hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
 
   // Get IDs of products queued for deletion
   const queuedDeletionIds = React.useMemo(() => {
@@ -579,6 +592,8 @@ function InventoryPageContent() {
     return { missingImages: missing, outOfStock: oos, lowStock: low, negativeStock: neg, missingCostPrice: missingCost, total, score, availabilityScore, completenessScore, accuracyScore, costCompletenessScore };
   }, [products]);
 
+  const expirySummary = React.useMemo(() => summarizeInventoryExpiry(products || []), [products]);
+
   const analyticsData = React.useMemo(() => {
     if (!products || products.length === 0) {
       return {
@@ -647,17 +662,17 @@ function InventoryPageContent() {
       catEntry.stock += stock;
 
       if (p.expiryDate) {
-        const expDate = p.expiryDate instanceof Date ? p.expiryDate : (p.expiryDate as any).toDate ? (p.expiryDate as any).toDate() : new Date(p.expiryDate);
-        if (expDate <= thirtyDaysFromNow) {
+        const expDate = parseExpiryDate(p.expiryDate);
+        if (expDate && expDate <= thirtyDaysFromNow) {
           expiringSoon.push(p);
         }
       }
     });
 
     expiringSoon.sort((a, b) => {
-      const dA = a.expiryDate instanceof Date ? a.expiryDate : new Date(a.expiryDate as any);
-      const dB = b.expiryDate instanceof Date ? b.expiryDate : new Date(b.expiryDate as any);
-      return dA.getTime() - dB.getTime();
+      const dA = parseExpiryDate(a.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      const dB = parseExpiryDate(b.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      return dA - dB;
     });
 
     if (receipts && receipts.length > 0) {
@@ -1562,12 +1577,21 @@ function InventoryPageContent() {
       </div>
 
       <div className="w-full mb-4">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full md:max-w-2xl">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full md:max-w-3xl">
           <TabsList className="flex w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar">
             <TabsTrigger value="all">{t('inventory.tabAllProducts')}</TabsTrigger>
             <TabsTrigger value="health" className="flex items-center gap-1.5">
               {t('inventory.tabHealth')}
               {healthMetrics.total > 0 && <span className="flex h-2 w-2 rounded-full bg-red-500" />}
+            </TabsTrigger>
+            <TabsTrigger value="expiry" className="flex items-center gap-1.5">
+              <CalendarClock className="h-3.5 w-3.5 text-orange-500" />
+              <span>Expiry Alerts</span>
+              {expirySummary.urgentCount > 0 && (
+                <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-4 font-mono">
+                  {expirySummary.urgentCount}
+                </Badge>
+              )}
             </TabsTrigger>
             <TabsTrigger value="analytics" className="flex items-center gap-1.5">
               Analytics
@@ -1578,6 +1602,26 @@ function InventoryPageContent() {
           </TabsList>
         </Tabs>
       </div>
+
+      {activeTab === 'expiry' && (
+        <ExpiryTrackerTab
+          products={products || []}
+          searchTerm={searchTerm}
+          currencySymbol={currencySymbol}
+          canManageStock={canManageStock}
+          canViewCostPrice={canViewCostPrice}
+          canExportData={canExportData}
+          isReadOnlyStore={isReadOnlyStore}
+          onQuickEdit={(product) => setQuickEditProduct(product)}
+          onOpenDetails={(productId) => router.push(`/inventory/details?id=${productId}`)}
+          onBulkDiscountExpiring={(productIds, instruction) => {
+            setSelectedProductIds(productIds);
+            setBulkEditInitialMode('ai');
+            setBulkEditInitialInstruction(instruction);
+            setIsBulkEditDialogOpen(true);
+          }}
+        />
+      )}
 
       {activeTab === 'history' && (
         <div className="space-y-6 mb-6">
@@ -1853,19 +1897,34 @@ function InventoryPageContent() {
 
             {/* Expiring Soon */}
             <Card className="border-rose-500/30">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base font-semibold flex items-center gap-2 text-rose-600 dark:text-rose-400">
-                  <span>⏳</span> Expiring Soon (Next 30 Days)
-                </CardTitle>
-                <CardDescription>Stock approaching expiration</CardDescription>
+              <CardHeader className="pb-2 flex flex-row items-start justify-between space-y-0">
+                <div>
+                  <CardTitle className="text-base font-semibold flex items-center gap-2 text-rose-600 dark:text-rose-400">
+                    <span>⏳</span> Expiring Soon (Next 30 Days)
+                  </CardTitle>
+                  <CardDescription>Stock approaching expiration</CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setActiveTab('expiry')}
+                  className="text-xs text-rose-600 dark:text-rose-400 h-7 px-2"
+                >
+                  View All →
+                </Button>
               </CardHeader>
               <CardContent className="space-y-2">
                 {analyticsData.expiringSoon.length > 0 ? (
                   analyticsData.expiringSoon.slice(0, 5).map((p) => {
-                    const expDate = p.expiryDate instanceof Date ? p.expiryDate : new Date(p.expiryDate as any);
-                    const daysRemaining = Math.ceil((expDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
+                    const expDate = parseExpiryDate(p.expiryDate);
+                    const daysRemaining = expDate ? daysUntilExpiry(expDate) : 999;
                     return (
-                      <div key={p.id} className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-between text-xs">
+                      <div
+                        key={p.id}
+                        onClick={() => router.push(`/inventory/details?id=${p.id}`)}
+                        className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-between text-xs cursor-pointer hover:bg-rose-500/15 transition-colors"
+                      >
                         <div>
                           <p className="font-semibold">{p.name}</p>
                           <p className="text-[11px] text-muted-foreground">Stock: {p.stock || 0} units</p>
@@ -2142,7 +2201,7 @@ function InventoryPageContent() {
         </div>
       )}
 
-      {activeTab !== 'analytics' && (
+      {activeTab !== 'analytics' && activeTab !== 'expiry' && (
         <Card className="flex-1 flex flex-col min-h-0 w-full overflow-hidden mb-2">
         <CardHeader>
           <CardTitle className="flex items-center justify-between">

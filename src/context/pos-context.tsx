@@ -20,6 +20,7 @@ import {   syncProductsToOffline,
   syncCustomersToOffline,
   syncReceiptsToOffline,
   getCachedReceipts,
+  getCachedReceiptsInRange,
   getCachedBusiness,
   syncBusinessToOffline,
   syncStatsToOffline,
@@ -42,6 +43,7 @@ import {   syncProductsToOffline,
   offlineDbUsable
 } from '@/lib/sqlite-sync';
 import { isNativeApp, isMobileApp, apiBase } from '@/lib/platform';
+import { hasUserPermission } from '@/lib/permissions';
 import {
   getCartItemId,
   getProductCartBaseUnits,
@@ -461,6 +463,7 @@ function rejectionTitle(actionType: string): string {
     case 'update-customer': return 'Customer not updated';
     case 'delete-customer': return 'Customer not deleted';
     case 'delete-receipt': return 'Sale not voided';
+    case 'update-settings': return 'Settings not saved';
     default: return 'Action not completed';
   }
 }
@@ -477,6 +480,7 @@ function rejectionBody(actionType: string): string {
     case 'update-customer': return 'The server would not accept these changes, so the customer is unchanged.';
     case 'delete-customer': return 'The server would not accept this deletion, so the customer is still on file.';
     case 'delete-receipt': return 'The server would not accept this void, so the sale still stands.';
+    case 'update-settings': return 'The server would not accept these settings changes.';
     default: return 'The server would not accept this action, so nothing was changed.';
   }
 }
@@ -1151,15 +1155,51 @@ export function POSProvider({ children }: { children: ReactNode }) {
         if (!getAuth().currentUser) return;
         const productsCount = await getAggregateFromServer(query(collection(firestore, "products"), where("businessId", "==", businessId)), { total: count() });
         if (!getAuth().currentUser) return;
-        
+
         const realTotalCustomers = customersCount.data().total;
         const realTotalProducts = productsCount.data().total;
 
-        if (realTotalCustomers !== initialStats.totalCustomers || realTotalProducts !== initialStats.totalProducts) {
-          await setDoc(statsDocRef!, { 
-            totalCustomers: realTotalCustomers,
-            totalProducts: realTotalProducts 
-          }, { merge: true });
+        // Isolate receipt aggregate so a missing index or transient error never aborts
+        // customer/product count reconciliation. Uses `createdAt >= epoch` so it hits the
+        // already-deployed `(businessId ASC, createdAt ASC, total ASC)` composite index.
+        let realTotalSales: number | null = null;
+        let realTotalRevenue: number | null = null;
+        try {
+          const receiptsAgg = await getAggregateFromServer(
+            query(
+              collection(firestore, "receipts"),
+              where("businessId", "==", businessId),
+              where("createdAt", ">=", Timestamp.fromMillis(0)),
+            ),
+            { totalSales: count(), totalRevenue: sum('total') }
+          );
+          if (!getAuth().currentUser) return;
+          realTotalSales = receiptsAgg.data().totalSales || 0;
+          realTotalRevenue = receiptsAgg.data().totalRevenue || 0;
+        } catch (receiptAggErr) {
+          try {
+            const countOnly = await getAggregateFromServer(
+              query(collection(firestore, "receipts"), where("businessId", "==", businessId)),
+              { totalSales: count() }
+            );
+            realTotalSales = countOnly.data().totalSales || 0;
+          } catch {
+            console.warn('[POS] Receipt stats reconciliation skipped:', receiptAggErr);
+          }
+        }
+
+        const updates: Record<string, number> = {};
+        if (realTotalCustomers !== initialStats.totalCustomers) updates.totalCustomers = realTotalCustomers;
+        if (realTotalProducts !== initialStats.totalProducts) updates.totalProducts = realTotalProducts;
+        if (realTotalSales !== null && realTotalSales !== (initialStats.totalSales || 0)) {
+          updates.totalSales = realTotalSales;
+        }
+        if (realTotalRevenue !== null && Math.abs(realTotalRevenue - (initialStats.totalRevenue || 0)) > 0.01) {
+          updates.totalRevenue = realTotalRevenue;
+        }
+
+        if (Object.keys(updates).length > 0) {
+          await setDoc(statsDocRef!, updates, { merge: true });
         }
       } catch (e: any) {
         // Only log error if the user is actually still logged in (to suppress normal abort/logout permission errors)
@@ -1591,9 +1631,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
        */
       const lastCheck = new Date(Math.max(0, lastSyncedTimestampRef.current - DELTA_OVERLAP_MS));
       
-      const pQuery = query(collection(firestore, "products"), where("businessId", "==", businessId), where("updatedAt", ">", lastCheck), limit(500));
-      const cQuery = query(collection(firestore, "customers"), where("businessId", "==", businessId), where("updatedAt", ">", lastCheck), limit(500));
-      const rQuery = query(collection(firestore, "receipts"), where("businessId", "==", businessId), where("createdAt", ">", lastCheck), limit(100));
+      // Paginate delta reads so high-volume stores (100+ sales or 500+ product/customer edits
+      // between syncs) never silently drop records when advancing `lastSyncedTimestamp`.
+      const fetchAllDelta = async <T,>(baseQuery: any, pageSize: number): Promise<T[]> => {
+        const collected: T[] = [];
+        let cursor: any = null;
+        while (true) {
+          const pagedQ = cursor
+            ? query(baseQuery, startAfter(cursor), limit(pageSize))
+            : query(baseQuery, limit(pageSize));
+          const snap = await getDocs(pagedQ);
+          if (snap.empty) break;
+          snap.docs.forEach((d: any) => collected.push({ ...d.data(), id: d.id } as T));
+          if (snap.docs.length < pageSize) break;
+          cursor = snap.docs[snap.docs.length - 1];
+        }
+        return collected;
+      };
+
+      const pBase = query(collection(firestore, "products"), where("businessId", "==", businessId), where("updatedAt", ">", lastCheck), orderBy("updatedAt", "asc"));
+      const cBase = query(collection(firestore, "customers"), where("businessId", "==", businessId), where("updatedAt", ">", lastCheck), orderBy("updatedAt", "asc"));
+      const rBase = query(collection(firestore, "receipts"), where("businessId", "==", businessId), where("createdAt", ">", lastCheck), orderBy("createdAt", "asc"));
       
       /*
        * `allSettled`, not `all`.
@@ -1605,7 +1663,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
        * either, and nothing another till did ever arrived. Each collection now
        * stands or falls alone.
        */
-      const [pRes, cRes, rRes] = await Promise.allSettled([getDocs(pQuery), getDocs(cQuery), getDocs(rQuery)]);
+      const [pRes, cRes, rRes] = await Promise.allSettled([
+        fetchAllDelta<Product>(pBase, 500),
+        fetchAllDelta<Customer>(cBase, 500),
+        fetchAllDelta<Receipt>(rBase, 500),
+      ]);
 
       const failures: Array<{ name: string; reason: any }> = [];
       if (pRes.status === 'rejected') failures.push({ name: 'products', reason: pRes.reason });
@@ -1625,9 +1687,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
        */
       const hardFailures = failures.filter(f => !isServerRefusal(f.reason));
 
-      const newProducts = pRes.status === 'fulfilled' ? pRes.value.docs.map(d => ({ ...d.data(), id: d.id } as Product)) : [];
-      const newCustomers = cRes.status === 'fulfilled' ? cRes.value.docs.map(d => ({ ...d.data(), id: d.id } as Customer)) : [];
-      const newReceipts = rRes.status === 'fulfilled' ? rRes.value.docs.map(d => ({ ...d.data(), id: d.id } as Receipt)) : [];
+      const newProducts = pRes.status === 'fulfilled' ? pRes.value : [];
+      const newCustomers = cRes.status === 'fulfilled' ? cRes.value : [];
+      const newReceipts = rRes.status === 'fulfilled' ? rRes.value : [];
 
       // Anti-Ghosting Guard: Prevent network delta-sync from re-injecting items currently pending deletion
       const deletedProductIds = new Set(queuedActionsRef.current.filter(a => a.type === 'delete-product').flatMap(a => a.payload.productIds));
@@ -3416,6 +3478,31 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 };
                 break;
               }
+              case 'update-settings': {
+                if (action.payload && Object.keys(action.payload).length > 0) {
+                  batch.update(doc(firestore, 'businessInstances', businessId), action.payload);
+                  applyLocal = async () => {
+                    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__ && business) {
+                      const updatedBiz: any = { ...business };
+                      Object.keys(action.payload).forEach((key) => {
+                        if (key.includes('.')) {
+                          const parts = key.split('.');
+                          let curr: any = updatedBiz;
+                          for (let i = 0; i < parts.length - 1; i++) {
+                            curr[parts[i]] = { ...(curr[parts[i]] || {}) };
+                            curr = curr[parts[i]];
+                          }
+                          curr[parts[parts.length - 1]] = action.payload[key];
+                        } else {
+                          updatedBiz[key] = action.payload[key];
+                        }
+                      });
+                      await syncBusinessToOffline(updatedBiz);
+                    }
+                  };
+                }
+                break;
+              }
               case 'add-audit-log': {
                 const auditLogRef = collection(firestore, 'businessInstances', businessId, 'auditLogs');
                 const logDocId = action.id ? `audit_${action.id}` : undefined;
@@ -3648,26 +3735,34 @@ export function POSProvider({ children }: { children: ReactNode }) {
     }
 
     if (!isSuperAdmin && isProfileReady) {
+      const permOpts = { businessOwnerId: business?.ownerId };
       // 1. Record Sales check
-      if (action.type === 'complete-sale' && permissions.record_sales === false) {
-        console.warn(`[POS RBAC] Blocked ${action.type} due to record_sales: false`);
+      if (action.type === 'complete-sale' && !hasUserPermission(effectiveProfile, 'record_sales', permOpts)) {
+        console.warn(`[POS RBAC] Blocked ${action.type} due to missing record_sales permission`);
         toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to record sales.' });
         return null;
       }
       
-      // 2. Manage Inventory check
+      // 2. Manage Inventory check (respects both explicit grants/revokes AND role defaults)
       const inventoryActions = ['add-product', 'bulk-add-products', 'update-product', 'adjust-stock', 'delete-product', 'bulk-update-products'];
-      if (inventoryActions.includes(action.type) && permissions.manage_inventory === false) {
-        console.warn(`[POS RBAC] Blocked ${action.type} due to manage_inventory: false`);
+      if (inventoryActions.includes(action.type) && !hasUserPermission(effectiveProfile, 'manage_inventory', permOpts)) {
+        console.warn(`[POS RBAC] Blocked ${action.type} due to missing manage_inventory permission`);
         toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to manage inventory.' });
         return null;
       }
 
       // 3. Customer Management check
       const customerActions = ['add-customer', 'update-customer', 'delete-customer'];
-      if (customerActions.includes(action.type) && permissions.view_customers === false) {
-        console.warn(`[POS RBAC] Blocked ${action.type} due to view_customers: false`);
+      if (customerActions.includes(action.type) && !hasUserPermission(effectiveProfile, 'view_customers', permOpts)) {
+        console.warn(`[POS RBAC] Blocked ${action.type} due to missing view_customers permission`);
         toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to manage customers.' });
+        return null;
+      }
+
+      // 4. Void / Delete Receipt check
+      if (action.type === 'delete-receipt' && !hasUserPermission(effectiveProfile, 'void_sales', permOpts)) {
+        console.warn(`[POS RBAC] Blocked ${action.type} due to missing void_sales permission`);
+        toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to void sales.' });
         return null;
       }
     }
@@ -4098,6 +4193,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       return result;
     }
 
+    let onlineSucceeded = false;
     const isOnline = isRealOnline;
     if (isOnline) {
       try {
@@ -4117,32 +4213,56 @@ export function POSProvider({ children }: { children: ReactNode }) {
         result.revenue = aggregateSnap.data().totalRevenue || 0;
         result.count = aggregateSnap.data().totalOrders || 0;
         
-        // For unique customers, we cap this at 5,000 due to Firestore structured query limits
-        const docSnap = await getDocs(query(q, limit(5000)));
-        docSnap.docs.forEach(d => {
-          const cId = d.data().customer?.id;
-          if (cId) uniqueCustomerIds.add(cId);
+        // Compute exact unique buyers without a 5,000-doc cliff:
+        // Reuse local syncedReceipts when it already covers all orders in range (0 extra reads);
+        // otherwise walk Firestore in 2,500-doc pages via `startAfter`.
+        const fromMs = from.getTime();
+        const toMs = to.getTime();
+        const localInRange = syncedReceipts.filter(r => {
+          const rt = safeToDate(r.createdAt).getTime();
+          return rt >= fromMs && rt <= toMs;
         });
+        if (result.count > 0 && localInRange.length >= result.count) {
+          localInRange.forEach(r => {
+            if (r.customer?.id) uniqueCustomerIds.add(r.customer.id);
+          });
+        } else if (result.count > 0) {
+          const PAGE_SIZE = 2500;
+          let cursor: any = null;
+          while (true) {
+            const pagedQ = cursor
+              ? query(q, orderBy("createdAt", "desc"), startAfter(cursor), limit(PAGE_SIZE))
+              : query(q, orderBy("createdAt", "desc"), limit(PAGE_SIZE));
+            const docSnap = await getDocs(pagedQ);
+            if (docSnap.empty) break;
+            docSnap.docs.forEach(d => {
+              const cId = d.data().customer?.id;
+              if (cId) uniqueCustomerIds.add(cId);
+            });
+            if (docSnap.docs.length < PAGE_SIZE) break;
+            cursor = docSnap.docs[docSnap.docs.length - 1];
+          }
+        }
         result.customers = uniqueCustomerIds.size;
+        onlineSucceeded = true;
       } catch (err) {
         console.error("fetchDetailedAnalytics online failed:", err);
       }
     }
 
-    // Fallback 1: SQLite (Tauri)
-    if (result.count === 0) {
+    // Fallback 1: SQLite (Tauri) — uncapped indexed range scan (only when online fetch failed/offline)
+    if (!onlineSucceeded && result.count === 0) {
       const isTauri = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
       if (isTauri) {
         try {
-          const cached = await getCachedReceipts(businessId, 10000);
-          if (cached && cached.length > 0) {
-            const fromTime = from.getTime();
-            const toTime = to.getTime();
-            const filtered = cached.filter(r => {
-              const rt = safeToDate(r.createdAt).getTime();
-              return rt >= fromTime && rt <= toTime;
-            });
-            result.revenue = filtered.reduce((acc, r) => acc + r.total, 0);
+          const filtered = await getCachedReceiptsInRange(
+            businessId,
+            Math.floor(from.getTime() / 1000),
+            Math.ceil(to.getTime() / 1000),
+            0,
+          );
+          if (filtered && filtered.length > 0) {
+            result.revenue = filtered.reduce((acc, r) => acc + (Number(r.total) || 0), 0);
             result.count = filtered.length;
             uniqueCustomerIds.clear();
             filtered.forEach(r => { if (r.customer?.id) uniqueCustomerIds.add(r.customer.id); });
@@ -4155,7 +4275,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     }
 
     // Fallback 2: State / SecureStorage receipts (Web/PWA)
-    if (result.count === 0) {
+    if (!onlineSucceeded && result.count === 0) {
       const targetReceipts = syncedReceipts.length > 0 ? syncedReceipts : (receipts || []);
       if (targetReceipts && targetReceipts.length > 0) {
         const fromTime = from.getTime();
@@ -4511,7 +4631,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
             reclaim('pos_synced_customers', rows.length > 0);
           }
         }),
-        getCachedReceipts(businessId, 10000).then(r => {
+        getCachedReceipts(businessId, 0).then(r => {
           if (r.length > 0) setSyncedReceipts(r);
           reclaim('pos_synced_receipts', r.length > 0);
         }),
@@ -4982,9 +5102,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      if (now - lastReceiptSync > dayInterval && !isFullSyncingReceipts) {
-        fetchFullReceipts();
-      } else if (lastReceiptSync <= 0) {
+      const expectedSales = Number((initialStats || offlineStats)?.totalSales || 0);
+      const receiptsShort = expectedSales > 0 && syncedReceipts.length < Math.floor(expectedSales * SHORTFALL_TOLERANCE);
+      if ((now - lastReceiptSync > dayInterval || lastReceiptSync <= 0 || (isCacheHydrated && receiptsShort)) && !isFullSyncingReceipts) {
         fetchFullReceipts();
       }
     };
@@ -5212,47 +5332,105 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
 
 
-  const fetchReceiptsInRange = useCallback(async (from: Date, to: Date, limitCount: number = 5000) => {
+  const fetchReceiptsInRange = useCallback(async (from: Date, to: Date, limitCount?: number) => {
     if (!getAuth().currentUser || !businessId || !firestore) return [];
     
+    const hasExplicitLimit = typeof limitCount === 'number' && limitCount > 0;
+    const fromTime = from.getTime();
+    const toTime = to.getTime();
     let results: Receipt[] = [];
-    
+    const seenIds = new Set<string>();
+
+    // Fast local-first shortcut: ONLY skip Firestore when we have independent server proof
+    // (`knownTotalSales > 0`) that our local mirror already holds every receipt for this business.
+    const knownTotalSales = Number((initialStats || offlineStats)?.totalSales || 0);
+    const localMirrorComplete =
+      hasFullSyncedReceipts &&
+      knownTotalSales > 0 &&
+      syncedReceipts.length >= knownTotalSales;
+    let resolvedFromCompleteMirror = false;
+
+    if (localMirrorComplete) {
+      resolvedFromCompleteMirror = true;
+      const localMatches = syncedReceipts.filter(r => {
+        const rt = safeToDate(r.createdAt).getTime();
+        return rt >= fromTime && rt <= toTime;
+      });
+      const sliced = hasExplicitLimit ? localMatches.slice(0, limitCount) : localMatches;
+      sliced.forEach(r => {
+        if (!seenIds.has(r.id)) {
+          seenIds.add(r.id);
+          results.push(r);
+        }
+      });
+    }
+
+    let onlineSucceeded = false;
     const isOnline = isRealOnline;
-    if (isOnline) {
+    if (!resolvedFromCompleteMirror && isOnline) {
       try {
-        const q = query(
+        const PAGE_SIZE = 2500;
+        let cursor: any = null;
+        const baseQ = query(
           collection(firestore, 'receipts'),
           where('businessId', '==', businessId),
           where('createdAt', '>=', safeToDate(from)),
           where('createdAt', '<=', safeToDate(to)),
           orderBy('createdAt', 'desc'),
-          limit(limitCount)
         );
-        
-        const snap = await getDocs(q);
-        results = snap.docs.map(d => ({ ...d.data(), id: d.id } as Receipt));
-        
-        // Sync these to offline for future use
-        if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
-          syncReceiptsToOffline(businessId, results);
+
+        // Paginate with `startAfter` until every receipt in the requested date range is loaded
+        // (or an explicit positive `limitCount` is satisfied). Never silently cap at 5,000.
+        while (true) {
+          const remaining = hasExplicitLimit ? Math.max(0, limitCount! - results.length) : PAGE_SIZE;
+          if (hasExplicitLimit && remaining <= 0) break;
+          const batchLimit = Math.min(PAGE_SIZE, remaining);
+          const pagedQ = cursor
+            ? query(baseQ, startAfter(cursor), limit(batchLimit))
+            : query(baseQ, limit(batchLimit));
+
+          const snap = await getDocs(pagedQ);
+          if (snap.empty) break;
+
+          const pageDocs = snap.docs.map(d => ({ ...d.data(), id: d.id } as Receipt));
+          pageDocs.forEach(r => {
+            if (!seenIds.has(r.id)) {
+              seenIds.add(r.id);
+              results.push(r);
+            }
+          });
+
+          // Sync each page into offline SQLite in background for instant future reads
+          if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+            syncReceiptsToOffline(businessId, pageDocs);
+          }
+
+          if (snap.docs.length < batchLimit) break;
+          cursor = snap.docs[snap.docs.length - 1];
         }
+        onlineSucceeded = true;
       } catch (err) {
         console.error("Fetch Receipts In Range online failed:", err);
       }
     }
 
-    // Fallback 1: SQLite (Tauri)
-    if (results.length === 0) {
+    // Fallback 1: SQLite (Tauri) — uncapped indexed range scan unless explicit limitCount
+    if (!resolvedFromCompleteMirror && !onlineSucceeded && results.length === 0) {
       const isTauri = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
       if (isTauri) {
         try {
-          const cached = await getCachedReceipts(businessId, limitCount);
+          const cached = await getCachedReceiptsInRange(
+            businessId,
+            Math.floor(fromTime / 1000),
+            Math.ceil(toTime / 1000),
+            hasExplicitLimit ? limitCount! : 0,
+          );
           if (cached && cached.length > 0) {
-            const fromTime = from.getTime();
-            const toTime = to.getTime();
-            results = cached.filter(r => {
-              const rt = safeToDate(r.createdAt).getTime();
-              return rt >= fromTime && rt <= toTime;
+            cached.forEach(r => {
+              if (!seenIds.has(r.id)) {
+                seenIds.add(r.id);
+                results.push(r);
+              }
             });
           }
         } catch (err) {
@@ -5261,51 +5439,63 @@ export function POSProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    // Fallback 2: State / SecureStorage receipts (Web/PWA)
-    if (results.length === 0) {
+    // Fallback 2: State / IndexedDB receipts (Web/PWA)
+    if (!resolvedFromCompleteMirror && !onlineSucceeded && results.length === 0) {
       const targetReceipts = syncedReceipts.length > 0 ? syncedReceipts : (receipts || []);
       if (targetReceipts && targetReceipts.length > 0) {
-        const fromTime = from.getTime();
-        const toTime = to.getTime();
-        results = targetReceipts.filter(r => {
+        const matched = targetReceipts.filter(r => {
           const rt = safeToDate(r.createdAt).getTime();
           return rt >= fromTime && rt <= toTime;
+        });
+        const sliced = hasExplicitLimit ? matched.slice(0, limitCount) : matched;
+        sliced.forEach(r => {
+          if (!seenIds.has(r.id)) {
+            seenIds.add(r.id);
+            results.push(r);
+          }
         });
       }
     }
 
+    // Exclude receipts currently queued for void/deletion
+    const voidedIds = new Set(
+      queuedActions
+        .filter(a => a.type === 'delete-receipt' && actionBelongsToBusiness(a, businessId))
+        .map(a => a.payload.receiptId)
+    );
+    if (voidedIds.size > 0) {
+      results = results.filter(r => !voidedIds.has(r.id));
+    }
+
     // 🚨 Inject ALL Pending Offline Receipts into the results for realtime calculations!
-    const fromTime = from.getTime();
-    const toTime = to.getTime();
     const existingIds = new Set(results.map(r => r.id));
 
-    queuedActions.filter(a => a.type === 'complete-sale' && a.status === 'pending').forEach(action => {
-      const receipt = action.payload.receiptData;
-      if (receipt && !existingIds.has(receipt.id)) {
-        const rDate = safeToDate(receipt.createdAt || new Date(action.timestamp));
-        const rTime = rDate.getTime();
-        if (rTime >= fromTime && rTime <= toTime) {
-          results.push({ ...receipt, isOptimistic: true, createdAt: rDate });
-          existingIds.add(receipt.id);
+    queuedActions
+      .filter(a => a.type === 'complete-sale' && a.status === 'pending' && actionBelongsToBusiness(a, businessId))
+      .forEach(action => {
+        const receipt = action.payload.receiptData;
+        if (receipt && !existingIds.has(receipt.id)) {
+          const rDate = safeToDate(receipt.createdAt || new Date(action.timestamp));
+          const rTime = rDate.getTime();
+          if (rTime >= fromTime && rTime <= toTime) {
+            results.push({ ...receipt, isOptimistic: true, createdAt: rDate });
+            existingIds.add(receipt.id);
+          }
         }
-      }
-    });
+      });
 
     // Sort final outputs descendingly by Date
     results = results.sort((a, b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
 
-    // Branch-filter: apply the same logic as the `receipts` useMemo
-    if (activeBranchId && activeBranchId !== 'all') {
-      results = results.filter(r => {
-        if (activeBranchId === businessId) {
-          return !r.branchId || r.branchId === businessId || r.branchId === 'all';
-        }
-        return r.branchId === activeBranchId;
-      });
+    // Branch-filter using the exact shared tenant-verified branch matcher
+    if (branchScopesBusiness) {
+      results = results.filter(r =>
+        recordBelongsToBranch(r.branchId, activeBranchId, activeBranchId === businessId),
+      );
     }
 
-    return results;
-  }, [businessId, firestore, syncedReceipts, receipts, queuedActions, isRealOnline, activeBranchId]);
+    return hasExplicitLimit ? results.slice(0, limitCount) : results;
+  }, [businessId, firestore, syncedReceipts, receipts, queuedActions, isRealOnline, activeBranchId, branchScopesBusiness, hasFullSyncedReceipts, initialStats, offlineStats]);
 
   const currencyCode = business?.settings?.currency || 'NGN';
 
@@ -5479,7 +5669,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats, 
     isSubscriptionActive: resolveSubscriptionActive(business),
     isReadOnly: isCoreFeatureBlocked(business)
-  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
 
   return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
 }

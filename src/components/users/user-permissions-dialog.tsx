@@ -17,11 +17,18 @@ import { useFirestore } from '@/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { UserProfile } from '@/types';
-import { Loader2, Shield, Layout, Package, Users, Tag, History, ShoppingBag, Lock, ShoppingCart, Trash2, Download } from 'lucide-react';
+import { Loader2, Shield, Layout, Package, Users, Tag, History, ShoppingBag, Lock, ShoppingCart, Trash2, Download, RotateCcw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import {
+    type PermissionId,
+    getDefaultPermissionForRole,
+    buildDefaultPermissionsForRole,
+    isBusinessOwner,
+} from '@/lib/permissions';
+import { usePOS } from '@/context/pos-context';
 
 interface PermissionItem {
-    id: string;
+    id: PermissionId;
     label: string;
     description: string;
     icon: React.ReactNode;
@@ -99,27 +106,14 @@ interface UserPermissionsDialogProps {
 
 export default function UserPermissionsDialog({ isOpen, onOpenChange, user, onSuccess }: UserPermissionsDialogProps) {
     const firestore = useFirestore();
+    const { business } = usePOS();
     const { toast } = useToast();
     const [isSaving, setIsSaving] = React.useState(false);
     const [permissions, setPermissions] = React.useState<Record<string, boolean>>({});
+    const isTargetOwner = isBusinessOwner(user, business?.ownerId);
 
-    const getInitialValue = (permissionId: string, role: string) => {
-        // Define default capabilities based on role (matching the system's baseline roles)
-        const defaults: Record<string, string[]> = {
-            record_sales: ['admin', 'manager', 'vendor_operator'],
-            view_reports: ['admin', 'owner'],
-            manage_inventory: ['admin', 'manager'],
-            view_customers: ['admin', 'manager', 'vendor_operator'],
-            view_audit_logs: ['admin'],
-            manage_online_orders: ['admin', 'manager'],
-            apply_discounts: ['admin', 'manager'],
-            override_prices: ['admin', 'manager'],
-            void_sales: ['admin', 'manager'],
-            export_data: ['admin', 'owner'],
-        };
-        
-        return (defaults[permissionId] || []).includes(role);
-    };
+    const getInitialValue = (permissionId: PermissionId, role: string) =>
+        getDefaultPermissionForRole(permissionId, role);
 
     React.useEffect(() => {
         if (user) {
@@ -147,45 +141,63 @@ export default function UserPermissionsDialog({ isOpen, onOpenChange, user, onSu
     };
 
     const handleSave = async () => {
-        if (!user || !firestore) return;
+        if (!user || !firestore || isTargetOwner) return;
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            toast({
+                title: "Offline",
+                description: "Updating user permissions requires an active internet connection.",
+                variant: "destructive",
+            });
+            return;
+        }
+
+        // Compute diff before writing so clicking Save with no changes costs 0 Firestore writes.
+        const originalPermissions: Record<string, boolean> = {};
+        const currentSaved = user.permissions || {};
+        PERMISSIONS.forEach(p => {
+            if (currentSaved[p.id] !== undefined) {
+                originalPermissions[p.id] = currentSaved[p.id];
+            } else {
+                originalPermissions[p.id] = getInitialValue(p.id, user.role);
+            }
+        });
+
+        const granted: string[] = [];
+        const revoked: string[] = [];
+
+        for (const p of PERMISSIONS) {
+            const originalVal = !!originalPermissions[p.id];
+            const newVal = !!permissions[p.id];
+            if (newVal !== originalVal) {
+                if (newVal) granted.push(p.label);
+                else revoked.push(p.label);
+            }
+        }
+
+        // Only store overrides that actually depart from the role's baseline defaults;
+        // resetting to role defaults writes `{}` so future role updates stay clean.
+        const overridesToStore: Record<string, boolean> = {};
+        for (const p of PERMISSIONS) {
+            const roleDefault = getInitialValue(p.id, user.role);
+            if (!!permissions[p.id] !== roleDefault) {
+                overridesToStore[p.id] = !!permissions[p.id];
+            }
+        }
+
+        const storedChanged = JSON.stringify(currentSaved) !== JSON.stringify(overridesToStore);
+        if (granted.length === 0 && revoked.length === 0 && !storedChanged) {
+            onOpenChange(false);
+            return;
+        }
 
         setIsSaving(true);
         const userRef = doc(firestore, 'users', user.id);
 
         try {
             await updateDoc(userRef, {
-                permissions: permissions
+                permissions: overridesToStore
             });
-            
-            // Determine which permissions were granted or revoked compared to original
-            const originalPermissions: Record<string, boolean> = {};
-            const currentSaved = user.permissions || {};
-            PERMISSIONS.forEach(p => {
-                if (currentSaved[p.id] !== undefined) {
-                    originalPermissions[p.id] = currentSaved[p.id];
-                } else {
-                    originalPermissions[p.id] = getInitialValue(p.id, user.role);
-                }
-            });
-
-            const granted: string[] = [];
-            const revoked: string[] = [];
-
-            for (const key in permissions) {
-                const originalVal = !!originalPermissions[key];
-                const newVal = !!permissions[key];
-
-                if (newVal !== originalVal) {
-                    const permDef = PERMISSIONS.find(p => p.id === key);
-                    if (permDef) {
-                        if (newVal) {
-                            granted.push(permDef.label);
-                        } else {
-                            revoked.push(permDef.label);
-                        }
-                    }
-                }
-            }
 
             if (granted.length > 0 || revoked.length > 0) {
                 const boldList = (items: string[]) => items.map(item => `**${item}**`).join(', ');
@@ -250,39 +262,73 @@ export default function UserPermissionsDialog({ isOpen, onOpenChange, user, onSu
                     </DialogDescription>
                 </DialogHeader>
 
-                <div className="py-4 space-y-6 max-h-[60vh] overflow-y-auto pr-2">
-                    {PERMISSIONS.map((item) => (
-                        <div key={item.id} className="flex items-start justify-between gap-4">
-                            <div className="flex gap-3">
-                                <div className="mt-1 p-1.5 bg-muted rounded-md text-muted-foreground">
-                                    {item.icon}
-                                </div>
-                                <div className="space-y-0.5">
-                                    <Label htmlFor={item.id} className="text-sm font-semibold cursor-pointer">
-                                        {item.label}
-                                    </Label>
-                                    <p className="text-xs text-muted-foreground leading-normal max-w-[240px]">
-                                        {item.description}
-                                    </p>
-                                </div>
-                            </div>
-                            <Switch 
-                                id={item.id} 
-                                checked={!!permissions[item.id]} 
-                                onCheckedChange={() => handleToggle(item.id)}
-                            />
+                <div className="py-4 space-y-5 max-h-[60vh] overflow-y-auto pr-2">
+                    {isTargetOwner && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                            The business owner always retains full access and cannot be restricted.
                         </div>
-                    ))}
+                    )}
+                    {PERMISSIONS.map((item) => {
+                        const roleDefault = getDefaultPermissionForRole(item.id, user.role);
+                        const isCustomized = !!permissions[item.id] !== roleDefault;
+                        return (
+                            <div key={item.id} className="flex items-start justify-between gap-4">
+                                <div className="flex gap-3">
+                                    <div className="mt-1 p-1.5 bg-muted rounded-md text-muted-foreground">
+                                        {item.icon}
+                                    </div>
+                                    <div className="space-y-0.5">
+                                        <div className="flex items-center gap-1.5">
+                                            <Label htmlFor={item.id} className="text-sm font-semibold cursor-pointer">
+                                                {item.label}
+                                            </Label>
+                                            {isCustomized && (
+                                                <Badge variant="secondary" className="text-[10px] py-0 h-4 px-1.5">
+                                                    Custom
+                                                </Badge>
+                                            )}
+                                        </div>
+                                        <p className="text-xs text-muted-foreground leading-normal max-w-[240px]">
+                                            {item.description}
+                                        </p>
+                                    </div>
+                                </div>
+                                <Switch 
+                                    id={item.id} 
+                                    disabled={isTargetOwner}
+                                    checked={isTargetOwner ? true : !!permissions[item.id]} 
+                                    onCheckedChange={() => handleToggle(item.id)}
+                                />
+                            </div>
+                        );
+                    })}
                 </div>
 
-                <DialogFooter className="pt-4 border-t">
-                    <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSaving}>
-                        Cancel
-                    </Button>
-                    <Button onClick={handleSave} disabled={isSaving}>
-                        {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                        Save Permissions
-                    </Button>
+                <DialogFooter className="pt-4 border-t flex flex-col-reverse sm:flex-row sm:justify-between gap-2">
+                    {!isTargetOwner ? (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setPermissions(buildDefaultPermissionsForRole(user.role))}
+                            disabled={isSaving}
+                            className="text-xs text-muted-foreground"
+                        >
+                            <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                            Reset to Role Defaults
+                        </Button>
+                    ) : <div />}
+                    <div className="flex items-center justify-end gap-2">
+                        <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSaving}>
+                            Cancel
+                        </Button>
+                        {!isTargetOwner && (
+                            <Button onClick={handleSave} disabled={isSaving}>
+                                {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                Save Permissions
+                            </Button>
+                        )}
+                    </div>
                 </DialogFooter>
             </DialogContent>
         </Dialog>

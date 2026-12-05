@@ -22,7 +22,12 @@ import { PlusCircle, User, Users, MoreHorizontal, AlertCircle, Trash2, Mail, Use
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
 import { collection, doc, query, where, deleteDoc, updateDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
-import type { UserProfile, Invitation } from '@/types';
+import type { UserProfile, UserRole, Invitation } from '@/types';
+import {
+    countCustomPermissions,
+    isBusinessAdminOrOwner,
+    isBusinessOwner,
+} from '@/lib/permissions';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { FeatureGateUpgradeCard } from '@/components/shared/feature-gate';
@@ -77,12 +82,17 @@ function UserActionsMenu({
     user,
     currentUserId,
     currentUserProfile,
+    businessOwnerId,
     openMenuUserId,
     setOpenMenuUserId,
     setUserToUpdate,
     setUserRoleToUpdate,
     setUserPermissionsToUpdate,
 }: any) {
+    const actorIsAdmin = isBusinessAdminOrOwner(currentUserProfile, businessOwnerId);
+    const targetIsOwner = isBusinessOwner(user, businessOwnerId);
+    const targetIsAdmin = isBusinessAdminOrOwner(user, businessOwnerId);
+
     return (
         <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -90,7 +100,7 @@ function UserActionsMenu({
                     aria-haspopup="true"
                     size="icon"
                     variant="ghost"
-                    disabled={currentUserId === user.id}
+                    disabled={currentUserId === user.id || targetIsOwner}
                 >
                     <MoreHorizontal className="h-4 w-4" />
                     <span className="sr-only">Toggle menu</span>
@@ -104,7 +114,7 @@ function UserActionsMenu({
                     </DropdownMenuItem>
                 ) : (
                     <>
-                        {currentUserProfile?.role === 'admin' && user.role !== 'admin' && (
+                        {actorIsAdmin && !targetIsAdmin && (
                             <DropdownMenuSub>
                                 <DropdownMenuSubTrigger className="cursor-pointer">
                                     <Shield className="mr-2 h-4 w-4" /> Change Role
@@ -127,14 +137,16 @@ function UserActionsMenu({
                                 </DropdownMenuPortal>
                             </DropdownMenuSub>
                         )}
-                        {currentUserProfile?.role === 'admin' && (
+                        {actorIsAdmin && !targetIsOwner && (
                             <DropdownMenuItem className="cursor-pointer" onSelect={() => setUserPermissionsToUpdate(user)}>
                                 <Shield className="mr-2 h-4 w-4" /> Manage Permissions
                             </DropdownMenuItem>
                         )}
-                        <DropdownMenuItem className="cursor-pointer text-destructive" onSelect={() => setUserToUpdate({ user, action: 'deactivate' })}>
-                            <UserX className="mr-2 h-4 w-4" /> Deactivate User
-                        </DropdownMenuItem>
+                        {!targetIsOwner && (
+                            <DropdownMenuItem className="cursor-pointer text-destructive" onSelect={() => setUserToUpdate({ user, action: 'deactivate' })}>
+                                <UserX className="mr-2 h-4 w-4" /> Deactivate User
+                            </DropdownMenuItem>
+                        )}
                     </>
                 )}
             </DropdownMenuContent>
@@ -362,7 +374,12 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
         const userRef = doc(firestore, 'users', userRoleToUpdate.user.id);
 
         try {
-            await updateDoc(userRef, { role: userRoleToUpdate.newRole });
+            // Clear custom permission overrides (`permissions: {}`) on role change so the user
+            // cleanly inherits the new role's baseline defaults in both UI and `firestore.rules`.
+            await updateDoc(userRef, {
+                role: userRoleToUpdate.newRole,
+                permissions: {},
+            });
             
             // Send notification to the updated user
             const notifRef = collection(firestore, `users/${userRoleToUpdate.user.id}/notifications`);
@@ -531,6 +548,7 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                                     user={user}
                                                     currentUserId={currentUserId}
                                                     currentUserProfile={currentUserProfile}
+                                                    businessOwnerId={businessInstance?.ownerId}
                                                     openMenuUserId={openMenuUserId}
                                                     setOpenMenuUserId={setOpenMenuUserId}
                                                     setUserToUpdate={setUserToUpdate}
@@ -543,6 +561,11 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                             <Badge variant={user.role === 'admin' ? 'default' : 'secondary'} className="capitalize">
                                                 {user.role.replace('_', ' ')}
                                             </Badge>
+                                            {countCustomPermissions(user) > 0 && (
+                                                <Badge variant="outline" className="text-[10px] border-primary/40 text-primary bg-primary/5">
+                                                    {countCustomPermissions(user)} custom
+                                                </Badge>
+                                            )}
                                             <Badge variant={user.status === 'inactive' ? 'destructive' : 'outline'} className="capitalize">
                                                 {user.status || 'active'}
                                             </Badge>
@@ -573,9 +596,16 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                             </TableCell>
                                             <TableCell className="hidden sm:table-cell">{user.email}</TableCell>
                                             <TableCell>
-                                                <Badge variant={user.role === 'admin' ? 'default' : 'secondary'} className="capitalize">
-                                                    {user.role.replace('_', ' ')}
-                                                </Badge>
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <Badge variant={user.role === 'admin' ? 'default' : 'secondary'} className="capitalize">
+                                                        {user.role.replace('_', ' ')}
+                                                    </Badge>
+                                                    {countCustomPermissions(user) > 0 && (
+                                                        <Badge variant="outline" className="text-[10px] border-primary/40 text-primary bg-primary/5">
+                                                            {countCustomPermissions(user)} custom
+                                                        </Badge>
+                                                    )}
+                                                </div>
                                             </TableCell>
                                             <TableCell>
                                                 <Badge variant={user.status === 'inactive' ? 'destructive' : 'outline'} className="capitalize">
@@ -587,6 +617,7 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                                     user={user}
                                                     currentUserId={currentUserId}
                                                     currentUserProfile={currentUserProfile}
+                                                    businessOwnerId={businessInstance?.ownerId}
                                                     openMenuUserId={openMenuUserId}
                                                     setOpenMenuUserId={setOpenMenuUserId}
                                                     setUserToUpdate={setUserToUpdate}
@@ -748,7 +779,7 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                     <AlertDialogHeader>
                         <AlertDialogTitle>Change User Role</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Are you sure you want to change <strong>{userRoleToUpdate?.user?.name}</strong>&apos;s role to <strong>{userRoleToUpdate?.newRole.replace('_', ' ')}</strong>?
+                            Are you sure you want to change <strong>{userRoleToUpdate?.user?.name}</strong>&apos;s role to <strong>{userRoleToUpdate?.newRole.replace('_', ' ')}</strong>? Their permissions will be reset to that role&apos;s default access levels.
                             <br /><br />
                             <span className="text-amber-600 font-medium flex items-center gap-1.5 text-xs">
                                 <Globe className="h-3.5 w-3.5" />
@@ -792,7 +823,7 @@ export default function UsersPage() {
         return <UsersPageSkeleton />;
     }
 
-    if (currentUser?.role !== 'admin' && currentUser?.role !== 'manager') {
+    if (!isBusinessAdminOrOwner(currentUser, business?.ownerId) && currentUser?.role !== 'manager') {
         return (
             <>
                 <PageTitle title="User & Staff Management" subtitle="Invite and manage roles for your business." />

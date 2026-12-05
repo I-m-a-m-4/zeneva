@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { businessId, products } from '../seed-catalog';
 import { SQLite, type LabContext } from '../sqlite-harness';
+
+const projectRoot = join(__dirname, '..', '..', '..');
 
 /**
  * High-Volume Supermarket Scale, SQLite Bind-Limit Chunking & WAL Durability Test
@@ -134,5 +136,58 @@ export async function run(context: LabContext) {
       unlinkSync(backupPath);
     } catch {}
   }
+
+  // 6. High-volume >5,000-sale accuracy guard (no silent 5,000-receipt truncation)
+  const extraReceipts = Array.from({ length: 5200 }, (_, i) => {
+    const tsMs = monthStarts[3] + (i + 600) * 1000;
+    return {
+      id: `scale-rec-overflow-${i}`,
+      businessId,
+      receiptNumber: `OVF-${i}`,
+      total: 10000,
+      subtotal: 10000,
+      createdAt: { seconds: Math.floor(tsMs / 1000), nanoseconds: 0 },
+      items: [{ productId: 'sku-0', quantity: 1, price: 10000 }],
+    };
+  });
+  assert.equal(await store.api.syncReceiptsToOffline(businessId, extraReceipts), true);
+
+  const allCachedReceipts = await store.api.getCachedReceipts(businessId, 0);
+  assert.equal(
+    allCachedReceipts.length,
+    500 + 5200,
+    'getCachedReceipts(businessId, 0) must return all 5,700 valid receipts without a 5,000 cap',
+  );
+  const rangeCachedReceipts = await store.api.getCachedReceiptsInRange(
+    businessId,
+    Math.floor(monthStarts[3] / 1000),
+    Math.floor((monthStarts[3] + 10_000_000) / 1000),
+    0,
+  );
+  assert.ok(
+    rangeCachedReceipts.length >= 5200,
+    `getCachedReceiptsInRange must return all >5,000 receipts in range (got ${rangeCachedReceipts.length})`,
+  );
+
+  // Permanent source-code guards against silent 5,000-sale / 500-sale report caps
+  const posContextSrc = readFileSync(join(projectRoot, 'src/context/pos-context.tsx'), 'utf8');
+  assert.ok(
+    !posContextSrc.includes('limitCount: number = 5000'),
+    'fetchReceiptsInRange must not default to a 5,000 receipt cap',
+  );
+  assert.ok(
+    !posContextSrc.includes('getCachedReceipts(businessId, 10000)'),
+    'SQLite receipt hydration and fallbacks must not cap at 10,000 rows',
+  );
+  const reportsSrc = readFileSync(join(projectRoot, 'src/app/(app)/reports/page.tsx'), 'utf8');
+  assert.ok(
+    reportsSrc.includes('fetchAllExpensesInWindow') && reportsSrc.includes('startAfter(cursor)'),
+    'Reports expense queries must paginate via startAfter instead of hard limit(5000)/limit(2000)',
+  );
+  const dashboardSrc = readFileSync(join(projectRoot, 'src/app/(app)/dashboard/page.tsx'), 'utf8');
+  assert.ok(
+    !dashboardSrc.includes('fetchReceiptsInRange(startOfDay(parsedFrom), endOfDay(parsedTo), 500)'),
+    'Dashboard must not cap range receipts at 500',
+  );
 }
 

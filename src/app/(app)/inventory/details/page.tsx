@@ -26,7 +26,8 @@ import {
     Search,
     Camera,
     Archive,
-    ArchiveRestore
+    ArchiveRestore,
+    Package
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -58,6 +59,7 @@ import {
 import { useFieldArray } from "react-hook-form";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { collection, query, where, orderBy, limit, onSnapshot, doc, getDoc, deleteDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
@@ -222,6 +224,7 @@ function EditProductContent() {
     const [isLogsLoading, setIsLogsLoading] = React.useState(true);
     const [quantityToAddInput, setQuantityToAddInput] = React.useState<string>('');
     const [isVisualStockDialogOpen, setIsVisualStockDialogOpen] = React.useState(false);
+    const [showPackUnits, setShowPackUnits] = React.useState(false);
     
     // Transaction detail modal state
     const [selectedTx, setSelectedTx] = React.useState<any | null>(null);
@@ -948,7 +951,7 @@ function EditProductContent() {
         },
     });
 
-    const { fields: uomFields, append: appendUom, remove: removeUom } = useFieldArray({
+    const { fields: uomFields, append: appendUom, remove: removeUom, replace: replaceUom } = useFieldArray({
         control: form.control,
         name: "uomConversions"
     });
@@ -1523,7 +1526,7 @@ function EditProductContent() {
                             <Card>
                                 <CardHeader>
                                     <CardTitle>{t('inventory.inventoryConfig')}</CardTitle>
-                                    <CardDescription>{t('inventory.inventoryConfigHint')}</CardDescription>
+                                    <CardDescription>Choose whether this is a single item or comes in separate options (like Size or Color), and optionally add bulk Pack/Carton pricing.</CardDescription>
                                 </CardHeader>
                                 <CardContent className="space-y-6">
                                     <FormField
@@ -1535,27 +1538,55 @@ function EditProductContent() {
                                                 <FormControl>
                                                     <RadioGroup
                                                         onValueChange={field.onChange}
-                                                        defaultValue={field.value}
-                                                        className="flex flex-col sm:flex-row gap-4"
+                                                        value={field.value}
+                                                        className="grid grid-cols-1 sm:grid-cols-2 gap-3"
                                                         disabled={!canManageProduct}
                                                     >
-                                                        <FormItem className="flex items-center space-x-3 space-y-0">
-                                                            <FormControl>
-                                                                <RadioGroupItem value="single" />
-                                                            </FormControl>
-                                                            <FormLabel className="font-normal">{t('inventory.standardItem')}</FormLabel>
-                                                        </FormItem>
-                                                            <FormItem className="flex items-center space-x-3 space-y-0">
-                                                                <FormControl>
-                                                                    <RadioGroupItem value="variant" />
-                                                                </FormControl>
-                                                                <FormLabel className="font-normal">{t('inventory.variant')}</FormLabel>
-                                                            </FormItem>
-                                                        </RadioGroup>
-                                                    </FormControl>
-                                                    <FormDescription>
-                                                        {productType === 'variant' ? t('inventory.variantTypeHint') : t('inventory.singleTypeHint')}
-                                                    </FormDescription>
+                                                        <Label
+                                                            htmlFor="edit-type-single"
+                                                            className={cn(
+                                                                "flex items-start gap-3 rounded-xl border-2 p-3.5 transition-all",
+                                                                canManageProduct ? "cursor-pointer" : "opacity-60 cursor-not-allowed",
+                                                                field.value === 'single'
+                                                                    ? "border-primary bg-primary/5 shadow-2xs"
+                                                                    : "border-muted bg-popover hover:bg-accent/50"
+                                                            )}
+                                                        >
+                                                            <RadioGroupItem value="single" id="edit-type-single" className="mt-0.5" disabled={!canManageProduct} />
+                                                            <div className="space-y-1">
+                                                                <span className="font-semibold text-sm flex items-center gap-1.5">
+                                                                    <Package className="h-4 w-4 text-primary" />
+                                                                    {t('inventory.standardItem')}
+                                                                </span>
+                                                                <p className="text-xs text-muted-foreground font-normal leading-relaxed">
+                                                                    One item with one shared stock count. Still supports selling in Packs or Cartons below.
+                                                                </p>
+                                                            </div>
+                                                        </Label>
+
+                                                        <Label
+                                                            htmlFor="edit-type-variant"
+                                                            className={cn(
+                                                                "flex items-start gap-3 rounded-xl border-2 p-3.5 transition-all",
+                                                                canManageProduct ? "cursor-pointer" : "opacity-60 cursor-not-allowed",
+                                                                field.value === 'variant'
+                                                                    ? "border-primary bg-primary/5 shadow-2xs"
+                                                                    : "border-muted bg-popover hover:bg-accent/50"
+                                                            )}
+                                                        >
+                                                            <RadioGroupItem value="variant" id="edit-type-variant" className="mt-0.5" disabled={!canManageProduct} />
+                                                            <div className="space-y-1">
+                                                                <span className="font-semibold text-sm flex items-center gap-1.5">
+                                                                    <Layers className="h-4 w-4 text-primary" />
+                                                                    Has Variants (Size, Color, Strength)
+                                                                </span>
+                                                                <p className="text-xs text-muted-foreground font-normal leading-relaxed">
+                                                                    Separate options that each track their own stock, price, and barcode.
+                                                                </p>
+                                                            </div>
+                                                        </Label>
+                                                    </RadioGroup>
+                                                </FormControl>
                                                 <FormMessage />
                                             </FormItem>
                                         )}
@@ -1564,45 +1595,60 @@ function EditProductContent() {
                                     <Separator />
 
                                     <div className="space-y-4">
-                                        <div className="flex items-center justify-between">
-                                            <FormLabel className="flex items-center gap-1.5">
-                                                {t('inventory.uomTitle')}
-                                                <TooltipProvider>
-                                                    <Tooltip delayDuration={300}>
-                                                        <TooltipTrigger asChild>
-                                                            <Info className="h-4 w-4 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
-                                                        </TooltipTrigger>
-                                                        <TooltipContent className="max-w-[250px]">
-                                                            <p>{t('inventory.uomTooltip')}</p>
-                                                        </TooltipContent>
-                                                    </Tooltip>
-                                                </TooltipProvider>
-                                            </FormLabel>
-                                            <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" })} disabled={!canManageProduct}>
-                                                <Plus className="h-4 w-4 mr-2" /> {t('inventory.addUom')}
-                                            </Button>
-                                        </div>
-
-                                        <div className="grid gap-4 sm:grid-cols-2">
-                                            <FormField
-                                                control={form.control}
-                                                name="baseUnit"
-                                                render={({ field }) => (
-                                                    <FormItem>
-                                                        <FormLabel className="text-xs">{t('inventory.baseUnit')}</FormLabel>
-                                                        <FormControl>
-                                                            <Input placeholder={t('inventory.baseUnitPlaceholder')} {...field} disabled={!canManageProduct} />
-                                                        </FormControl>
-                                                        <FormMessage />
-                                                        <FormDescription className="text-[11px] text-muted-foreground">
-                                                            {t('inventory.baseUnitHint')}
-                                                        </FormDescription>
-                                                    </FormItem>
-                                                )}
+                                        <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/20 p-3.5">
+                                            <div className="space-y-0.5">
+                                                <div className="flex items-center gap-1.5">
+                                                    <Label htmlFor="edit-sell-in-packs-toggle" className="text-sm font-semibold cursor-pointer">
+                                                        Sell in Packs or Cartons?
+                                                    </Label>
+                                                    <Badge variant="outline" className="text-[10px] font-normal">Same Stock Pool</Badge>
+                                                </div>
+                                                <p className="text-xs text-muted-foreground leading-relaxed">
+                                                    Optional — sell this same stock in larger groups (e.g. 1 Pack = 10 {form.watch('baseUnit') || 'Pieces'}, 1 Carton = 12 Packs). Selling a Pack automatically subtracts from your single stock count.
+                                                </p>
+                                            </div>
+                                            <Switch
+                                                id="edit-sell-in-packs-toggle"
+                                                disabled={!canManageProduct}
+                                                checked={showPackUnits || uomFields.length > 0}
+                                                onCheckedChange={(checked) => {
+                                                    setShowPackUnits(checked);
+                                                    if (checked && uomFields.length === 0) {
+                                                        appendUom({ unitName: "Pack", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" });
+                                                    } else if (!checked) {
+                                                        replaceUom([]);
+                                                    }
+                                                }}
                                             />
                                         </div>
 
-                                        {uomFields.map((field, index) => {
+                                        {(showPackUnits || uomFields.length > 0) && (
+                                            <div className="space-y-4 pl-1 animate-in fade-in duration-200">
+                                                <div className="flex flex-wrap items-end justify-between gap-3">
+                                                    <div className="w-full sm:w-64">
+                                                        <FormField
+                                                            control={form.control}
+                                                            name="baseUnit"
+                                                            render={({ field }) => (
+                                                                <FormItem>
+                                                                    <FormLabel className="text-xs">{t('inventory.baseUnit')}</FormLabel>
+                                                                    <FormControl>
+                                                                        <Input placeholder={t('inventory.baseUnitPlaceholder')} {...field} disabled={!canManageProduct} />
+                                                                    </FormControl>
+                                                                    <FormMessage />
+                                                                    <FormDescription className="text-[11px] text-muted-foreground">
+                                                                        {t('inventory.baseUnitHint')}
+                                                                    </FormDescription>
+                                                                </FormItem>
+                                                            )}
+                                                        />
+                                                    </div>
+                                                    <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" })} disabled={!canManageProduct}>
+                                                        <Plus className="h-4 w-4 mr-2" /> Add Pack / Carton
+                                                    </Button>
+                                                </div>
+
+                                                {uomFields.map((field, index) => {
                                             const watchedBaseUnit = form.watch('baseUnit') || 'base unit';
                                             const watchedBasePrice = Number(form.watch('price')) || 0;
                                             const watchedBaseWs = sanitizeOptionalUomPrice(form.watch('wholesalePrice'));
@@ -1741,6 +1787,8 @@ function EditProductContent() {
                                             </div>
                                             );
                                         })}
+                                            </div>
+                                        )}
                                     </div>
 
                                 </CardContent>

@@ -12,6 +12,7 @@ import { doc, updateDoc, runTransaction } from "firebase/firestore";
 import type { Receipt, BusinessInstance } from "@/types";
 import { usePOS } from "@/context/pos-context";
 import { isCoreFeatureBlocked } from "@/lib/plan";
+import { hasUserPermission } from "@/lib/permissions";
 import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
 import { exportDocumentToPdf } from "@/lib/document-pdf";
@@ -60,16 +61,9 @@ function InvoiceContent() {
         setMounted(true);
     }, []);
 
-    const canVoid = Boolean(
-        (currentUserProfile || user) && (
-            currentUserProfile?.role === 'admin' ||
-            currentUserProfile?.role === 'manager' ||
-            (currentUserProfile?.role as string) === 'owner' ||
-            (business?.ownerId && (user?.uid === business.ownerId || currentUserProfile?.id === business.ownerId)) ||
-            currentUserProfile?.permissions?.void_sales === true ||
-            !business?.ownerId
-        )
-    );
+    const canVoid = hasUserPermission(currentUserProfile, 'void_sales', {
+        businessOwnerId: business?.ownerId,
+    });
 
     const isLoading = isInvoiceLoading || (invoice && !business && isBusinessLoading);
 

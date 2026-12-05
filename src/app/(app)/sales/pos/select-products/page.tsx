@@ -23,6 +23,7 @@ import {
     resolveVariantUomConversions,
 } from "@/lib/uom";
 import { isCoreFeatureBlocked } from "@/lib/plan";
+import { hasUserPermission, isBusinessAdminOrOwner } from "@/lib/permissions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn, smartSearchMatch } from "@/lib/utils";
@@ -559,11 +560,11 @@ const CartContents = () => {
     const { t } = useI18n();
 
     const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
-    const isAdmin = currentUserProfile?.role === 'admin' || business?.ownerId === currentUserProfile?.id;
-    const canOverridePrice = isAdmin || (
-        business?.settings?.allowPosPriceOverride === true &&
-        currentUserProfile?.permissions?.override_prices !== false
-    );
+    const isAdmin = isBusinessAdminOrOwner(currentUserProfile, business?.ownerId);
+    const canOverridePrice = hasUserPermission(currentUserProfile, 'override_prices', {
+        businessOwnerId: business?.ownerId,
+        storeSettingFallback: business?.settings?.allowPosPriceOverride === true,
+    });
     const canOverrideCostPrice = isAdmin;
 
     // Suppress SSR/client hydration mismatch: cart is read from localStorage which

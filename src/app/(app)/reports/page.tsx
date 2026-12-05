@@ -11,7 +11,7 @@ import SalesOverTimeChart from '@/components/reports/sales-over-time-chart';
 import TopItemsPanel from '@/components/reports/top-items-panel';
 import { DateRangePicker } from '@/components/reports/date-range-picker';
 import { DateRange } from 'react-day-picker';
-import { subDays, isSameDay, format } from 'date-fns';
+import { subDays, isSameDay, format, startOfDay, endOfDay } from 'date-fns';
 import TopCustomersList from '@/components/reports/top-customers-list';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -60,9 +60,10 @@ import {
 import { resolveBaseUnitsSold, resolveReceiptLineUnitCost } from '@/lib/uom';
 import { downloadCsv } from '@/lib/csv';
 import { logExportEvent } from '@/lib/export-telemetry';
+import { hasUserPermission, isBusinessAdminOrOwner } from '@/lib/permissions';
 import { trackFeature } from '@/lib/product-telemetry';
 import { useI18n } from '@/context/i18n-context';
-import { collection, query, where, limit, getDocs, Timestamp } from 'firebase/firestore';
+import { collection, query, where, orderBy, limit, getDocs, Timestamp, startAfter } from 'firebase/firestore';
 
 /**
  * A KPI figure with, where we have one, its comparison against the equivalent
@@ -753,13 +754,10 @@ function DataInsightModalContent({
 
 export default function ReportsDashboard() {
     const { currencySymbol, business, products, customers, isLoading: isPosLoading, receipts: allReceipts, stats, fetchReceiptsInRange, users, firestore, currentUserProfile } = usePOS();
-    const isOwnerOrAdmin = Boolean(
-        currentUserProfile && (
-            currentUserProfile.role === 'admin' ||
-            (currentUserProfile.role as string) === 'owner' ||
-            (business?.ownerId && currentUserProfile.id === business.ownerId)
-        )
-    );
+    const isOwnerOrAdmin = isBusinessAdminOrOwner(currentUserProfile, business?.ownerId);
+    const canExportData =
+        hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) &&
+        business?.settings?.allowDataExport !== false;
     const { activeBranchId } = useBranch();
     const { t } = useI18n();
     const dashboardRef = React.useRef<HTMLDivElement>(null);
@@ -883,6 +881,9 @@ export default function ReportsDashboard() {
         const uniqueProductIds = new Set<string>();
         const uniqueCustomerIds = new Set<string>();
 
+        const productById = new Map<string, Product>();
+        products.forEach(p => productById.set(p.id, p));
+
         targetReceipts.forEach(r => {
             if (r.customer?.id) uniqueCustomerIds.add(r.customer.id);
 
@@ -891,7 +892,7 @@ export default function ReportsDashboard() {
 
             r.items?.forEach(i => {
                 uniqueProductIds.add(i.productId);
-                const product = products.find(p => p.id === i.productId);
+                const product = productById.get(i.productId);
                 const itemRevenue = (Number(i.price) || 0) * (Number(i.quantity) || 0);
 
                 if (product?.categoryType === 'service') {
@@ -924,7 +925,7 @@ export default function ReportsDashboard() {
         const receiptCost = targetReceipts.reduce((sum, r) => {
             if (typeof r.totalCost === 'number' && Number.isFinite(r.totalCost)) return sum + r.totalCost;
             return sum + (r.items?.reduce((sumCost, item) => {
-                const prod = products.find(p => p.id === item.productId);
+                const prod = productById.get(item.productId);
                 const uCost = resolveReceiptLineUnitCost(item, prod, { treatZeroAsMissing: false }) ?? 0;
                 return sumCost + (uCost * (Number(item.quantity) || 0));
             }, 0) ?? 0);
@@ -1060,6 +1061,10 @@ export default function ReportsDashboard() {
             if (!action) return;
 
             if (action === 'export_current_view') {
+                if (!canExportData) {
+                    toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to export business data.' });
+                    return;
+                }
                 if (activeTab === 'analytics') {
                     // Try to trigger the analytics CSV export if available
                     const btn = document.querySelector('[data-export-analytics-csv]') as HTMLButtonElement;
@@ -1097,7 +1102,7 @@ export default function ReportsDashboard() {
         };
         window.addEventListener('zen-page-action', handlePageAction);
         return () => window.removeEventListener('zen-page-action', handlePageAction);
-    }, [activeTab, reportBatchReceipts, products, customers]);
+    }, [activeTab, reportBatchReceipts, products, customers, canExportData, toast]);
     const [insightModal, setInsightModal] = React.useState<{
         id: string;
         title: string;
@@ -1125,70 +1130,91 @@ export default function ReportsDashboard() {
     const dateToTime = date?.to ? safeToDate(date.to).getTime() : 0;
 
     React.useEffect(() => {
-        if (dateFromTime && dateToTime) {
-            // Clear stale data immediately so old branch data doesn't flash while loading
-            setReportBatchReceipts([]);
-            setReportBatchExpenses([]);
-            setPreviousExpenses([]);
-            const fetchBatch = async () => {
-                setIsFetchingBatch(true);
-                const timeout = setTimeout(() => {
-                    if (isFetchingBatch) {
-                        toast({
-                            title: t('reports.loadingDataTitle'),
-                            description: t('reports.loadingDataBody'),
-                            variant: 'default'
-                        });
+        if (!dateFromTime || !dateToTime) return;
+        let cancelled = false;
+        // Clear stale data immediately so old branch data doesn't flash while loading
+        setReportBatchReceipts([]);
+        setReportBatchExpenses([]);
+        setPreviousExpenses([]);
+        const fetchBatch = async () => {
+            setIsFetchingBatch(true);
+            const timeout = setTimeout(() => {
+                if (!cancelled) {
+                    toast({
+                        title: t('reports.loadingDataTitle'),
+                        description: t('reports.loadingDataBody'),
+                        variant: 'default'
+                    });
+                }
+            }, 4000);
+
+            try {
+                const fromDate = startOfDay(new Date(dateFromTime));
+                const toDate = endOfDay(new Date(dateToTime));
+                const res = await fetchReceiptsInRange(fromDate, toDate);
+                if (cancelled) return;
+                setReportBatchReceipts(res);
+                
+                const prev = previousWindow(fromDate, toDate);
+                
+                const fetchAllExpensesInWindow = async (start: Date, end: Date): Promise<Expense[]> => {
+                    if (!business?.id || !firestore) return [];
+                    const PAGE_SIZE = 2000;
+                    const collected: Expense[] = [];
+                    let cursor: any = null;
+                    const baseQ = query(
+                        collection(firestore, 'expenses'),
+                        where('businessId', '==', business.id),
+                        where('date', '>=', Timestamp.fromDate(start)),
+                        where('date', '<=', Timestamp.fromDate(end)),
+                        orderBy('date', 'asc'),
+                    );
+                    while (true) {
+                        const pagedQ = cursor
+                            ? query(baseQ, startAfter(cursor), limit(PAGE_SIZE))
+                            : query(baseQ, limit(PAGE_SIZE));
+                        const snap = await getDocs(pagedQ);
+                        if (snap.empty) break;
+                        snap.docs.forEach(d => collected.push({ ...d.data(), id: d.id } as Expense));
+                        if (snap.docs.length < PAGE_SIZE) break;
+                        cursor = snap.docs[snap.docs.length - 1];
                     }
-                }, 4000);
+                    return collected;
+                };
 
-                try {
-                    const fromDate = new Date(dateFromTime);
-                    const toDate = new Date(dateToTime);
-                    const res = await fetchReceiptsInRange(fromDate, toDate);
-                    setReportBatchReceipts(res);
-                    
-                    const prev = previousWindow(fromDate, toDate);
-                    
-                    if (business?.id && firestore) {
-                        const q = query(
-                            collection(firestore, 'expenses'),
-                            where('businessId', '==', business.id),
-                            where('date', '>=', Timestamp.fromDate(fromDate)),
-                            where('date', '<=', Timestamp.fromDate(toDate)),
-                            limit(5000)
-                        );
-                        const snap = await getDocs(q);
-                        const exps = snap.docs.map(d => ({ ...d.data(), id: d.id } as Expense));
-                        setReportBatchExpenses(exps);
+                if (business?.id && firestore) {
+                    try {
+                        const exps = await fetchAllExpensesInWindow(fromDate, toDate);
+                        if (!cancelled) setReportBatchExpenses(exps);
 
-                        if (prev) {
-                            const pExQuery = query(
-                                collection(firestore, 'expenses'),
-                                where('businessId', '==', business.id),
-                                where('date', '>=', Timestamp.fromDate(prev.from)),
-                                where('date', '<=', Timestamp.fromDate(prev.to)),
-                                limit(2000)
-                            );
-                            const pExDocs = await getDocs(pExQuery);
-                            const pExps = pExDocs.docs.map(d => ({ id: d.id, ...d.data() } as Expense));
-                            setPreviousExpenses(pExps);
-                        } else {
+                        // Skip querying expenses for an impossible window strictly before business inception
+                        const prevHasRealHistory = prev && (!businessCreatedAtTime || prev.to.getTime() >= businessCreatedAtTime);
+                        if (prevHasRealHistory) {
+                            const pExps = await fetchAllExpensesInWindow(startOfDay(prev.from), endOfDay(prev.to));
+                            if (!cancelled) setPreviousExpenses(pExps);
+                        } else if (!cancelled) {
                             setPreviousExpenses([]);
                         }
-                    } else {
-                        setReportBatchExpenses([]);
-                        setPreviousExpenses([]);
+                    } catch (expErr) {
+                        console.warn('Reports expenses fetch failed:', expErr);
+                        if (!cancelled) {
+                            setReportBatchExpenses([]);
+                            setPreviousExpenses([]);
+                        }
                     }
-                } finally {
-                    clearTimeout(timeout);
-                    setIsFetchingBatch(false);
+                } else if (!cancelled) {
+                    setReportBatchExpenses([]);
+                    setPreviousExpenses([]);
                 }
-            };
-            fetchBatch();
-        }
+            } finally {
+                clearTimeout(timeout);
+                if (!cancelled) setIsFetchingBatch(false);
+            }
+        };
+        fetchBatch();
+        return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [dateFromTime, dateToTime, fetchReceiptsInRange, business?.id, firestore]);
+    }, [dateFromTime, dateToTime, businessCreatedAtTime, fetchReceiptsInRange, business?.id, firestore]);
 
     /**
      * The equivalent window immediately before the selected one, so every headline
@@ -1218,7 +1244,7 @@ export default function ReportsDashboard() {
         let cancelled = false;
         (async () => {
             try {
-                const res = await fetchReceiptsInRange(prev.from, prev.to);
+                const res = await fetchReceiptsInRange(startOfDay(prev.from), endOfDay(prev.to));
                 if (!cancelled) setPreviousReceipts(res);
             } catch {
                 // A failed comparison must never break the page it decorates.
@@ -1576,27 +1602,29 @@ export default function ReportsDashboard() {
                                 )}
                             </>
                         )}
-                        <DropdownMenu modal={false}>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="outline" size="sm" className="h-9">
-                                    <Download className="mr-2 h-4 w-4" />{t('reports.exportReport')}
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                                <DropdownMenuItem data-export-analytics-csv onClick={handleExportAnalyticsCsv}>
-                                    <FileText className="h-4 w-4 mr-2" />
-                                    {t('reports.exportCsv')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={handleDownloadImage}>
-                                    <ImageIcon className="h-4 w-4 mr-2" />
-                                    {t('reports.exportImage')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => window.print()}>
-                                    <Printer className="h-4 w-4 mr-2" />
-                                    {t('reports.exportPdf')}
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
+                        {canExportData && (
+                            <DropdownMenu modal={false}>
+                                <DropdownMenuTrigger asChild>
+                                    <Button variant="outline" size="sm" className="h-9">
+                                        <Download className="mr-2 h-4 w-4" />{t('reports.exportReport')}
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                    <DropdownMenuItem data-export-analytics-csv onClick={handleExportAnalyticsCsv}>
+                                        <FileText className="h-4 w-4 mr-2" />
+                                        {t('reports.exportCsv')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={handleDownloadImage}>
+                                        <ImageIcon className="h-4 w-4 mr-2" />
+                                        {t('reports.exportImage')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => window.print()}>
+                                        <Printer className="h-4 w-4 mr-2" />
+                                        {t('reports.exportPdf')}
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        )}
                     </div>
                 </div>
 

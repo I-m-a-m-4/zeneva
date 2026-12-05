@@ -22,6 +22,7 @@ import type { Receipt } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
 import { isCoreFeatureBlocked } from '@/lib/plan';
+import { hasUserPermission } from '@/lib/permissions';
 import React from "react";
 import { Badge } from "@/components/ui/badge";
 import RefreshButton from "@/components/shared/refresh-button";
@@ -79,16 +80,9 @@ export default function InvoicesPage() {
     const { toast } = useToast();
     const router = useRouter();
 
-    const canVoid = Boolean(
-        (currentUser || user) && (
-            currentUser?.role === 'admin' ||
-            currentUser?.role === 'manager' ||
-            (currentUser?.role as string) === 'owner' ||
-            (business?.ownerId && (currentUser?.id === business.ownerId || user?.uid === business.ownerId)) ||
-            currentUser?.permissions?.void_sales === true ||
-            !business?.ownerId
-        )
-    );
+    const canVoid = hasUserPermission(currentUser, 'void_sales', {
+        businessOwnerId: business?.ownerId,
+    });
 
     const handleMarkPaid = async (id: string) => {
         if (!firestore) return;

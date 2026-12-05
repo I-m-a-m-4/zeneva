@@ -39,6 +39,7 @@ import { usePOS } from '@/context/pos-context';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeToDate, getCountryFromIP } from '@/lib/utils';
 import { isPaidPlan, getTrialDaysRemaining, isPaidPlanExpired, isCoreFeatureBlocked } from '@/lib/plan';
+import { isBusinessOwner } from '@/lib/permissions';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import NetworkStatusIndicator from '@/components/shared/network-status-indicator';
@@ -795,11 +796,17 @@ export default function AuthenticatedLayout({
       const allowedRoles = ROUTE_PERMISSIONS[protectedRoute];
       const permissions = currentUserProfile.permissions || {};
       
-      // 1. Check for explicit granular DENIAL (Highest Priority)
-      const isExplicitlyDenied = 
+      // 1. Check for explicit granular DENIAL (Highest Priority for non-owners)
+      // Note: `/inventory` itself is read-only viewable by staff; `manage_inventory: false`
+      // restricts write/management sub-routes while `inventory/page.tsx` hides edit/stock actions.
+      const isInventoryWriteRoute =
+        protectedRoute === '/inventory/add' ||
+        protectedRoute === '/inventory/debts' ||
+        protectedRoute === '/inventory/troubleshoot';
+      const isExplicitlyDenied =
         (protectedRoute.startsWith('/sales') && permissions.record_sales === false) ||
         (protectedRoute === '/reports' && permissions.view_reports === false) ||
-        (protectedRoute.startsWith('/inventory') && permissions.manage_inventory === false) ||
+        (isInventoryWriteRoute && permissions.manage_inventory === false) ||
         (protectedRoute === '/customers' && permissions.view_customers === false) ||
         (protectedRoute === '/audit-log' && permissions.view_audit_logs === false) ||
         (protectedRoute === '/online-orders' && permissions.manage_online_orders === false);
@@ -813,8 +820,9 @@ export default function AuthenticatedLayout({
         (protectedRoute === '/online-orders' && permissions.manage_online_orders === true) ||
         (protectedRoute.startsWith('/sales') && permissions.record_sales === true);
 
-      // Final decision logic
-      const hasAccess = isSuperAdmin || (allowedRoles.includes(userRole) && !isExplicitlyDenied) || isExplicitlyAllowed;
+      // Final decision logic (Owner & Super Admin can never be locked out)
+      const isOwner = isBusinessOwner(currentUserProfile, businessInstance?.ownerId);
+      const hasAccess = isSuperAdmin || isOwner || (allowedRoles.includes(userRole) && !isExplicitlyDenied) || isExplicitlyAllowed;
 
       if (!hasAccess) {
         toast({
@@ -1378,13 +1386,15 @@ export default function AuthenticatedLayout({
       const roleMatch = !item.roles || (item.roles as string[]).includes(userRole) || (item.roles as string[]).includes(effectiveRole);
       if (!roleMatch) return false;
 
-      // 3. Explicitly Disabled Override (for roles that have it by default)
-      if (item.href.startsWith('/sales') && permissions.record_sales === false) return false;
-      if (item.href === '/reports' && permissions.view_reports === false) return false;
-      if (item.href.startsWith('/inventory') && permissions.manage_inventory === false) return false;
-      if (item.href === '/customers' && permissions.view_customers === false) return false;
-      if (item.href === '/audit-log' && permissions.view_audit_logs === false) return false;
-      if (item.href === '/online-orders' && permissions.manage_online_orders === false) return false;
+      // 3. Explicitly Disabled Override (for roles that have it by default; never hides read-only /inventory catalog or owner links)
+      const isOwner = isBusinessOwner(currentUserProfile, businessInstance?.ownerId);
+      if (!isOwner) {
+        if (item.href.startsWith('/sales') && permissions.record_sales === false) return false;
+        if (item.href === '/reports' && permissions.view_reports === false) return false;
+        if (item.href === '/customers' && permissions.view_customers === false) return false;
+        if (item.href === '/audit-log' && permissions.view_audit_logs === false) return false;
+        if (item.href === '/online-orders' && permissions.manage_online_orders === false) return false;
+      }
 
       // 4. Zeneva Terminal Feature Availability (Only for Nigeria)
       if (item.href === '/terminal-alerts') {
@@ -1454,10 +1464,14 @@ export default function AuthenticatedLayout({
     const allowedRoles = ROUTE_PERMISSIONS[protectedRoute];
     const permissions = currentUserProfile.permissions || {};
 
+    const isInventoryWriteRoute =
+      protectedRoute === '/inventory/add' ||
+      protectedRoute === '/inventory/debts' ||
+      protectedRoute === '/inventory/troubleshoot';
     const isExplicitlyDenied = 
       (protectedRoute.startsWith('/sales') && permissions.record_sales === false) ||
       (protectedRoute === '/reports' && permissions.view_reports === false) ||
-      (protectedRoute.startsWith('/inventory') && permissions.manage_inventory === false) ||
+      (isInventoryWriteRoute && permissions.manage_inventory === false) ||
       (protectedRoute === '/customers' && permissions.view_customers === false) ||
       (protectedRoute === '/audit-log' && permissions.view_audit_logs === false) ||
       (protectedRoute === '/online-orders' && permissions.manage_online_orders === false) ||
@@ -1471,7 +1485,8 @@ export default function AuthenticatedLayout({
       (protectedRoute === '/online-orders' && permissions.manage_online_orders === true) ||
       (protectedRoute.startsWith('/sales') && permissions.record_sales === true);
 
-    hasRouteAccess = isSuperAdmin || (allowedRoles.includes(userRole) && !isExplicitlyDenied) || isExplicitlyAllowed;
+    const isOwner = isBusinessOwner(currentUserProfile, businessInstance?.ownerId);
+    hasRouteAccess = isSuperAdmin || isOwner || (allowedRoles.includes(userRole) && !isExplicitlyDenied) || isExplicitlyAllowed;
     
     // Extra Route Guard for Terminal Alerts
     if (protectedRoute === '/terminal-alerts') {

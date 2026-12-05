@@ -551,7 +551,7 @@ export async function run(context: LabContext) {
   assert.ok(typesSrc.includes('wholesaleEnabled?: boolean'), 'BusinessInstance.settings must define wholesaleEnabled');
 
   const settingsSrc = readSrc('src/app/(app)/settings/page.tsx');
-  assert.ok(settingsSrc.includes('wholesale-appearance-switch'), 'Settings Appearance must expose Wholesale Mode toggle');
+  assert.ok(settingsSrc.includes('wholesale-personalization-switch'), 'Settings Personalization must expose Wholesale Mode toggle');
   assert.ok(settingsSrc.includes("'settings.wholesaleEnabled'"), 'Settings must persist settings.wholesaleEnabled');
 
   const posContextSrc = readSrc('src/context/pos-context.tsx');

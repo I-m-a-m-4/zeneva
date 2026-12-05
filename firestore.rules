@@ -80,7 +80,9 @@ service cloud.firestore {
     // rather than handed to them.
     function rolePermits(permission) {
       return permission in ['record_sales', 'view_customers'] ||
-             getCurrentUserRole() in ['admin', 'manager', 'owner', 'super-admin'];
+             (permission in ['view_audit_logs', 'view_reports', 'export_data']
+               ? getCurrentUserRole() in ['admin', 'owner', 'super-admin']
+               : getCurrentUserRole() in ['admin', 'manager', 'owner', 'super-admin']);
     }
 
     // Tri-state, and the middle state is the point. `permissions` is optional on
@@ -274,7 +276,7 @@ service cloud.firestore {
       }
 
       match /auditLogs/{logId} {
-        allow list, get: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserAdmin() && isRequestingUserMemberOf(businessId));
+        allow list, get: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserMemberOf(businessId) && hasPermission('view_audit_logs'));
         // Scoped so one tenant cannot forge entries into another's audit trail.
         allow create: if isUserAuthenticated() && isRequestingUserMemberOf(businessId);
         allow update, delete: if false;
@@ -481,10 +483,10 @@ service cloud.firestore {
                       fieldsUnchanged(['businessId'].toSet()) &&
                       (
                         hasPermission('manage_inventory') ||
-                        (hasPermission('record_sales') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt']))
+                        ((hasPermission('record_sales') || hasPermission('void_sales')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt']))
                       ));
       allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
-                      isRequestingUserManager() &&
+                      isRequestingUserStaff() &&
                       hasPermission('manage_inventory') &&
                       isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
                       isSubscriptionActive(resource.data.get('businessId', null)))));
@@ -527,7 +529,8 @@ service cloud.firestore {
                                 request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
                                 isSubscriptionActive(resource.data.get('businessId', null)));
         allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
-                                isRequestingUserManager() &&
+                                isRequestingUserStaff() &&
+                                hasPermission('void_sales') &&
                                 isRequestingUserMemberOf(resource.data.get('businessId', null)))));
     }
 
@@ -546,7 +549,7 @@ service cloud.firestore {
                       fieldsUnchanged(['businessId'].toSet()) &&
                       (
                         hasPermission('view_customers') ||
-                        (hasPermission('record_sales') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalSpent', 'loyaltyPoints', 'updatedAt']))
+                        ((hasPermission('record_sales') || hasPermission('void_sales')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalSpent', 'loyaltyPoints', 'updatedAt']))
                       ));
       allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
                       isRequestingUserManager() &&

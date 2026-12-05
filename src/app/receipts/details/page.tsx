@@ -19,6 +19,7 @@ import { useDoc, useFirestore, useMemoFirebase } from "@/firebase";
 import { doc, addDoc, serverTimestamp, collection, runTransaction } from "firebase/firestore";
 import type { Receipt, BusinessInstance } from "@/types";
 import { usePOS } from "@/context/pos-context";
+import { hasUserPermission } from "@/lib/permissions";
 import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
 import { exportDocumentToPdf } from "@/lib/document-pdf";
@@ -225,16 +226,9 @@ function ReceiptContent() {
     }
   };
 
-  const canVoid = Boolean(
-    !business?.ownerId ||
-    ((currentUserProfile || user) && (
-      currentUserProfile?.role === 'admin' ||
-      currentUserProfile?.role === 'manager' ||
-      (currentUserProfile?.role as string) === 'owner' ||
-      (business?.ownerId && (user?.uid === business.ownerId || currentUserProfile?.id === business.ownerId)) ||
-      currentUserProfile?.permissions?.void_sales === true
-    ))
-  );
+  const canVoid = hasUserPermission(currentUserProfile, 'void_sales', {
+    businessOwnerId: business?.ownerId,
+  });
 
   const handleVoidSale = async () => {
     if (!receipt || !firestore || !business) return;

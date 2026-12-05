@@ -934,15 +934,20 @@ export async function deleteReceiptFromOffline(receiptId: string) {
 }
 
 
-export async function getCachedReceipts(businessId: string, limit: number = 50) {
+export async function getCachedReceipts(businessId: string, limit: number = 0) {
   const db = await getOfflineDb();
   if (!db) return [];
   
   try {
-    const result: any[] = await db.select(
-      'SELECT data FROM receipts WHERE business_id = $1 ORDER BY created_at DESC LIMIT $2', 
-      [businessId, limit]
-    );
+    const result: any[] = limit > 0
+      ? await db.select(
+          'SELECT data FROM receipts WHERE business_id = $1 ORDER BY created_at DESC LIMIT $2',
+          [businessId, limit]
+        )
+      : await db.select(
+          'SELECT data FROM receipts WHERE business_id = $1 ORDER BY created_at DESC',
+          [businessId]
+        );
     // One corrupt row must not lose the rest of the sales history.
     const rows: any[] = [];
     for (const r of result) {
@@ -955,6 +960,40 @@ export async function getCachedReceipts(businessId: string, limit: number = 50) 
     return rows;
   } catch (err) {
     console.error('SQLite Retrieval Error (Receipts):', err);
+    return [];
+  }
+}
+
+export async function getCachedReceiptsInRange(
+  businessId: string,
+  fromSeconds: number,
+  toSeconds: number,
+  limit: number = 0,
+) {
+  const db = await getOfflineDb();
+  if (!db) return [];
+
+  try {
+    const result: any[] = limit > 0
+      ? await db.select(
+          'SELECT data FROM receipts WHERE business_id = $1 AND created_at >= $2 AND created_at <= $3 ORDER BY created_at DESC LIMIT $4',
+          [businessId, Math.floor(fromSeconds), Math.ceil(toSeconds), limit]
+        )
+      : await db.select(
+          'SELECT data FROM receipts WHERE business_id = $1 AND created_at >= $2 AND created_at <= $3 ORDER BY created_at DESC',
+          [businessId, Math.floor(fromSeconds), Math.ceil(toSeconds)]
+        );
+    const rows: any[] = [];
+    for (const r of result) {
+      try {
+        rows.push(JSON.parse(r.data));
+      } catch {
+        // skip corrupt row
+      }
+    }
+    return rows;
+  } catch (err) {
+    console.error('SQLite Retrieval Error (Receipts Range):', err);
     return [];
   }
 }

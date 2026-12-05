@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { hasUserPermission } from '@/lib/permissions';
 import { useSearchParams } from 'next/navigation';
 import {
   Card,
@@ -302,8 +303,7 @@ function ExpensesAndPurchasesContent() {
   const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
   
   const canViewPurchasesAndSuppliers = currentUserProfile?.role !== 'vendor_operator';
-  const userRole = currentUserProfile?.role;
-  const canExportData = (userRole === 'admin' || userRole === 'owner' || currentUserProfile?.permissions?.export_data === true) && business?.settings?.allowDataExport !== false;
+  const canExportData = hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
   const firestore = useFirestore();
   const { toast } = useToast();
 
@@ -457,7 +457,7 @@ function ExpensesAndPurchasesContent() {
     const expQ = query(
       collection(firestore, 'expenses'),
       where('businessId', '==', business.id),
-      limit(500)
+      limit(5000)
     );
     const unsubExp = onSnapshot(expQ, (snapshot) => {
       const rows: Expense[] = [];
@@ -474,7 +474,7 @@ function ExpensesAndPurchasesContent() {
     const purchQ = query(
       collection(firestore, 'supplier_purchases'),
       where('businessId', '==', business.id),
-      limit(500)
+      limit(5000)
     );
     const unsubPurch = onSnapshot(purchQ, (snapshot) => {
       const rows: SupplierPurchase[] = [];
@@ -491,7 +491,7 @@ function ExpensesAndPurchasesContent() {
     const supQ = query(
       collection(firestore, 'suppliers'),
       where('businessId', '==', business.id),
-      limit(300)
+      limit(2000)
     );
     const unsubSup = onSnapshot(supQ, (snapshot) => {
       const rows: Supplier[] = [];

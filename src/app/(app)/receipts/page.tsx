@@ -26,6 +26,7 @@ import { doc, runTransaction } from 'firebase/firestore';
 import type { Receipt } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
+import { hasUserPermission } from '@/lib/permissions';
 import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { useRouter } from 'next/navigation';
 import NProgress from 'nprogress';
@@ -108,17 +109,9 @@ function ReceiptsContent() {
   const [isFetchingMore, setIsFetchingMore] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(receipts ? receipts.length >= 50 : true);
 
-  const canVoid = Boolean(
-    !business?.ownerId ||
-    (user && business?.ownerId && user.uid === business.ownerId) ||
-    ((currentUser || user) && (
-      currentUser?.role === 'admin' ||
-      currentUser?.role === 'manager' ||
-      (currentUser?.role as string) === 'owner' ||
-      (business?.ownerId && (currentUser?.id === business.ownerId || user?.uid === business.ownerId)) ||
-      currentUser?.permissions?.void_sales === true
-    ))
-  );
+  const canVoid = hasUserPermission(currentUser, 'void_sales', {
+    businessOwnerId: business?.ownerId,
+  });
 
   // Clear selection if receipts change
   React.useEffect(() => {

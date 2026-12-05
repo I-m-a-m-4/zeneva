@@ -2,6 +2,7 @@
 'use client';
 
 import * as React from 'react';
+import { hasUserPermission } from '@/lib/permissions';
 import {
   Card,
   CardContent,
@@ -155,8 +156,7 @@ export default function CustomersPage() {
     isReadOnly
   } = usePOS();
   const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
-  const userRole = currentUser?.role as string | undefined;
-  const canExportData = (userRole === 'admin' || userRole === 'owner' || currentUser?.permissions?.export_data === true) && business?.settings?.allowDataExport !== false;
+  const canExportData = hasUserPermission(currentUser, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
   const { toast } = useToast();
   const router = useRouter();
   const { t } = useI18n();

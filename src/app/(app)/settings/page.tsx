@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useToast } from "@/hooks/use-toast";
 import { doc, updateDoc, serverTimestamp, deleteDoc, collection, onSnapshot, query, orderBy, Timestamp, addDoc } from "firebase/firestore";
-import { Briefcase, Percent, Loader2, RefreshCw, Trash2, Globe, Landmark, Upload, Building, CreditCard, Banknote, ShieldQuestion, Palette, Truck, Package, Plus, MapPin, Award, Bell, Monitor, Smartphone, Tablet, Shield, ShieldCheck, LogOut, Star, Download, Info, Gauge, ShoppingCart, Paintbrush } from 'lucide-react';
+import { Briefcase, Percent, Loader2, RefreshCw, Trash2, Globe, Landmark, Upload, Building, CreditCard, Banknote, ShieldQuestion, Palette, Truck, Package, Plus, MapPin, Award, Bell, Monitor, Smartphone, Tablet, Shield, ShieldCheck, LogOut, Star, Download, Info, Gauge, ShoppingCart, Paintbrush, Check, AlertCircle } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import {
     Select,
@@ -251,52 +251,77 @@ function SettingsPageContent() {
     const [requireAdminApprovalForVoids, setRequireAdminApprovalForVoids] = React.useState(false);
     const [allowBackorders, setAllowBackorders] = React.useState(true);
 
-    // Effect to populate form fields when business data loads
+    // Batched debounced auto-save state (minimizes Firestore writes by merging
+    // rapid toggles/edits into a single document write and skipping no-op diffs).
+    const [autoSaveStatus, setAutoSaveStatus] = React.useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
+    const pendingPatchRef = React.useRef<Record<string, any>>({});
+    const inFlightKeysRef = React.useRef<Set<string>>(new Set());
+    const autoSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const savedBadgeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const businessRef = React.useRef(business);
+    React.useEffect(() => {
+        businessRef.current = business;
+    }, [business]);
+
+    const isFieldDirty = React.useCallback((...keys: string[]) => {
+        return keys.some((k) => k in pendingPatchRef.current || inFlightKeysRef.current.has(k));
+    }, []);
+
+    // Effect to populate form fields when business data loads, without clobbering
+    // fields currently being edited or waiting to flush in the auto-save queue.
     React.useEffect(() => {
         if (business?.settings) {
-            setBusinessName((business.name || '').replace(/\s+Business$/i, ''));
-            setBusinessAddress(business.address || '');
-            setBusinessPhone(business.settings?.phone || '');
-            setBusinessEmail(business.settings?.email || '');
+            if (!isFieldDirty('name')) setBusinessName((business.name || '').replace(/\s+Business$/i, ''));
+            if (!isFieldDirty('address')) setBusinessAddress(business.address || '');
+            if (!isFieldDirty('settings.phone')) setBusinessPhone(business.settings?.phone || '');
+            if (!isFieldDirty('settings.email')) setBusinessEmail(business.settings?.email || '');
             setLogoPreview(business.settings?.logoUrl || null);
 
-            setCurrency(business.settings?.currency || 'NGN');
+            if (!isFieldDirty('settings.currency')) setCurrency(business.settings?.currency || 'NGN');
             let localTimezone = 'Africa/Lagos';
             try {
                 localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Lagos';
             } catch { }
-            setTimezone(business.settings?.timezone || localTimezone);
-            setDefaultTaxRate(String(business.settings?.defaultTaxRate || 0));
-            setPaymentBankCode(business.settings?.paymentBankCode || '');
-            setPaymentBankAccountId(business.settings?.paymentBankAccountId || '');
-            setPaymentAccountName(business.settings?.paymentAccountName || '');
-            setPaymentInstructions(business.settings?.paymentInstructions || '');
+            if (!isFieldDirty('settings.timezone')) setTimezone(business.settings?.timezone || localTimezone);
+            if (!isFieldDirty('settings.defaultTaxRate')) setDefaultTaxRate(String(business.settings?.defaultTaxRate || 0));
+            if (!isFieldDirty('settings.paymentBankCode')) setPaymentBankCode(business.settings?.paymentBankCode || '');
+            if (!isFieldDirty('settings.paymentBankAccountId')) setPaymentBankAccountId(business.settings?.paymentBankAccountId || '');
+            if (!isFieldDirty('settings.paymentAccountName')) setPaymentAccountName(business.settings?.paymentAccountName || '');
+            if (!isFieldDirty('settings.paymentInstructions')) setPaymentInstructions(business.settings?.paymentInstructions || '');
 
-            setLoyaltyEnabled(business.settings.loyaltyProgramEnabled || false);
-            setPointsPerUnit(String(business.settings.pointsPerUnit || 1));
-            setRatingEnabled(business.settings?.ratingEnabled === true);
-            setWholesaleEnabled(business.settings?.wholesaleEnabled === true);
+            if (!isFieldDirty('settings.loyaltyProgramEnabled')) setLoyaltyEnabled(business.settings.loyaltyProgramEnabled || false);
+            if (!isFieldDirty('settings.pointsPerUnit')) setPointsPerUnit(String(business.settings.pointsPerUnit || 1));
+            if (!isFieldDirty('settings.ratingEnabled')) setRatingEnabled(business.settings?.ratingEnabled === true);
+            if (!isFieldDirty('settings.wholesaleEnabled')) setWholesaleEnabled(business.settings?.wholesaleEnabled === true);
 
-            setIndustry(business.settings?.industry || '');
-            setCountry(business.settings?.country || 'Nigeria');
-            setState(business.settings?.state || '');
-            setFiscalYearStart(business.settings?.fiscalYearStart || 'January');
-            setShippingOptions(business.settings?.publicStore?.shippingOptions || []);
-            setProductCategories(business.settings?.productCategories || []);
+            if (!isFieldDirty('settings.industry')) setIndustry(business.settings?.industry || '');
+            if (!isFieldDirty('settings.country')) setCountry(business.settings?.country || 'Nigeria');
+            if (!isFieldDirty('settings.state')) setState(business.settings?.state || '');
+            if (!isFieldDirty('settings.fiscalYearStart')) setFiscalYearStart(business.settings?.fiscalYearStart || 'January');
+            if (!isFieldDirty('settings.publicStore.shippingOptions')) setShippingOptions(business.settings?.publicStore?.shippingOptions || []);
+            if (!isFieldDirty('settings.productCategories')) setProductCategories(business.settings?.productCategories || []);
 
             // Operating Hours
-            setOperatingHoursEnabled(business.settings?.operatingHours?.enabled || false);
-            setOpenTime(business.settings?.operatingHours?.openTime || '08:00');
-            setCloseTime(business.settings?.operatingHours?.closeTime || '18:00');
-            setPreventSalesOutsideHours(business.settings?.operatingHours?.preventSalesOutsideHours || false);
+            if (!isFieldDirty('settings.operatingHours', 'settings.operatingHours.enabled')) {
+                setOperatingHoursEnabled(business.settings?.operatingHours?.enabled || false);
+            }
+            if (!isFieldDirty('settings.operatingHours', 'settings.operatingHours.openTime')) {
+                setOpenTime(business.settings?.operatingHours?.openTime || '08:00');
+            }
+            if (!isFieldDirty('settings.operatingHours', 'settings.operatingHours.closeTime')) {
+                setCloseTime(business.settings?.operatingHours?.closeTime || '18:00');
+            }
+            if (!isFieldDirty('settings.operatingHours', 'settings.operatingHours.preventSalesOutsideHours')) {
+                setPreventSalesOutsideHours(business.settings?.operatingHours?.preventSalesOutsideHours || false);
+            }
 
-            setAllowPosPriceOverride(business.settings?.allowPosPriceOverride || false);
-            setAllowCashierExpenseLogging(business.settings?.allowCashierExpenseLogging || false);
-            setAllowManagerCostPriceView(business.settings?.allowManagerCostPriceView || false);
-            setRequireAdminApprovalForVoids(business.settings?.requireAdminApprovalForVoids || false);
-            setAllowBackorders(business.settings?.allowBackorders ?? true);
+            if (!isFieldDirty('settings.allowPosPriceOverride')) setAllowPosPriceOverride(business.settings?.allowPosPriceOverride || false);
+            if (!isFieldDirty('settings.allowCashierExpenseLogging')) setAllowCashierExpenseLogging(business.settings?.allowCashierExpenseLogging || false);
+            if (!isFieldDirty('settings.allowManagerCostPriceView')) setAllowManagerCostPriceView(business.settings?.allowManagerCostPriceView || false);
+            if (!isFieldDirty('settings.requireAdminApprovalForVoids')) setRequireAdminApprovalForVoids(business.settings?.requireAdminApprovalForVoids || false);
+            if (!isFieldDirty('settings.allowBackorders')) setAllowBackorders(business.settings?.allowBackorders ?? true);
         }
-    }, [business]);
+    }, [business, isFieldDirty]);
 
     const [isExporting, setIsExporting] = React.useState(false);
 
@@ -512,6 +537,13 @@ function SettingsPageContent() {
             }
 
             setPaymentAccountName(result.data.account_name);
+            const resolvedBankName = NIGERIAN_BANKS.find(b => b.value === paymentBankCode)?.label || paymentBankCode || '';
+            queueAutoSave({
+                'settings.paymentBankCode': paymentBankCode,
+                'settings.paymentBankName': resolvedBankName,
+                'settings.paymentBankAccountId': paymentBankAccountId,
+                'settings.paymentAccountName': result.data.account_name,
+            }, 300);
             toast({
                 variant: 'success',
                 title: t('settings.toastAccountVerified'),
@@ -806,6 +838,160 @@ function SettingsPageContent() {
         }
     };
 
+    const getBusinessFieldValue = (biz: any, dottedKey: string) => {
+        if (!biz) return undefined;
+        if (!dottedKey.includes('.')) return biz[dottedKey];
+        return dottedKey.split('.').reduce((acc: any, part: string) => (acc != null ? acc[part] : undefined), biz);
+    };
+
+    const settingsValuesEqual = (a: any, b: any): boolean => {
+        if (a === b) return true;
+        if (a == null && b == null) return true;
+        if (typeof a === 'object' && typeof b === 'object') {
+            try {
+                return JSON.stringify(a) === JSON.stringify(b);
+            } catch {
+                return false;
+            }
+        }
+        return false;
+    };
+
+    const applyOptimisticPatch = React.useCallback((patch: Record<string, any>) => {
+        if (!mutateBusiness) return;
+        mutateBusiness((prev: any) => {
+            if (!prev) return null;
+            const updated = { ...prev };
+            Object.keys(patch).forEach(key => {
+                if (key.includes('.')) {
+                    const parts = key.split('.');
+                    let curr: any = updated;
+                    for (let i = 0; i < parts.length - 1; i++) {
+                        curr[parts[i]] = { ...(curr[parts[i]] || {}) };
+                        curr = curr[parts[i]];
+                    }
+                    curr[parts[parts.length - 1]] = patch[key];
+                } else {
+                    (updated as any)[key] = patch[key];
+                }
+            });
+            return updated;
+        });
+    }, [mutateBusiness]);
+
+    const flushAutoSave = React.useCallback(async () => {
+        if (autoSaveTimerRef.current) {
+            clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+        }
+        const biz = businessRef.current;
+        const rawPending = pendingPatchRef.current;
+        const keys = Object.keys(rawPending);
+        if (!biz?.id || keys.length === 0) return;
+
+        // Snapshot and clear pending queue immediately so new edits while
+        // saving collect cleanly into the next batch.
+        pendingPatchRef.current = {};
+
+        // Strip unchanged fields and guard against saving an empty business name.
+        const diffPatch: Record<string, any> = {};
+        for (const key of keys) {
+            const val = rawPending[key];
+            if (key === 'name' && (!val || !String(val).trim())) continue;
+            const existing = getBusinessFieldValue(biz, key);
+            if (!settingsValuesEqual(val, existing)) {
+                diffPatch[key] = val;
+            }
+        }
+
+        const diffKeys = Object.keys(diffPatch);
+        if (diffKeys.length === 0) {
+            setAutoSaveStatus('idle');
+            return;
+        }
+
+        diffKeys.forEach(k => inFlightKeysRef.current.add(k));
+        setAutoSaveStatus('saving');
+
+        try {
+            if (isTauri) {
+                applyOptimisticPatch(diffPatch);
+                addToQueue({
+                    type: 'update-settings',
+                    payload: diffPatch,
+                }, 'Auto-save settings');
+            } else {
+                const businessDocRef = doc(firestore, 'businessInstances', biz.id);
+                await updateDoc(businessDocRef, diffPatch);
+                // Apply optimistic business update only after Firestore accepts the write
+                // so a failed write keeps the pre-edit baseline and Retry actually retries.
+                applyOptimisticPatch(diffPatch);
+                // Only force a full business refresh when global formatting/industry rules change.
+                if ('settings.industry' in diffPatch || 'settings.currency' in diffPatch) {
+                    triggerRefresh();
+                }
+            }
+
+            setAutoSaveStatus('saved');
+            if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+            savedBadgeTimerRef.current = setTimeout(() => {
+                setAutoSaveStatus(curr => (curr === 'saved' ? 'idle' : curr));
+            }, 2800);
+        } catch (error) {
+            console.error('[Settings] Auto-save failed:', error);
+            // Put failed keys back so a retry or next edit can flush them.
+            pendingPatchRef.current = { ...diffPatch, ...pendingPatchRef.current };
+            setAutoSaveStatus('error');
+            toast({
+                variant: 'destructive',
+                title: t('settings.toastSaveFailed'),
+                description: t('settings.toastSaveFailedBody'),
+            });
+        } finally {
+            diffKeys.forEach(k => inFlightKeysRef.current.delete(k));
+        }
+    }, [isTauri, addToQueue, firestore, applyOptimisticPatch, triggerRefresh, toast, t]);
+
+    const queueAutoSave = React.useCallback((patch: Record<string, any>, delayMs = 900) => {
+        if (!businessRef.current?.id) return;
+        pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+        setAutoSaveStatus('pending');
+        if (savedBadgeTimerRef.current) {
+            clearTimeout(savedBadgeTimerRef.current);
+            savedBadgeTimerRef.current = null;
+        }
+        if (autoSaveTimerRef.current) {
+            clearTimeout(autoSaveTimerRef.current);
+        }
+        autoSaveTimerRef.current = setTimeout(() => {
+            void flushAutoSave();
+        }, delayMs);
+    }, [flushAutoSave]);
+
+    const flushAutoSaveRef = React.useRef(flushAutoSave);
+    flushAutoSaveRef.current = flushAutoSave;
+
+    // Flush any pending debounced edits ONLY when genuinely leaving the page or hiding the tab.
+    // Using a ref prevents incidental POSContext re-renders from cancelling debounce timers early.
+    React.useEffect(() => {
+        const handleVisibilityOrHide = () => {
+            if (document.visibilityState === 'hidden') {
+                void flushAutoSaveRef.current();
+            }
+        };
+        const handlePageHide = () => {
+            void flushAutoSaveRef.current();
+        };
+        document.addEventListener('visibilitychange', handleVisibilityOrHide);
+        window.addEventListener('pagehide', handlePageHide);
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+            window.removeEventListener('pagehide', handlePageHide);
+            if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+            void flushAutoSaveRef.current();
+        };
+    }, []);
+
     const handleSettingsSubmit = async (formName: string, dataToSave: Record<string, any>) => {
         if (!business?.id || (formName === 'profile' && !businessName)) return;
         setIsSaving(prev => ({ ...prev, [formName]: true }));
@@ -947,27 +1133,35 @@ function SettingsPageContent() {
                 toast({ variant: 'destructive', title: t('settings.toastLocationRequired'), description: t('settings.toastLocationRequiredBody') });
                 return;
             }
-            setShippingOptions([...shippingOptions, { name, price, type, location: type === 'pickup' ? location : null }]);
+            const nextOptions = [...shippingOptions, { name, price, type, location: type === 'pickup' ? location : null }];
+            setShippingOptions(nextOptions);
             setNewShippingOption({ name: '', price: '', type: 'delivery', location: '' });
+            queueAutoSave({ 'settings.publicStore.shippingOptions': nextOptions }, 600);
         } else {
             toast({ variant: 'destructive', title: t('settings.toastInvalidOption'), description: t('settings.toastInvalidOptionBody') });
         }
     };
 
     const handleDeleteShippingOption = (index: number) => {
-        setShippingOptions(shippingOptions.filter((_, i) => i !== index));
+        const nextOptions = shippingOptions.filter((_, i) => i !== index);
+        setShippingOptions(nextOptions);
+        queueAutoSave({ 'settings.publicStore.shippingOptions': nextOptions }, 600);
     };
 
     const handleAddCategory = () => {
         const cat = newCategory.trim();
         if (cat && !productCategories.includes(cat)) {
-            setProductCategories([...productCategories, cat]);
+            const nextCategories = [...productCategories, cat];
+            setProductCategories(nextCategories);
             setNewCategory('');
+            queueAutoSave({ 'settings.productCategories': nextCategories }, 600);
         }
     }
 
     const handleDeleteCategory = (catToDelete: string) => {
-        setProductCategories(productCategories.filter(c => c !== catToDelete));
+        const nextCategories = productCategories.filter(c => c !== catToDelete);
+        setProductCategories(nextCategories);
+        queueAutoSave({ 'settings.productCategories': nextCategories }, 600);
     }
 
     const processedSessions = React.useMemo(() => {
@@ -1000,11 +1194,37 @@ function SettingsPageContent() {
 
     return (
         <div className="space-y-6">
-            <PageTitle title={t('settings.title')} subtitle={t('settings.pageSubtitle')} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <PageTitle title={t('settings.title')} subtitle={t('settings.pageSubtitle')} />
+                <div className="min-h-7 flex items-center" aria-live="polite">
+                    {(autoSaveStatus === 'pending' || autoSaveStatus === 'saving') && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-orange-700 dark:border-orange-500/30 dark:bg-orange-950/40 dark:text-orange-300">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Saving changes...
+                        </span>
+                    )}
+                    {autoSaveStatus === 'saved' && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300 animate-in fade-in duration-200">
+                            <Check className="h-3.5 w-3.5" />
+                            All changes saved
+                        </span>
+                    )}
+                    {autoSaveStatus === 'error' && (
+                        <button
+                            type="button"
+                            onClick={() => { void flushAutoSave(); }}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-destructive/40 bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive hover:bg-destructive/20 transition-colors cursor-pointer"
+                        >
+                            <AlertCircle className="h-3.5 w-3.5" />
+                            Save failed — Retry
+                        </button>
+                    )}
+                </div>
+            </div>
 
             <ReferralBanner />
 
-            <Tabs defaultValue="general" className="space-y-6">
+            <Tabs defaultValue="general" onValueChange={() => { void flushAutoSave(); }} className="space-y-6">
                 <TabsList className="w-full flex justify-start overflow-x-auto overflow-y-hidden snap-x no-scrollbar h-auto bg-transparent p-0 gap-2 mb-4 border-b pb-4">
                     <TabsTrigger value="general" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">{t('settings.tabGeneral')}</TabsTrigger>
                     <TabsTrigger value="storefront" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">{t('settings.tabStorefront')}</TabsTrigger>
@@ -1024,8 +1244,32 @@ function SettingsPageContent() {
                         <CardContent className="space-y-4">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                                 <div className='md:col-span-2 space-y-4'>
-                                    <div><Label htmlFor="businessName">{t('settings.businessName')}</Label><Input id="businessName" value={businessName} onChange={e => setBusinessName(e.target.value)} /></div>
-                                    <div><Label htmlFor="businessAddress">{t('settings.businessAddress')}</Label><Textarea id="businessAddress" value={businessAddress} onChange={e => setBusinessAddress(e.target.value)} /></div>
+                                    <div>
+                                        <Label htmlFor="businessName">{t('settings.businessName')}</Label>
+                                        <Input
+                                            id="businessName"
+                                            value={businessName}
+                                            onChange={e => {
+                                                const v = e.target.value;
+                                                setBusinessName(v);
+                                                if (v.trim()) queueAutoSave({ name: v }, 1200);
+                                            }}
+                                            onBlur={() => { void flushAutoSave(); }}
+                                        />
+                                    </div>
+                                    <div>
+                                        <Label htmlFor="businessAddress">{t('settings.businessAddress')}</Label>
+                                        <Textarea
+                                            id="businessAddress"
+                                            value={businessAddress}
+                                            onChange={e => {
+                                                const v = e.target.value;
+                                                setBusinessAddress(v);
+                                                queueAutoSave({ address: v }, 1200);
+                                            }}
+                                            onBlur={() => { void flushAutoSave(); }}
+                                        />
+                                    </div>
                                     <div className="grid sm:grid-cols-2 gap-4">
                                         <div>
                                             <Label htmlFor="businessPhone">{t('settings.businessPhone')}</Label>
@@ -1036,12 +1280,28 @@ function SettingsPageContent() {
                                             <PhoneInput
                                                 id="businessPhone"
                                                 value={businessPhone}
-                                                onChange={setBusinessPhone}
+                                                onChange={(v) => {
+                                                    setBusinessPhone(v);
+                                                    queueAutoSave({ 'settings.phone': v }, 1200);
+                                                }}
                                                 defaultCountry={country}
                                                 className="mt-1"
                                             />
                                         </div>
-                                        <div><Label htmlFor="businessEmail">{t('settings.businessEmail')}</Label><Input id="businessEmail" type="email" value={businessEmail} onChange={e => setBusinessEmail(e.target.value)} /></div>
+                                        <div>
+                                            <Label htmlFor="businessEmail">{t('settings.businessEmail')}</Label>
+                                            <Input
+                                                id="businessEmail"
+                                                type="email"
+                                                value={businessEmail}
+                                                onChange={e => {
+                                                    const v = e.target.value;
+                                                    setBusinessEmail(v);
+                                                    queueAutoSave({ 'settings.email': v }, 1200);
+                                                }}
+                                                onBlur={() => { void flushAutoSave(); }}
+                                            />
+                                        </div>
                                     </div>
                                 </div>
                                 <div>
@@ -1063,11 +1323,6 @@ function SettingsPageContent() {
                                 </div>
                             </div>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="button" onClick={() => handleSettingsSubmit('profile', { name: businessName, address: businessAddress, "settings.phone": businessPhone, "settings.email": businessEmail })} disabled={isSaving["profile"]}>
-                                {isSaving["profile"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveProfile')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
 
@@ -1108,16 +1363,16 @@ function SettingsPageContent() {
                                             Turning this off hides the score everywhere &mdash; the top bar, the dashboard, Reports, the badges on Achievements, and Zen AI. Nothing is deleted, and your streak keeps counting, so switching it back on picks up where you left off.
                                         </p>
                                     </div>
-                                    <Switch id="rating-switch" checked={ratingEnabled} onCheckedChange={setRatingEnabled} />
+                                    <Switch
+                                        id="rating-switch"
+                                        checked={ratingEnabled}
+                                        onCheckedChange={(checked) => {
+                                            setRatingEnabled(checked);
+                                            queueAutoSave({ 'settings.ratingEnabled': checked }, 800);
+                                        }}
+                                    />
                                 </div>
                             </CardContent>
-                            <CardFooter>
-                                {/* Dotted field path, as everywhere on this page: it merges into the
-                                existing `settings` map instead of replacing it. */}
-                                <Button type="button" onClick={() => handleSettingsSubmit('rating', { 'settings.ratingEnabled': ratingEnabled })} disabled={isSaving["rating"]}>
-                                    {isSaving["rating"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}Save Rating Preference
-                                </Button>
-                            </CardFooter>
                         </Card>
                     )}
 
@@ -1152,25 +1407,6 @@ function SettingsPageContent() {
                         <CardContent className="space-y-4">
                             <ThemeSwitcher />
                             <LanguageSwitcher onPersist={handleLanguagePersist} />
-                            {isOwnerOrAdmin && (
-                                <div className="flex items-center justify-between rounded-lg border p-4">
-                                    <div className="space-y-0.5 pe-4">
-                                        <Label htmlFor="wholesale-appearance-switch" className="text-base">{t('settings.wholesaleEnableTitle')}</Label>
-                                        <p className="text-sm text-muted-foreground">
-                                            {t('settings.wholesaleEnableDescription')}
-                                        </p>
-                                    </div>
-                                    <Switch
-                                        id="wholesale-appearance-switch"
-                                        checked={wholesaleEnabled}
-                                        disabled={isSaving["wholesale"]}
-                                        onCheckedChange={(checked) => {
-                                            setWholesaleEnabled(checked);
-                                            void handleSettingsSubmit('wholesale', { 'settings.wholesaleEnabled': checked });
-                                        }}
-                                    />
-                                </div>
-                            )}
                         </CardContent>
                     </Card>
 
@@ -1189,7 +1425,14 @@ function SettingsPageContent() {
                                         <Label htmlFor="loyalty-switch" className="text-base">{t('settings.loyaltyEnable')}</Label>
                                         <p className="text-sm text-muted-foreground">{t('settings.loyaltyEnableDescription')}</p>
                                     </div>
-                                    <Switch id="loyalty-switch" checked={loyaltyEnabled} onCheckedChange={setLoyaltyEnabled} />
+                                    <Switch
+                                        id="loyalty-switch"
+                                        checked={loyaltyEnabled}
+                                        onCheckedChange={(checked) => {
+                                            setLoyaltyEnabled(checked);
+                                            queueAutoSave({ 'settings.loyaltyProgramEnabled': checked }, 800);
+                                        }}
+                                    />
                                 </div>
                                 {loyaltyEnabled && (
                                     <div className="grid sm:grid-cols-2 gap-4 pt-4 border-t">
@@ -1211,7 +1454,12 @@ function SettingsPageContent() {
                                                 id="points-per-unit"
                                                 type="number"
                                                 value={pointsPerUnit}
-                                                onChange={e => setPointsPerUnit(e.target.value)}
+                                                onChange={e => {
+                                                    const v = e.target.value;
+                                                    setPointsPerUnit(v);
+                                                    queueAutoSave({ 'settings.pointsPerUnit': parseFloat(v) || 0 }, 1200);
+                                                }}
+                                                onBlur={() => { void flushAutoSave(); }}
                                                 placeholder={t('settings.pointsPerUnitPlaceholder')}
                                             />
                                             <p className="text-xs text-muted-foreground mt-1">{t('settings.pointsPerUnitHint')}</p>
@@ -1220,11 +1468,6 @@ function SettingsPageContent() {
                                 )}
                             </div>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="button" onClick={() => handleSettingsSubmit('loyalty', { 'settings.loyaltyProgramEnabled': loyaltyEnabled, 'settings.pointsPerUnit': parseFloat(pointsPerUnit) || 0 })} disabled={isSaving["loyalty"]}>
-                                {isSaving["loyalty"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveLoyalty')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
                     <Card>
@@ -1243,16 +1486,24 @@ function SettingsPageContent() {
                                     </div>
                                 ))}
                                 <div className="flex items-end gap-2 pt-4 border-t">
-                                    <div className="flex-1"><Label>{t('settings.newCategory')}</Label><Input placeholder={t('settings.newCategoryPlaceholder')} value={newCategory} onChange={e => setNewCategory(e.target.value)} /></div>
+                                    <div className="flex-1">
+                                        <Label>{t('settings.newCategory')}</Label>
+                                        <Input
+                                            placeholder={t('settings.newCategoryPlaceholder')}
+                                            value={newCategory}
+                                            onChange={e => setNewCategory(e.target.value)}
+                                            onKeyDown={e => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    handleAddCategory();
+                                                }
+                                            }}
+                                        />
+                                    </div>
                                     <Button type="button" onClick={handleAddCategory}><Plus className="h-4 w-4 me-2" />{t('settings.addCategory')}</Button>
                                 </div>
                             </div>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="button" onClick={() => handleSettingsSubmit('categories', { 'settings.productCategories': productCategories })} disabled={isSaving["categories"]}>
-                                {isSaving["categories"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveCategories')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
 
@@ -1274,7 +1525,10 @@ function SettingsPageContent() {
                                             label: curr.label
                                         }))}
                                         value={currency}
-                                        onChange={(val) => setCurrency(val)}
+                                        onChange={(val) => {
+                                            setCurrency(val);
+                                            queueAutoSave({ 'settings.currency': val }, 800);
+                                        }}
                                         placeholder={t('settings.selectCurrency')}
                                         searchPlaceholder={t('settings.searchCurrency')}
                                         renderSelected={(opt) => (
@@ -1307,7 +1561,10 @@ function SettingsPageContent() {
                                             ? Intl.supportedValuesOf('timeZone').map(tz => ({ value: tz, label: tz }))
                                             : [{ value: 'Africa/Lagos', label: 'Africa/Lagos' }]}
                                         value={timezone}
-                                        onChange={(val) => setTimezone(val)}
+                                        onChange={(val) => {
+                                            setTimezone(val);
+                                            queueAutoSave({ 'settings.timezone': val }, 800);
+                                        }}
                                         placeholder={t('settings.selectTimezone')}
                                         searchPlaceholder={t('settings.searchTimezone')}
                                         triggerClassName="w-full justify-between font-normal bg-background hover:bg-accent border border-input h-10 px-3 py-2 text-sm rounded-md"
@@ -1327,7 +1584,16 @@ function SettingsPageContent() {
                                             </Tooltip>
                                         </TooltipProvider>
                                     </Label>
-                                    <Input type="number" value={defaultTaxRate} onChange={e => setDefaultTaxRate(e.target.value)} />
+                                    <Input
+                                        type="number"
+                                        value={defaultTaxRate}
+                                        onChange={e => {
+                                            const v = e.target.value;
+                                            setDefaultTaxRate(v);
+                                            queueAutoSave({ 'settings.defaultTaxRate': parseFloat(v) || 0 }, 1200);
+                                        }}
+                                        onBlur={() => { void flushAutoSave(); }}
+                                    />
                                 </div>
                             </div>
                             {(ipCountry === 'Nigeria' || currency === 'NGN') && (
@@ -1369,18 +1635,30 @@ function SettingsPageContent() {
                                                                     </DropdownMenuContent>
                                                                 </DropdownMenu>
                                                             ) : (
-                                                                <Input
-                                                                    value={paymentBankCode}
-                                                                    onChange={e => setPaymentBankCode(e.target.value)}
-                                                                    placeholder={t('settings.bankNamePlaceholder')}
-                                                                />
+                                                                    <Input
+                                                                        value={paymentBankCode}
+                                                                        onChange={e => {
+                                                                            const v = e.target.value;
+                                                                            setPaymentBankCode(v);
+                                                                            queueAutoSave({ 'settings.paymentBankCode': v, 'settings.paymentBankName': v }, 1200);
+                                                                        }}
+                                                                        onBlur={() => { void flushAutoSave(); }}
+                                                                        placeholder={t('settings.bankNamePlaceholder')}
+                                                                    />
                                                             )}
                                                         </div>
                                                         <div>
                                                             <Label>{currency === 'NGN' ? t('settings.accountNumber') : t('settings.accountNumberIban')}</Label>
                                                             <Input
                                                                 value={paymentBankAccountId}
-                                                                onChange={e => setPaymentBankAccountId(e.target.value)}
+                                                                onChange={e => {
+                                                                    const v = e.target.value;
+                                                                    setPaymentBankAccountId(v);
+                                                                    if (currency !== 'NGN') {
+                                                                        queueAutoSave({ 'settings.paymentBankAccountId': v }, 1200);
+                                                                    }
+                                                                }}
+                                                                onBlur={() => { if (currency !== 'NGN') void flushAutoSave(); }}
                                                                 placeholder={currency === 'NGN' ? t('settings.accountNumberPlaceholder') : t('settings.ibanPlaceholder')}
                                                             />
                                                         </div>
@@ -1394,7 +1672,12 @@ function SettingsPageContent() {
                                                             <Label>{t('settings.accountName')}</Label>
                                                             <Input
                                                                 value={paymentAccountName}
-                                                                onChange={e => setPaymentAccountName(e.target.value)}
+                                                                onChange={e => {
+                                                                    const v = e.target.value;
+                                                                    setPaymentAccountName(v);
+                                                                    queueAutoSave({ 'settings.paymentAccountName': v }, 1200);
+                                                                }}
+                                                                onBlur={() => { void flushAutoSave(); }}
                                                                 placeholder={t('settings.accountNamePlaceholder')}
                                                             />
                                                         </div>
@@ -1412,7 +1695,12 @@ function SettingsPageContent() {
                                                         id="paymentInstructions"
                                                         placeholder={t('settings.paymentInstructionsPlaceholder')}
                                                         value={paymentInstructions}
-                                                        onChange={e => setPaymentInstructions(e.target.value)}
+                                                        onChange={e => {
+                                                            const v = e.target.value;
+                                                            setPaymentInstructions(v);
+                                                            queueAutoSave({ 'settings.paymentInstructions': v }, 1200);
+                                                        }}
+                                                        onBlur={() => { void flushAutoSave(); }}
                                                         className="h-20"
                                                     />
                                                     <p className="text-xs text-muted-foreground mt-1">{t('settings.paymentInstructionsHint')}</p>
@@ -1518,11 +1806,6 @@ function SettingsPageContent() {
                                 </>
                             )}
                         </CardContent>
-                        <CardFooter>
-                            <Button type="button" onClick={() => handleSettingsSubmit('financials', { "settings.currency": currency, "settings.timezone": timezone, "settings.defaultTaxRate": parseFloat(defaultTaxRate) || 0, "settings.paymentBankCode": paymentBankCode, 'settings.paymentBankName': NIGERIAN_BANKS.find(b => b.value === paymentBankCode)?.label || paymentBankCode || '', "settings.paymentBankAccountId": paymentBankAccountId, "settings.paymentAccountName": paymentAccountName, "settings.paymentInstructions": paymentInstructions })} disabled={isSaving["financials"]}>
-                                {isSaving["financials"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveFinancials')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
                     <Card>
@@ -1571,11 +1854,6 @@ function SettingsPageContent() {
                                 </div>
                             </div>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="button" onClick={() => handleSettingsSubmit('shipping', { 'settings.publicStore.shippingOptions': shippingOptions })} disabled={isSaving["shipping"]}>
-                                {isSaving["shipping"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveShipping')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
                 </TabsContent>
@@ -1599,7 +1877,14 @@ function SettingsPageContent() {
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-60 overflow-y-auto bg-popover text-popover-foreground shadow-md rounded-md border p-1 z-50">
                                             {industries.map(i => (
-                                                <DropdownMenuItem key={i} onClick={() => setIndustry(i)} className="cursor-pointer">
+                                                <DropdownMenuItem
+                                                    key={i}
+                                                    onClick={() => {
+                                                        setIndustry(i);
+                                                        queueAutoSave({ 'settings.industry': i }, 800);
+                                                    }}
+                                                    className="cursor-pointer"
+                                                >
                                                     {i}
                                                 </DropdownMenuItem>
                                             ))}
@@ -1617,14 +1902,32 @@ function SettingsPageContent() {
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-60 overflow-y-auto bg-popover text-popover-foreground shadow-md rounded-md border p-1 z-50">
                                             {GLOBAL_COUNTRIES.map(c => (
-                                                <DropdownMenuItem key={c} onClick={() => setCountry(c)} className="cursor-pointer">
+                                                <DropdownMenuItem
+                                                    key={c}
+                                                    onClick={() => {
+                                                        setCountry(c);
+                                                        queueAutoSave({ 'settings.country': c }, 800);
+                                                    }}
+                                                    className="cursor-pointer"
+                                                >
                                                     {c}
                                                 </DropdownMenuItem>
                                             ))}
                                         </DropdownMenuContent>
                                     </DropdownMenu>
                                 </div>
-                                <div><Label>{t('settings.stateProvince')}</Label><Input value={state} onChange={e => setState(e.target.value)} /></div>
+                                <div>
+                                    <Label>{t('settings.stateProvince')}</Label>
+                                    <Input
+                                        value={state}
+                                        onChange={e => {
+                                            const v = e.target.value;
+                                            setState(v);
+                                            queueAutoSave({ 'settings.state': v }, 1200);
+                                        }}
+                                        onBlur={() => { void flushAutoSave(); }}
+                                    />
+                                </div>
                                 <div>
                                     <Label>{t('settings.fiscalYearStart')}</Label>
                                     <DropdownMenu modal={false}>
@@ -1636,7 +1939,14 @@ function SettingsPageContent() {
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-60 overflow-y-auto bg-popover text-popover-foreground shadow-md rounded-md border p-1 z-50">
                                             {months.map(m => (
-                                                <DropdownMenuItem key={m} onClick={() => setFiscalYearStart(m)} className="cursor-pointer">
+                                                <DropdownMenuItem
+                                                    key={m}
+                                                    onClick={() => {
+                                                        setFiscalYearStart(m);
+                                                        queueAutoSave({ 'settings.fiscalYearStart': m }, 800);
+                                                    }}
+                                                    className="cursor-pointer"
+                                                >
                                                     {m}
                                                 </DropdownMenuItem>
                                             ))}
@@ -1645,11 +1955,6 @@ function SettingsPageContent() {
                                 </div>
                             </div>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="button" onClick={() => handleSettingsSubmit('organization', { 'settings.industry': industry, 'settings.state': state, 'settings.country': country, 'settings.fiscalYearStart': fiscalYearStart })} disabled={isSaving["organization"]}>
-                                {isSaving["organization"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveOrganization')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
 
@@ -1763,7 +2068,20 @@ function SettingsPageContent() {
                                     <Label className="text-base text-stone-900">{t('settings.hoursEnable')}</Label>
                                     <p className="text-sm text-muted-foreground">{t('settings.hoursEnableDescription')}</p>
                                 </div>
-                                <Switch checked={operatingHoursEnabled} onCheckedChange={setOperatingHoursEnabled} />
+                                <Switch
+                                    checked={operatingHoursEnabled}
+                                    onCheckedChange={(checked) => {
+                                        setOperatingHoursEnabled(checked);
+                                        queueAutoSave({
+                                            'settings.operatingHours': {
+                                                enabled: checked,
+                                                openTime,
+                                                closeTime,
+                                                preventSalesOutsideHours,
+                                            }
+                                        }, 800);
+                                    }}
+                                />
                             </div>
 
                             {operatingHoursEnabled && (
@@ -1775,7 +2093,18 @@ function SettingsPageContent() {
                                                 id="openTime"
                                                 type="time"
                                                 value={openTime}
-                                                onChange={e => setOpenTime(e.target.value)}
+                                                onChange={e => {
+                                                    const v = e.target.value;
+                                                    setOpenTime(v);
+                                                    queueAutoSave({
+                                                        'settings.operatingHours': {
+                                                            enabled: operatingHoursEnabled,
+                                                            openTime: v,
+                                                            closeTime,
+                                                            preventSalesOutsideHours,
+                                                        }
+                                                    }, 1000);
+                                                }}
                                             />
                                         </div>
                                         <div className="space-y-2">
@@ -1784,7 +2113,18 @@ function SettingsPageContent() {
                                                 id="closeTime"
                                                 type="time"
                                                 value={closeTime}
-                                                onChange={e => setCloseTime(e.target.value)}
+                                                onChange={e => {
+                                                    const v = e.target.value;
+                                                    setCloseTime(v);
+                                                    queueAutoSave({
+                                                        'settings.operatingHours': {
+                                                            enabled: operatingHoursEnabled,
+                                                            openTime,
+                                                            closeTime: v,
+                                                            preventSalesOutsideHours,
+                                                        }
+                                                    }, 1000);
+                                                }}
                                             />
                                         </div>
                                     </div>
@@ -1796,27 +2136,24 @@ function SettingsPageContent() {
                                                 {t('settings.hoursStrictDescription')}
                                             </p>
                                         </div>
-                                        <Switch checked={preventSalesOutsideHours} onCheckedChange={setPreventSalesOutsideHours} />
+                                        <Switch
+                                            checked={preventSalesOutsideHours}
+                                            onCheckedChange={(checked) => {
+                                                setPreventSalesOutsideHours(checked);
+                                                queueAutoSave({
+                                                    'settings.operatingHours': {
+                                                        enabled: operatingHoursEnabled,
+                                                        openTime,
+                                                        closeTime,
+                                                        preventSalesOutsideHours: checked,
+                                                    }
+                                                }, 800);
+                                            }}
+                                        />
                                     </div>
                                 </div>
                             )}
                         </CardContent>
-                        <CardFooter>
-                            <Button
-                                type="button"
-                                onClick={() => handleSettingsSubmit('operating-hours', {
-                                    'settings.operatingHours': {
-                                        enabled: operatingHoursEnabled,
-                                        openTime,
-                                        closeTime,
-                                        preventSalesOutsideHours
-                                    }
-                                })}
-                                disabled={isSaving["operating-hours"]}
-                            >
-                                {isSaving["operating-hours"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('settings.saveHours')}
-                            </Button>
-                        </CardFooter>
                     </Card>
 
 
@@ -1921,9 +2258,9 @@ function SettingsPageContent() {
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2"><Paintbrush className="h-5 w-5 text-primary" />Personalization</CardTitle>
-                            <CardDescription>Personalize point of sale rules and checkout behavior.</CardDescription>
+                            <CardDescription>Personalize point of sale rules and checkout behavior. Changes save automatically.</CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-6">
+                        <CardContent className="space-y-4">
                             {isOwnerOrAdmin && (
                                 <div className="flex items-center justify-between rounded-lg border p-4">
                                     <div className="space-y-0.5 pe-4">
@@ -1933,66 +2270,88 @@ function SettingsPageContent() {
                                     <Switch
                                         id="wholesale-personalization-switch"
                                         checked={wholesaleEnabled}
-                                        onCheckedChange={setWholesaleEnabled}
+                                        onCheckedChange={(checked) => {
+                                            setWholesaleEnabled(checked);
+                                            queueAutoSave({ 'settings.wholesaleEnabled': checked }, 800);
+                                        }}
                                     />
                                 </div>
                             )}
 
                             <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5">
-                                    <Label className="text-base text-stone-900">Allow Price Override at Checkout</Label>
+                                <div className="space-y-0.5 pe-4">
+                                    <Label htmlFor="pos-price-override-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Price Override at Checkout</Label>
                                     <p className="text-sm text-muted-foreground">When enabled, cashiers can click on a product price in the cart to negotiate and manually change the price for that specific sale.</p>
                                 </div>
-                                <Switch checked={allowPosPriceOverride} onCheckedChange={setAllowPosPriceOverride} />
+                                <Switch
+                                    id="pos-price-override-switch"
+                                    checked={allowPosPriceOverride}
+                                    onCheckedChange={(checked) => {
+                                        setAllowPosPriceOverride(checked);
+                                        queueAutoSave({ 'settings.allowPosPriceOverride': checked }, 800);
+                                    }}
+                                />
                             </div>
                             
                             <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5">
-                                    <Label className="text-base text-stone-900">Allow Managers to View Cost Prices</Label>
+                                <div className="space-y-0.5 pe-4">
+                                    <Label htmlFor="manager-cost-price-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Managers to View Cost Prices</Label>
                                     <p className="text-sm text-muted-foreground">When enabled, Managers can see inventory cost prices and calculate profit. If disabled, they only see selling prices.</p>
                                 </div>
-                                <Switch checked={allowManagerCostPriceView} onCheckedChange={setAllowManagerCostPriceView} />
+                                <Switch
+                                    id="manager-cost-price-switch"
+                                    checked={allowManagerCostPriceView}
+                                    onCheckedChange={(checked) => {
+                                        setAllowManagerCostPriceView(checked);
+                                        queueAutoSave({ 'settings.allowManagerCostPriceView': checked }, 800);
+                                    }}
+                                />
                             </div>
 
                             <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5">
-                                    <Label className="text-base text-stone-900">Require Admin Approval for Voids & Returns</Label>
+                                <div className="space-y-0.5 pe-4">
+                                    <Label htmlFor="void-approval-switch" className="text-base text-stone-900 dark:text-stone-100">Require Admin Approval for Voids & Returns</Label>
                                     <p className="text-sm text-muted-foreground">When enabled, Cashiers and Managers cannot void sales or process returns without an Admin PIN.</p>
                                 </div>
-                                <Switch checked={requireAdminApprovalForVoids} onCheckedChange={setRequireAdminApprovalForVoids} />
+                                <Switch
+                                    id="void-approval-switch"
+                                    checked={requireAdminApprovalForVoids}
+                                    onCheckedChange={(checked) => {
+                                        setRequireAdminApprovalForVoids(checked);
+                                        queueAutoSave({ 'settings.requireAdminApprovalForVoids': checked }, 800);
+                                    }}
+                                />
                             </div>
 
                             <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5">
-                                    <Label className="text-base text-stone-900">Allow Cashiers to Log Expenses</Label>
+                                <div className="space-y-0.5 pe-4">
+                                    <Label htmlFor="cashier-expense-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Cashiers to Log Expenses</Label>
                                     <p className="text-sm text-muted-foreground">When enabled, Cashiers can log small daily operational expenses. When disabled, only Managers and Admins can.</p>
                                 </div>
-                                <Switch checked={allowCashierExpenseLogging} onCheckedChange={setAllowCashierExpenseLogging} />
+                                <Switch
+                                    id="cashier-expense-switch"
+                                    checked={allowCashierExpenseLogging}
+                                    onCheckedChange={(checked) => {
+                                        setAllowCashierExpenseLogging(checked);
+                                        queueAutoSave({ 'settings.allowCashierExpenseLogging': checked }, 800);
+                                    }}
+                                />
                             </div>
                             <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5">
-                                    <Label className="text-base text-stone-900">Allow Backorders (Negative Stock)</Label>
+                                <div className="space-y-0.5 pe-4">
+                                    <Label htmlFor="allow-backorders-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Backorders (Negative Stock)</Label>
                                     <p className="text-sm text-muted-foreground">When enabled, stock quantities can go into the negative, allowing products to be sold even when out of stock.</p>
                                 </div>
-                                <Switch checked={allowBackorders} onCheckedChange={setAllowBackorders} />
+                                <Switch
+                                    id="allow-backorders-switch"
+                                    checked={allowBackorders}
+                                    onCheckedChange={(checked) => {
+                                        setAllowBackorders(checked);
+                                        queueAutoSave({ 'settings.allowBackorders': checked }, 800);
+                                    }}
+                                />
                             </div>
                         </CardContent>
-                        <CardFooter>
-                            <Button
-                                type="button"
-                                onClick={() => handleSettingsSubmit('pos', {
-                                    ...(isOwnerOrAdmin ? { 'settings.wholesaleEnabled': wholesaleEnabled } : {}),
-                                    'settings.allowPosPriceOverride': allowPosPriceOverride,
-                                    'settings.allowCashierExpenseLogging': allowCashierExpenseLogging,
-                                    'settings.allowManagerCostPriceView': allowManagerCostPriceView,
-                                    'settings.requireAdminApprovalForVoids': requireAdminApprovalForVoids,
-                                    'settings.allowBackorders': allowBackorders
-                                })}
-                                disabled={isSaving["pos"]}
-                            >
-                                {isSaving["pos"] && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t('common.save')}
-                            </Button>
-                        </CardFooter>
                     </Card>
                 </TabsContent>
             </Tabs>

@@ -11,22 +11,31 @@ import { usePOS } from "@/context/pos-context";
 import Link from "next/link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Banknote, CreditCard, Landmark, Loader2, FileText, Split } from "lucide-react";
+import { Banknote, CreditCard, Landmark, Loader2, FileText, Split, Lock } from "lucide-react";
 import { useBusiness } from '@/context/pos-context';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/context/i18n-context';
 import { trackFeature } from '@/lib/product-telemetry';
 import { isCoreFeatureBlocked } from '@/lib/plan';
 import { useToast } from '@/hooks/use-toast';
+import { hasUserPermission } from '@/lib/permissions';
 
 export default function PaymentPage() {
-    const { subtotal, tax, taxRate, discount, total, setTax, setDiscount, paymentMethod, setPaymentMethod, splitPayments = [], setSplitPayments, amountReceived, setAmountReceived, currencySymbol, autoPrint, setAutoPrint } = usePOS();
+    const { subtotal, tax, taxRate, discount, total, setTax, setDiscount, paymentMethod, setPaymentMethod, splitPayments = [], setSplitPayments, amountReceived, setAmountReceived, currencySymbol, autoPrint, setAutoPrint, currentUserProfile } = usePOS();
     const business = useBusiness();
     const router = useRouter();
     const { toast } = useToast();
     const { t } = useI18n();
     const isReadOnly = isCoreFeatureBlocked(business);
+    const canApplyDiscount = hasUserPermission(currentUserProfile, 'apply_discounts', { businessOwnerId: business?.ownerId });
     const [isNavigating, setIsNavigating] = React.useState(false);
+
+    // Ensure a cashier without `apply_discounts` cannot carry a stale discount into checkout.
+    React.useEffect(() => {
+        if (currentUserProfile && !canApplyDiscount && discount > 0) {
+            setDiscount(0);
+        }
+    }, [currentUserProfile, canApplyDiscount, discount, setDiscount]);
 
     // Local state for split tender amounts
     const [splitCash, setSplitCash] = React.useState<number>(0);
@@ -307,14 +316,29 @@ export default function PaymentPage() {
                     </CardHeader>
                     <CardContent className="grid sm:grid-cols-2 gap-4">
                         <div className="space-y-2">
-                            <Label htmlFor="discount">{t('pos.discountLabel', { symbol: currencySymbol })}</Label>
-                            <Input id="discount" type="number" value={discount} onChange={e => {
-                                const next = Number(e.target.value);
-                                // On the transition to a non-zero discount, so clearing and
-                                // retyping one figure is not counted as two discounts.
-                                if (!discount && next > 0) trackFeature('pos_discount_applied');
-                                setDiscount(next);
-                            }} />
+                            <Label htmlFor="discount" className="flex items-center gap-1.5">
+                                {t('pos.discountLabel', { symbol: currencySymbol })}
+                                {!canApplyDiscount && <Lock className="h-3.5 w-3.5 text-muted-foreground" />}
+                            </Label>
+                            <Input
+                                id="discount"
+                                type="number"
+                                disabled={!canApplyDiscount}
+                                value={canApplyDiscount ? discount : 0}
+                                onChange={e => {
+                                    if (!canApplyDiscount) return;
+                                    const next = Number(e.target.value);
+                                    // On the transition to a non-zero discount, so clearing and
+                                    // retyping one figure is not counted as two discounts.
+                                    if (!discount && next > 0) trackFeature('pos_discount_applied');
+                                    setDiscount(next);
+                                }}
+                            />
+                            {!canApplyDiscount && (
+                                <p className="text-[11px] text-muted-foreground">
+                                    Requires &ldquo;Apply Discounts&rdquo; permission from an admin.
+                                </p>
+                            )}
                         </div>
                         <div className="space-y-2">
                             <Label htmlFor="tax">{t('pos.taxRateLabel')}</Label>

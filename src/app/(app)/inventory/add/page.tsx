@@ -13,7 +13,10 @@ import {
   Upload,
   CalendarIcon,
   QrCode,
-  Info
+  Info,
+  Camera,
+  Package,
+  Layers
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +41,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
 import Image from "next/image";
 import { useFirestore } from '@/firebase';
@@ -70,6 +74,7 @@ import {
 import { Combobox } from '@/components/ui/combobox';
 import { UpgradeOverlay } from '@/components/shared/upgrade-overlay';
 import { UnsplashImagePicker } from '@/components/inventory/unsplash-image-picker';
+import ProductVisualStockTakeDialog from '@/components/inventory/product-visual-stock-take-dialog';
 /**
  * Built per render rather than at module scope because every message here is
  * user-visible and has to come from the active catalogue. `t` is memoised on
@@ -86,6 +91,10 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
   ),
   costPrice: z.coerce.number().optional(),
   stock: z.coerce.number().int(t('inventory.valStockWhole')).optional(),
+  lowStockThreshold: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+    z.coerce.number().min(0).optional()
+  ),
   sku: z.string().optional(),
   category: z.string().optional(),
   expiryDate: z.date().optional(),
@@ -134,9 +143,10 @@ export default function AddProductPage() {
   const [imageFile, setImageFile] = React.useState<File | null>(null);
   const [imagePreview, setImagePreview] = React.useState<string | null>(null);
 
-  const [expiryDateInput, setExpiryDateInput] = React.useState("");
   const [entryDateInput, setEntryDateInput] = React.useState("");
   const [isScannerOpen, setIsScannerOpen] = React.useState(false);
+  const [isVisualStockDialogOpen, setIsVisualStockDialogOpen] = React.useState(false);
+  const [showPackUnits, setShowPackUnits] = React.useState(false);
   const [isTauri, setIsTauri] = React.useState(false);
   const [showUpgradeOverlay, setShowUpgradeOverlay] = React.useState(false);
 
@@ -181,6 +191,7 @@ export default function AddProductPage() {
       price: undefined,
       costPrice: undefined,
       stock: undefined,
+      lowStockThreshold: undefined,
       sku: "",
       category: "",
       expiryDate: undefined,
@@ -228,7 +239,18 @@ export default function AddProductPage() {
     setVariantMatrix(prev => {
       return newCombos.map(combo => {
         const existing = prev.find(p => p.combo === combo);
-        return existing || {
+        if (existing) {
+          // If the user selected "Has Variants" before typing the base Price/Cost below,
+          // fill untouched zero/empty defaults without overwriting manually entered values.
+          const nextPrice = (!existing.price || existing.price === 0) && basePrice > 0 ? basePrice : existing.price;
+          const nextCost = existing.costPrice === undefined && baseCost !== undefined ? baseCost : existing.costPrice;
+          const nextSku = !existing.sku && baseSku ? `${baseSku}-${combo.replace(/[^a-zA-Z0-9]/g, '')}` : existing.sku;
+          if (nextPrice !== existing.price || nextCost !== existing.costPrice || nextSku !== existing.sku) {
+            return { ...existing, price: nextPrice, costPrice: nextCost, sku: nextSku };
+          }
+          return existing;
+        }
+        return {
           combo,
           sku: baseSku ? `${baseSku}-${combo.replace(/[^a-zA-Z0-9]/g, '')}` : '',
           price: basePrice,
@@ -240,7 +262,7 @@ export default function AddProductPage() {
     });
   }, [variantAttributes, form.watch('price'), form.watch('costPrice'), form.watch('stock'), form.watch('sku')]);
 
-  const { fields: uomFields, append: appendUom, remove: removeUom } = useFieldArray({
+  const { fields: uomFields, append: appendUom, remove: removeUom, replace: replaceUom } = useFieldArray({
     control: form.control,
     name: "uomConversions"
   });
@@ -350,26 +372,6 @@ export default function AddProductPage() {
     setIsScannerOpen(false);
   };
 
-  // Helper to parse date string DD/MM/YY or DD/MM/YYYY
-  const parseDateString = (dateStr: string): Date | undefined => {
-    if (!dateStr) return undefined;
-    const parts = dateStr.split('/');
-    if (parts.length !== 3) return undefined;
-
-    const day = parseInt(parts[0], 10);
-    const month = parseInt(parts[1], 10) - 1; // Months are 0-indexed
-    let year = parseInt(parts[2], 10);
-
-    // Handle 2 digit year
-    if (year < 100) {
-      year += 2000;
-    }
-
-    const date = new Date(year, month, day);
-    if (isNaN(date.getTime())) return undefined;
-    return date;
-  };
-
   const onSubmit = async (values: ProductFormValues) => {
     if (isSaving || isSubmitting.current) return;
     isSubmitting.current = true;
@@ -414,19 +416,6 @@ export default function AddProductPage() {
 
     // Optimistic Add via Context (handles background upload)
     try {
-      // Parse expiry date manually if provided
-      if (expiryDateInput) {
-        const parsedDate = parseDateString(expiryDateInput);
-        if (parsedDate) {
-          values.expiryDate = parsedDate;
-        } else {
-          toast({ variant: "destructive", title: t('inventory.invalidDateTitle'), description: t('inventory.invalidDateBody') });
-          isSubmitting.current = false;
-          setIsSaving(false);
-          return;
-        }
-      }
-
       // Parse backdate entry date if provided
       let customCreatedAt: Date | undefined;
       if (entryDateInput) {
@@ -612,6 +601,7 @@ export default function AddProductPage() {
           wholesalePrice: undefined,
           barcode: '',
         });
+        setShowPackUnits(true);
         filled.push(`1 ${spec.suggestedUom.unitName} = ${spec.suggestedUom.multiplier}`);
       }
       if (!imagePreview && spec.imageUrl) {
@@ -757,7 +747,7 @@ export default function AddProductPage() {
               <Card>
                 <CardHeader>
                   <CardTitle>{t('inventory.inventoryConfig')}</CardTitle>
-                  <CardDescription>{t('inventory.inventoryConfigHint')}</CardDescription>
+                  <CardDescription>Choose whether this is a single item or comes in separate options (like Size or Color), and optionally add bulk Pack/Carton pricing.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
                   <FormField
@@ -769,38 +759,52 @@ export default function AddProductPage() {
                         <FormControl>
                           <RadioGroup
                             onValueChange={field.onChange}
-                            defaultValue={field.value}
-                            className="flex flex-col sm:flex-row gap-4"
+                            value={field.value}
+                            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
                           >
-                            <FormItem className="flex items-center space-x-3 space-y-0">
-                              <FormControl>
-                                <RadioGroupItem value="single" />
-                              </FormControl>
-                              <FormLabel className="font-normal">{t('inventory.standardItem')}</FormLabel>
-                            </FormItem>
-                            <FormItem className="flex items-center space-x-3 space-y-0">
-                              <FormControl>
-                                <RadioGroupItem value="variant" />
-                              </FormControl>
-                              <FormLabel className="font-normal flex items-center gap-1.5">
-                                {t('inventory.variant')}
-                                <TooltipProvider>
-                                  <Tooltip delayDuration={300}>
-                                    <TooltipTrigger asChild>
-                                      <Info className="h-4 w-4 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
-                                    </TooltipTrigger>
-                                    <TooltipContent className="max-w-[250px]">
-                                      <p>{t('inventory.variantTooltip')}</p>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </FormLabel>
-                            </FormItem>
+                            <Label
+                              htmlFor="add-type-single"
+                              className={cn(
+                                "flex items-start gap-3 rounded-xl border-2 p-3.5 cursor-pointer transition-all",
+                                field.value === 'single'
+                                  ? "border-primary bg-primary/5 shadow-2xs"
+                                  : "border-muted bg-popover hover:bg-accent/50"
+                              )}
+                            >
+                              <RadioGroupItem value="single" id="add-type-single" className="mt-0.5" />
+                              <div className="space-y-1">
+                                <span className="font-semibold text-sm flex items-center gap-1.5">
+                                  <Package className="h-4 w-4 text-primary" />
+                                  {t('inventory.standardItem')}
+                                </span>
+                                <p className="text-xs text-muted-foreground font-normal leading-relaxed">
+                                  One item with one shared stock count. Still supports selling in Packs or Cartons below.
+                                </p>
+                              </div>
+                            </Label>
+
+                            <Label
+                              htmlFor="add-type-variant"
+                              className={cn(
+                                "flex items-start gap-3 rounded-xl border-2 p-3.5 cursor-pointer transition-all",
+                                field.value === 'variant'
+                                  ? "border-primary bg-primary/5 shadow-2xs"
+                                  : "border-muted bg-popover hover:bg-accent/50"
+                              )}
+                            >
+                              <RadioGroupItem value="variant" id="add-type-variant" className="mt-0.5" />
+                              <div className="space-y-1">
+                                <span className="font-semibold text-sm flex items-center gap-1.5">
+                                  <Layers className="h-4 w-4 text-primary" />
+                                  Has Variants (Size, Color, Strength)
+                                </span>
+                                <p className="text-xs text-muted-foreground font-normal leading-relaxed">
+                                  Separate options that each track their own stock, price, and barcode.
+                                </p>
+                              </div>
+                            </Label>
                           </RadioGroup>
                         </FormControl>
-                        <FormDescription>
-                          {productType === 'variant' ? t('inventory.variantTypeHint') : t('inventory.singleTypeHint')}
-                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -809,43 +813,57 @@ export default function AddProductPage() {
                   <Separator />
 
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <FormLabel className="flex items-center gap-1.5">
-                        {t('inventory.uomTitle')}
-                        <TooltipProvider>
-                          <Tooltip delayDuration={300}>
-                            <TooltipTrigger asChild>
-                              <Info className="h-4 w-4 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-[250px]">
-                              <p>{t('inventory.uomTooltip')}</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </FormLabel>
-                      <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" })}>
-                        <Plus className="h-4 w-4 mr-2" /> {t('inventory.addUom')}
-                      </Button>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <FormField
-                        control={form.control}
-                        name="baseUnit"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">{t('inventory.baseUnit')}</FormLabel>
-                            <FormControl>
-                              <Input placeholder={t('inventory.baseUnitPlaceholder')} {...field} />
-                            </FormControl>
-                            <FormMessage />
-                            <FormDescription className="text-[11px] text-muted-foreground">
-                              {t('inventory.baseUnitHint')}
-                            </FormDescription>
-                          </FormItem>
-                        )}
+                    <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/20 p-3.5">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <Label htmlFor="sell-in-packs-toggle" className="text-sm font-semibold cursor-pointer">
+                            Sell in Packs or Cartons?
+                          </Label>
+                          <Badge variant="outline" className="text-[10px] font-normal">Same Stock Pool</Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          Optional — sell this same stock in larger groups (e.g. 1 Pack = 10 {form.watch('baseUnit') || 'Pieces'}, 1 Carton = 12 Packs). Selling a Pack automatically subtracts from your single stock count.
+                        </p>
+                      </div>
+                      <Switch
+                        id="sell-in-packs-toggle"
+                        checked={showPackUnits || uomFields.length > 0}
+                        onCheckedChange={(checked) => {
+                          setShowPackUnits(checked);
+                          if (checked && uomFields.length === 0) {
+                            appendUom({ unitName: "Pack", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" });
+                          } else if (!checked) {
+                            replaceUom([]);
+                          }
+                        }}
                       />
                     </div>
+
+                    {(showPackUnits || uomFields.length > 0) && (
+                      <div className="space-y-4 pl-1 animate-in fade-in duration-200">
+                        <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div className="w-full sm:w-64">
+                            <FormField
+                              control={form.control}
+                              name="baseUnit"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel className="text-xs">{t('inventory.baseUnit')}</FormLabel>
+                                  <FormControl>
+                                    <Input placeholder={t('inventory.baseUnitPlaceholder')} {...field} />
+                                  </FormControl>
+                                  <FormMessage />
+                                  <FormDescription className="text-[11px] text-muted-foreground">
+                                    {t('inventory.baseUnitHint')}
+                                  </FormDescription>
+                                </FormItem>
+                              )}
+                            />
+                          </div>
+                          <Button type="button" variant="outline" size="sm" onClick={() => appendUom({ unitName: "", multiplier: 10, price: undefined, wholesalePrice: undefined, barcode: "" })}>
+                            <Plus className="h-4 w-4 mr-2" /> Add Pack / Carton
+                          </Button>
+                        </div>
 
                     {uomFields.map((field, index) => {
                       const watchedBaseUnit = form.watch('baseUnit') || 'base unit';
@@ -984,6 +1002,8 @@ export default function AddProductPage() {
                       </div>
                       );
                     })}
+                      </div>
+                    )}
                   </div>
 
                     {productType === 'variant' && (
@@ -991,12 +1011,46 @@ export default function AddProductPage() {
                         <Separator />
                         <div className="space-y-4">
                           <div className="flex items-center justify-between">
-                            <FormLabel>{t('inventory.variantAttributes')}</FormLabel>
+                            <div>
+                              <FormLabel className="text-sm font-semibold">{t('inventory.variantAttributes')}</FormLabel>
+                              <FormDescription className="text-xs mt-0.5">{t('inventory.variantAttributesHint')}</FormDescription>
+                            </div>
                             <Button type="button" variant="outline" size="sm" onClick={() => setVariantAttributes([...variantAttributes, { name: '', values: '' }])}>
                               <Plus className="h-4 w-4 mr-2" /> {t('inventory.addAttribute')}
                             </Button>
                           </div>
-                          <FormDescription>{t('inventory.variantAttributesHint')}</FormDescription>
+
+                          {industryConfig.variantPresets && industryConfig.variantPresets.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] text-muted-foreground font-medium">
+                                {industryConfig.label} Presets:
+                              </span>
+                              {industryConfig.variantPresets.map((preset, pIdx) => (
+                                <button
+                                  key={pIdx}
+                                  type="button"
+                                  onClick={() => {
+                                    setVariantAttributes(prev => {
+                                      const existingIdx = prev.findIndex(a => a.name.toLowerCase() === preset.name.toLowerCase());
+                                      if (existingIdx >= 0) {
+                                        const updated = [...prev];
+                                        updated[existingIdx] = { ...preset };
+                                        return updated;
+                                      }
+                                      if (prev.length === 1 && !prev[0].name.trim() && !prev[0].values.trim()) {
+                                        return [preset];
+                                      }
+                                      return [...prev, preset];
+                                    });
+                                  }}
+                                  className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-secondary/80 hover:bg-primary hover:text-primary-foreground border border-border transition-all flex items-center gap-1 active:scale-95 cursor-pointer shadow-2xs"
+                                >
+                                  <span>+ {preset.name}</span>
+                                  <span className="text-[10px] opacity-75 font-normal">({preset.values})</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           {variantAttributes.map((attr, index) => (
                             <div key={index} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end p-3 border rounded-lg bg-muted/30">
@@ -1030,8 +1084,10 @@ export default function AddProductPage() {
 
                           {variantMatrix.length > 0 && (
                             <div className="mt-4">
-                              <Label className="mb-2 block font-semibold text-base">{t('inventory.variantMatrixTitle')}</Label>
-                              <div className="border rounded-xl overflow-hidden shadow-sm bg-card">
+                              <Label className="mb-2 block font-semibold text-base">
+                                {t('inventory.variantMatrixTitle')} ({variantMatrix.length})
+                              </Label>
+                              <div className="border rounded-xl overflow-x-auto shadow-sm bg-card">
                                 <table className="w-full text-sm text-left">
                                   <thead className="bg-muted/80 text-muted-foreground uppercase text-[10px] tracking-wider">
                                     <tr>
@@ -1182,59 +1238,120 @@ export default function AddProductPage() {
                       )}
                     />
                   )}
-                  {categoryType === 'product' && (
+                  {categoryType === 'product' && productType !== 'variant' && (
                     <FormField
                       control={form.control}
                       name="stock"
                       render={({ field }) => {
-                        const currentStock = 0; // It's a new product, so current stock is always 0
-                        const newTotal = typeof field.value === 'number' ? field.value : parseInt(field.value || '0', 10);
-                        const addedAmount = newTotal;
+                        const newTotal = typeof field.value === 'number' ? field.value : parseInt(String(field.value || '0'), 10);
+                        const addedAmount = isNaN(newTotal) ? 0 : newTotal;
 
                         return (
-                          <FormItem className="sm:col-span-2 md:col-span-4">
-                            <FormLabel>{t('inventory.stock')}</FormLabel>
-                            
-                            {/* Visual Math UI similar to Quick Restock */}
-                            {typeof field.value !== 'undefined' && field.value !== '' && (
-                                <div className="flex items-center justify-between px-4 py-3 bg-muted rounded-lg mb-4">
-                                    <div className="text-center">
-                                        <p className="text-xs text-muted-foreground mb-1 uppercase tracking-wider font-semibold">Current</p>
-                                        <p className="text-xl font-bold">0</p>
-                                    </div>
-                                    <div className="text-xl font-light text-muted-foreground">+</div>
-                                    <div className="text-center">
-                                        <p className="text-xs text-primary mb-1 uppercase tracking-wider font-semibold">Adding</p>
-                                        <p className="text-xl font-bold text-primary">{addedAmount > 0 ? `+${addedAmount}` : addedAmount}</p>
-                                    </div>
-                                    <div className="text-xl font-light text-muted-foreground">=</div>
-                                    <div className="text-center">
-                                        <p className="text-xs text-green-600 mb-1 uppercase tracking-wider font-semibold">New Total</p>
-                                        <p className="text-xl font-bold text-green-600">{newTotal}</p>
-                                    </div>
+                          <FormItem className="sm:col-span-2 md:col-span-4 border border-border/60 p-4 rounded-2xl bg-card shadow-sm">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                              <div>
+                                <FormLabel className="text-base font-semibold">{t('inventory.stock')}</FormLabel>
+                                <p className="text-xs text-muted-foreground">
+                                  Enter initial stock quantity or count units with your camera.
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="shrink-0 text-xs gap-1.5 border-emerald-500/40 bg-emerald-50/50 hover:bg-emerald-100/70 hover:border-emerald-500/60 dark:bg-emerald-950/20 dark:hover:bg-emerald-900/40 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200 transition-colors font-medium shadow-none"
+                                onClick={() => setIsVisualStockDialogOpen(true)}
+                              >
+                                <Camera className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                <span>Visual Stock Take</span>
+                              </Button>
+                              <ProductVisualStockTakeDialog
+                                open={isVisualStockDialogOpen}
+                                onOpenChange={setIsVisualStockDialogOpen}
+                                productName={form.getValues('name') || 'New Product'}
+                                productImage={imagePreview}
+                                currentStock={0}
+                                onApplyCount={(counted) => {
+                                  field.onChange(counted);
+                                  toast({
+                                    title: "Initial Stock Set 📦",
+                                    description: `Initial stock set to ${counted} units.`,
+                                    variant: "success",
+                                  });
+                                }}
+                              />
+                            </div>
+
+                            {typeof field.value !== 'undefined' && String(field.value) !== '' && (
+                              <div className="flex items-center justify-between px-4 py-3 bg-muted/60 border border-border/40 rounded-xl mb-4">
+                                <div className="text-center">
+                                  <p className="text-[11px] text-muted-foreground mb-0.5 uppercase tracking-wider font-semibold">Current</p>
+                                  <p className="text-lg font-bold">0</p>
                                 </div>
+                                <div className="text-lg font-light text-muted-foreground">+</div>
+                                <div className="text-center">
+                                  <p className="text-[11px] text-primary mb-0.5 uppercase tracking-wider font-semibold">Initial Stock</p>
+                                  <p className="text-lg font-bold text-primary">{addedAmount > 0 ? `+${addedAmount}` : addedAmount}</p>
+                                </div>
+                                <div className="text-lg font-light text-muted-foreground">=</div>
+                                <div className="text-center">
+                                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mb-0.5 uppercase tracking-wider font-semibold">Opening Total</p>
+                                  <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{addedAmount}</p>
+                                </div>
+                              </div>
                             )}
 
                             <FormControl>
-                              <Input 
-                                  type="number" 
-                                  placeholder="25" 
-                                  {...field} 
-                                  value={field.value ?? ''} 
-                                  onChange={(e) => {
-                                      // Update the total stock
-                                      const val = e.target.value;
-                                      field.onChange(val === '' ? undefined : parseInt(val, 10));
-                                  }}
+                              <Input
+                                type="number"
+                                placeholder="25"
+                                {...field}
+                                value={field.value ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  field.onChange(val === '' ? undefined : parseInt(val, 10));
+                                }}
                               />
                             </FormControl>
-                            <FormDescription className="text-xs">
-                                Enter initial stock quantity.
-                            </FormDescription>
                             <FormMessage />
                           </FormItem>
-                        )
+                        );
                       }}
+                    />
+                  )}
+                  {categoryType === 'product' && productType === 'variant' && (
+                    <div className="sm:col-span-2 md:col-span-4 rounded-xl border border-dashed bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
+                      Each variant tracks its own stock in the <strong>Variant Image, Pricing &amp; Stock</strong> table above. The Price and Cost below act as defaults for new variants.
+                    </div>
+                  )}
+                  {categoryType === 'product' && (
+                    <FormField
+                      control={form.control}
+                      name="lowStockThreshold"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="flex items-center gap-1.5">
+                            Reorder Point
+                            <TooltipProvider>
+                              <Tooltip delayDuration={300}>
+                                <TooltipTrigger asChild>
+                                  <Info className="h-4 w-4 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-[250px]">
+                                  <p>We&apos;ll alert you when stock falls to or below this level.</p>
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          </FormLabel>
+                          <FormControl>
+                            <Input type="number" min={0} placeholder="5" {...field} value={field.value ?? ''} />
+                          </FormControl>
+                          <FormDescription className="text-xs">
+                            Minimum threshold for low stock alert
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
                     />
                   )}
                   <FormField
@@ -1307,21 +1424,6 @@ export default function AddProductPage() {
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
-                  {categoryType === 'product' && (
-                    <div className="space-y-2">
-                      <FormLabel>{t('inventory.expiryDate')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder={t('inventory.expiryPlaceholder')}
-                          value={expiryDateInput}
-                          onChange={(e) => setExpiryDateInput(e.target.value)}
-                          maxLength={10}
-                        />
-                      </FormControl>
-                      <p className="text-[0.8rem] text-muted-foreground">{t('inventory.expiryFormatHint')}</p>
-                    </div>
-                  )}
-
                   <div className="space-y-2">
                     <FormLabel className="flex items-center justify-between text-xs font-semibold">
                       <span>Entry Date (Backdate)</span>
@@ -1376,191 +1478,6 @@ export default function AddProductPage() {
                       </FormItem>
                     )}
                   />
-                </CardContent>
-              </Card>
-            )}
-
-            {categoryType === 'product' && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Product Type & Variants</CardTitle>
-                  <CardDescription>Does this item come in multiple sizes, colors, or options?</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <FormField
-                    control={form.control}
-                    name="type"
-                    render={({ field }) => (
-                      <RadioGroup
-                        onValueChange={field.onChange}
-                        defaultValue={field.value}
-                        className="grid grid-cols-2 gap-4"
-                      >
-                        <Label
-                          htmlFor="type-single"
-                          className={cn(
-                            "flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground cursor-pointer",
-                            field.value === 'single' && "border-primary bg-primary/5"
-                          )}
-                        >
-                          <RadioGroupItem value="single" id="type-single" className="sr-only" />
-                          <span className="font-semibold text-sm">Single Product</span>
-                          <span className="text-xs text-muted-foreground text-center mt-1">Standard standalone inventory item</span>
-                        </Label>
-
-                        <Label
-                          htmlFor="type-variant"
-                          className={cn(
-                            "flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground cursor-pointer",
-                            field.value === 'variant' && "border-primary bg-primary/5"
-                          )}
-                        >
-                          <RadioGroupItem value="variant" id="type-variant" className="sr-only" />
-                          <span className="font-semibold text-sm">Has Variants</span>
-                          <span className="text-xs text-muted-foreground text-center mt-1">Options like Size, Color, Flavor</span>
-                        </Label>
-                      </RadioGroup>
-                    )}
-                  />
-
-                  {form.watch('type') === 'variant' && (
-                    <div className="space-y-4 pt-4 border-t">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-sm font-semibold">Variant Options</Label>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setVariantAttributes(prev => [...prev, { name: '', values: '' }])}
-                        >
-                          <Plus className="h-4 w-4 mr-1" /> Add Option
-                        </Button>
-                      </div>
-
-                      {/* Category-tailored preset buttons */}
-                      {industryConfig.variantPresets && industryConfig.variantPresets.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1 pb-1">
-                          <span className="text-[11px] text-muted-foreground font-medium">
-                            {industryConfig.label} Presets:
-                          </span>
-                          {industryConfig.variantPresets.map((preset, pIdx) => (
-                            <button
-                              key={pIdx}
-                              type="button"
-                              onClick={() => {
-                                setVariantAttributes(prev => {
-                                  const existingIdx = prev.findIndex(a => a.name.toLowerCase() === preset.name.toLowerCase());
-                                  if (existingIdx >= 0) {
-                                    const updated = [...prev];
-                                    updated[existingIdx] = { ...preset };
-                                    return updated;
-                                  }
-                                  if (prev.length === 1 && !prev[0].name.trim() && !prev[0].values.trim()) {
-                                    return [preset];
-                                  }
-                                  return [...prev, preset];
-                                });
-                              }}
-                              className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-secondary/80 hover:bg-primary hover:text-primary-foreground border border-border transition-all flex items-center gap-1 active:scale-95 cursor-pointer shadow-2xs"
-                            >
-                              <span>+ {preset.name}</span>
-                              <span className="text-[10px] opacity-75 font-normal">({preset.values})</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {variantAttributes.map((attr, idx) => (
-                        <div key={idx} className="flex gap-2 items-start">
-                          <Input
-                            placeholder="Option Name (e.g. Size)"
-                            value={attr.name}
-                            onChange={(e) => {
-                              const updated = [...variantAttributes];
-                              updated[idx].name = e.target.value;
-                              setVariantAttributes(updated);
-                            }}
-                            className="w-1/3"
-                          />
-                          <Input
-                            placeholder="Values separated by commas (e.g. S, M, L, XL)"
-                            value={attr.values}
-                            onChange={(e) => {
-                              const updated = [...variantAttributes];
-                              updated[idx].values = e.target.value;
-                              setVariantAttributes(updated);
-                            }}
-                            className="flex-1"
-                          />
-                          {variantAttributes.length > 1 && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setVariantAttributes(prev => prev.filter((_, i) => i !== idx))}
-                              className="text-destructive"
-                            >
-                              <Trash className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-
-                      {variantMatrix.length > 0 && (
-                        <div className="mt-4 space-y-2">
-                          <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                            Generated Variants ({variantMatrix.length})
-                          </Label>
-                          <div className="border rounded-md divide-y divide-border overflow-hidden">
-                            {variantMatrix.map((item, index) => (
-                              <div key={index} className="p-3 bg-muted/30 grid grid-cols-1 md:grid-cols-4 gap-2 items-center text-xs">
-                                <span className="font-semibold text-sm">{item.combo}</span>
-                                <div className="flex flex-col">
-                                  <span className="text-muted-foreground">SKU</span>
-                                  <Input
-                                    size={1}
-                                    className="h-7 text-xs"
-                                    value={item.sku}
-                                    onChange={(e) => {
-                                      const updated = [...variantMatrix];
-                                      updated[index].sku = e.target.value;
-                                      setVariantMatrix(updated);
-                                    }}
-                                  />
-                                </div>
-                                <div className="flex flex-col">
-                                  <span className="text-muted-foreground">Price</span>
-                                  <Input
-                                    type="number"
-                                    className="h-7 text-xs"
-                                    value={item.price}
-                                    onChange={(e) => {
-                                      const updated = [...variantMatrix];
-                                      updated[index].price = parseFloat(e.target.value) || 0;
-                                      setVariantMatrix(updated);
-                                    }}
-                                  />
-                                </div>
-                                <div className="flex flex-col">
-                                  <span className="text-muted-foreground">Stock</span>
-                                  <Input
-                                    type="number"
-                                    className="h-7 text-xs"
-                                    value={item.stock}
-                                    onChange={(e) => {
-                                      const updated = [...variantMatrix];
-                                      updated[index].stock = parseInt(e.target.value) || 0;
-                                      setVariantMatrix(updated);
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </CardContent>
               </Card>
             )}

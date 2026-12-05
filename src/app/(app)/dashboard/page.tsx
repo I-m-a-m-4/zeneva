@@ -63,7 +63,7 @@ import { CachedImage } from '@/components/shared/cached-image';
 import { CurrencyAmount } from '@/components/shared/currency-amount';
 import { useI18n } from '@/context/i18n-context';
 import { DashboardBodySkeleton } from './skeleton';
-import { collection, query, where, getDocs, Timestamp, limit } from 'firebase/firestore';
+import { collection, query, where, orderBy, getDocs, Timestamp, limit, startAfter } from 'firebase/firestore';
 
 
 const OverviewChart = dynamic(() => import('@/components/dashboard/overview-chart'), {
@@ -455,21 +455,32 @@ export default function DashboardPage() {
           setRangeStats(res);
           
           // Also fetch the actual receipts for Top Selling Items calculation
-          const BatchRes = await fetchReceiptsInRange(startOfDay(parsedFrom), endOfDay(parsedTo), 500);
+          const BatchRes = await fetchReceiptsInRange(startOfDay(parsedFrom), endOfDay(parsedTo));
           setDashboardBatchReceipts(BatchRes);
 
           // Fetch expenses for cash outflow in this range
           if (business?.id && firestore) {
             try {
-              const expQ = query(
+              const PAGE_SIZE = 2000;
+              const exps: Expense[] = [];
+              let cursor: any = null;
+              const baseExpQ = query(
                 collection(firestore, 'expenses'),
                 where('businessId', '==', business.id),
                 where('date', '>=', Timestamp.fromDate(startOfDay(parsedFrom))),
                 where('date', '<=', Timestamp.fromDate(endOfDay(parsedTo))),
-                limit(1000)
+                orderBy('date', 'asc'),
               );
-              const expSnap = await getDocs(expQ);
-              const exps = expSnap.docs.map(d => ({ ...d.data(), id: d.id } as Expense));
+              while (true) {
+                const expQ = cursor
+                  ? query(baseExpQ, startAfter(cursor), limit(PAGE_SIZE))
+                  : query(baseExpQ, limit(PAGE_SIZE));
+                const expSnap = await getDocs(expQ);
+                if (expSnap.empty) break;
+                expSnap.docs.forEach(d => exps.push({ ...d.data(), id: d.id } as Expense));
+                if (expSnap.docs.length < PAGE_SIZE) break;
+                cursor = expSnap.docs[expSnap.docs.length - 1];
+              }
               setDashboardExpenses(exps);
             } catch (err) {
               console.warn("Dashboard expenses fetch failed:", err);
