@@ -450,16 +450,19 @@ service cloud.firestore {
       allow get, list: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || isRequestingUserMemberOf(resource.data.businessId)));
       allow create: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(request.resource.data.businessId) &&
-                      (isRequestingUserManager() || branchId == request.resource.data.businessId));
+                      ((isRequestingUserManager() && isSubscriptionActive(request.resource.data.businessId)) ||
+                       branchId == request.resource.data.businessId));
       allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserMemberOf(resource.data.businessId) &&
                       fieldsUnchanged(['businessId'].toSet()) &&
-                      (isRequestingUserManager() ||
+                      ((isRequestingUserManager() && isSubscriptionActive(resource.data.businessId)) ||
                        (branchId == resource.data.businessId &&
                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'address']))));
       allow delete: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
                       isRequestingUserManager() &&
-                      isRequestingUserMemberOf(resource.data.businessId));
+                      isSubscriptionActive(resource.data.businessId) &&
+                      isRequestingUserMemberOf(resource.data.businessId) &&
+                      branchId != resource.data.businessId);
     }
 
     match /products/{productId} {
@@ -732,6 +735,22 @@ service cloud.firestore {
 
     // Telemetry for inventory import options and file uploads
     match /import_attempts/{attemptId} {
+      allow create: if isUserAuthenticated();
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    // Telemetry for manual receipt prints and shared storefront / receipt links
+    match /receipt_prints/{printId} {
+      allow create: if isUserAuthenticated();
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    match /receipt_shares/{shareId} {
+      allow create: if isUserAuthenticated();
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    match /storefront_shares/{shareId} {
       allow create: if isUserAuthenticated();
       allow read, update, delete: if isSuperAdmin();
     }

@@ -79,6 +79,7 @@ import {
 import {
   ZENGTM_CACHE_KEYS,
   ZENGTM_TTL,
+  currentUsageMonthKey,
   zengtmCacheGet,
   zengtmCacheSet,
   zengtmCacheWrap,
@@ -1065,6 +1066,7 @@ export interface EmailVerificationDetail {
   reason?: string;
   mxHost?: string;
   provider?: string;
+  checkedAt?: string;
 }
 
 /**
@@ -1343,10 +1345,12 @@ const VERIFY_CACHE_TTL_MS = 30 * 86400 * 1000;
 let lastPreFollowUpImapSyncMs = 0;
 
 let port25BlockedUntil = 0;
+let zeroBounceExhaustedDate = '';
+let prospeoExhaustedDate = '';
 let dailyBgSearchDate = '';
 let dailyBgSearchCount = 0;
 const DAILY_BG_DISCOVERY_CAP = 24; // Max 24 background discovery searches/day (~250-300 stores/day) — protects Exa & Keenable credits!
-const VAULT_READY_BUFFER_PER_CAMPAIGN = 45; // Auto-stop searching once a campaign already has 45+ Verified Ready leads (270+ total across 6 campaigns!)
+const VAULT_READY_BUFFER_PER_CAMPAIGN = 25; // Auto-stop searching once a campaign already has 25+ Boss-Ready leads (150+ Boss-Ready across 6 campaigns!)
 
 async function verifyEmailAddress(email: string | null | undefined): Promise<EmailVerificationDetail> {
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -1780,9 +1784,10 @@ async function verifyEmailAddress(email: string | null | undefined): Promise<Ema
         } catch (_) {}
       }
 
-      // 9) ZeroBounce HTTPS Verifier (100 FREE/mo when credits > 0)
+      // 9) ZeroBounce HTTPS Verifier (100 FREE/mo when credits > 0 — circuit-breaks for the day when credits === 0)
       const zbKey = (process.env.ZEROBOUNCE_API_KEY || '').trim();
-      if (zbKey) {
+      const zbToday = new Date().toISOString().split('T')[0];
+      if (zbKey && zeroBounceExhaustedDate !== zbToday) {
         try {
           const zbRes = await fetch(
             `https://api.zerobounce.net/v2/validate?api_key=${encodeURIComponent(zbKey)}&email=${encodeURIComponent(cleanEmail)}&ip_address=`,
@@ -1790,40 +1795,53 @@ async function verifyEmailAddress(email: string | null | undefined): Promise<Ema
           );
           if (zbRes.ok) {
             const zb = await zbRes.json();
-            const zbStatus = String(zb.status || '').toLowerCase();
-            const zbSub = String(zb.sub_status || '').toLowerCase();
-            if (zbStatus === 'valid') {
-              return persistCache({
-                email: cleanEmail,
-                canSend: true,
-                status: 'verified',
-                subStatus: 'zerobounce_valid',
-                mxHost: primaryMx,
-                provider: 'ZeroBounce HTTPS Mailbox Guard',
-                reason: `Live mailbox confirmed valid via ZeroBounce (${zb.mx_record || primaryMx}).`,
-              });
-            }
-            if (['invalid', 'spamtrap', 'abuse', 'do_not_mail'].includes(zbStatus)) {
-              return persistCache({
-                email: cleanEmail,
-                canSend: false,
-                status: 'invalid',
-                subStatus: `zerobounce_${zbStatus}`,
-                mxHost: primaryMx,
-                provider: 'ZeroBounce HTTPS Mailbox Guard',
-                reason: `Broken/Invalid mailbox rejected by ZeroBounce: ${zbStatus}${zbSub ? ` (${zbSub})` : ''}.`,
-              });
-            }
-            if (zbStatus === 'catch-all' || zbStatus === 'unknown') {
-              return {
-                email: cleanEmail,
-                canSend: false,
-                status: 'unverified',
-                subStatus: `zerobounce_${zbStatus}`,
-                mxHost: primaryMx,
-                provider: 'ZeroBounce HTTPS Mailbox Guard',
-                reason: `ZeroBounce returned ${zbStatus}${zbSub ? ` (${zbSub})` : ''} — sending blocked to keep bounce rate near 0%.`,
-              };
+            if (zb?.error) {
+              if (/credit|quota|limit|invalid api key/i.test(String(zb.error))) {
+                zeroBounceExhaustedDate = zbToday;
+                console.warn('[ZeroBounce] Out of credits / key error — pausing ZeroBounce for today:', zb.error);
+              }
+            } else {
+              const zbStatus = String(zb.status || '').toLowerCase();
+              const zbSub = String(zb.sub_status || '').toLowerCase();
+              if (zbStatus) {
+                trackCampaignApiUsage(undefined, 'zerobounce', 1).catch(() => {});
+              }
+              if (zbStatus === 'valid') {
+                return persistCache({
+                  email: cleanEmail,
+                  canSend: true,
+                  status: 'verified',
+                  subStatus: 'zerobounce_valid',
+                  mxHost: primaryMx,
+                  provider: 'ZeroBounce HTTPS Mailbox Guard',
+                  reason: `Live mailbox confirmed valid via ZeroBounce (${zb.mx_record || primaryMx}).`,
+                  checkedAt: new Date().toISOString(),
+                });
+              }
+              if (['invalid', 'spamtrap', 'abuse', 'do_not_mail'].includes(zbStatus)) {
+                return persistCache({
+                  email: cleanEmail,
+                  canSend: false,
+                  status: 'invalid',
+                  subStatus: `zerobounce_${zbStatus}`,
+                  mxHost: primaryMx,
+                  provider: 'ZeroBounce HTTPS Mailbox Guard',
+                  reason: `Broken/Invalid mailbox rejected by ZeroBounce: ${zbStatus}${zbSub ? ` (${zbSub})` : ''}.`,
+                  checkedAt: new Date().toISOString(),
+                });
+              }
+              if (zbStatus === 'catch-all' || zbStatus === 'unknown') {
+                return {
+                  email: cleanEmail,
+                  canSend: false,
+                  status: 'unverified',
+                  subStatus: `zerobounce_${zbStatus}`,
+                  mxHost: primaryMx,
+                  provider: 'ZeroBounce HTTPS Mailbox Guard',
+                  reason: `ZeroBounce returned ${zbStatus}${zbSub ? ` (${zbSub})` : ''} — sending blocked to keep bounce rate near 0%.`,
+                  checkedAt: new Date().toISOString(),
+                };
+              }
             }
           }
         } catch (zbErr: any) {
@@ -1840,6 +1858,7 @@ async function verifyEmailAddress(email: string | null | undefined): Promise<Ema
         mxHost: primaryMx,
         provider: 'ZenGTM Strict Reputation Guard',
         reason: `Port 25 blocked on ISP — M365 HTTPS works automatically for Managed Office 365; add QEV_API_KEYS (100/day free each) or SMTP_VERIFIER_PROXY_URL in .env.local for Gmail/cPanel (${primaryMx}).`,
+        checkedAt: new Date().toISOString(),
       };
     }
   } catch (err: any) {
@@ -1851,6 +1870,7 @@ async function verifyEmailAddress(email: string | null | undefined): Promise<Ema
       mxHost: primaryMx,
       provider: 'ZenGTM Port 25 Guard',
       reason: `Verification probe restricted (${err.message}). Outreach blocked to protect sender domain.`,
+      checkedAt: new Date().toISOString(),
     };
   }
 }
@@ -2966,11 +2986,30 @@ export async function POST(req: NextRequest) {
             };
           });
 
+          const senderInboxes = await zengtmCacheWrap(
+            ZENGTM_CACHE_KEYS.senders,
+            300,
+            () => listSafeSenderInboxes(),
+            forceRefresh,
+          ).catch(() => []);
+          const healthyActiveSenders = senderInboxes.filter(
+            (s) => s.active && s.hasPassword && s.sentToday < s.dailyCap && s.bouncesToday < 3,
+          );
+          const pausedSendersSummary =
+            healthyActiveSenders.length === 0 && senderInboxes.length > 0
+              ? senderInboxes
+                  .map((s) => `${s.email}: ${s.pausedReason || (s.sentToday >= s.dailyCap ? 'Daily cap hit' : 'Paused')}`)
+                  .join(' • ')
+              : null;
+
           let engineState: any = {
             autopilotEnabled: true,
             isDaemonActive: false,
             sentToday,
             dailyCap: DAILY_OUTREACH_CAP,
+            activeSendersCount: healthyActiveSenders.length,
+            totalSendersCount: senderInboxes.length,
+            pausedSendersSummary,
             lastDaemonRunAt: null,
             statusMessage: `Ready for daily Gaussian outreach (${DAILY_OUTREACH_CAP}/day target)`,
           };
@@ -2985,6 +3024,9 @@ export async function POST(req: NextRequest) {
                   autopilotEnabled: stData.autopilotEnabled !== false,
                   sentToday,
                   dailyCap: DAILY_OUTREACH_CAP,
+                  activeSendersCount: healthyActiveSenders.length,
+                  totalSendersCount: senderInboxes.length,
+                  pausedSendersSummary,
                 };
               }
             } catch (_) {}
@@ -4199,49 +4241,18 @@ Return ONLY valid JSON matching this exact structure:
         }
       }
 
+      const workerStartedAt = Date.now();
+      const elapsedMs = () => Date.now() - workerStartedAt;
+      const currentMonthKey = todayPrefix.slice(0, 7);
+
       let sentToday = 0;
+      let cacheDirty = false;
       const autopilotEnabled = cachedState.autopilotEnabled;
       const lastReplySyncAt: string | null = cachedState.lastReplySyncAt;
       const DAILY_SAFE_CAP = DAILY_OUTREACH_CAP;
       const shouldSendEmails = !harvestOnly && (autopilotEnabled || Boolean(forceSend));
 
-      // Only query sentToday & run IMAP sync when sending is actually active (saves Firestore reads during harvest-only passes!)
-      if (shouldSendEmails) {
-        if (adminFirestore) {
-          try {
-            const sentSnap = await adminFirestore
-              .collection('admin_outreach_emails')
-              .where('sentAt', '>=', todayPrefix)
-              .select('sentAt')
-              .get();
-            sentToday = sentSnap.size;
-          } catch (_) {}
-        }
-
-        const shouldSyncReplies =
-          !lastReplySyncAt || Date.now() - new Date(lastReplySyncAt).getTime() > 30 * 60 * 1000;
-        if (shouldSyncReplies) {
-          try {
-            const replySync = await syncImapReplies({ days: 14, maxMessages: 120 });
-            if (adminFirestore) {
-              await adminFirestore.collection('admin_autogtm_engine_state').doc('status').set(
-                { lastReplySyncAt: new Date().toISOString() },
-                { merge: true },
-              ).catch(() => {});
-            }
-            if (replySync.matched > 0) {
-              await logZenGtmActivity({
-                type: 'reply',
-                campaignId: 'all',
-                summary: `Auto-matched ${replySync.matched} new repl${replySync.matched === 1 ? 'y' : 'ies'} in Gmail`,
-                detail: replySync.matchedEmails.join(', '),
-              });
-            }
-          } catch (_) {}
-        }
-      }
-
-      // Load campaign leads from 6-hour Upstash gzip cache (eliminates ~600 Firestore reads on EVERY daemon tick!)
+      // Load campaign leads from 6-hour Upstash / disk gzip cache FIRST
       const campaignLeads: any[] =
         campaignId && campaignId !== 'all'
           ? [...(await loadCampaignLeadsCached(String(campaignId), false))]
@@ -4251,27 +4262,564 @@ Return ONLY valid JSON matching this exact structure:
       const existingDomains = new Set<string>(campaignLeads.map((l) => String(l.domain || '').toLowerCase()));
       const isManualBurst = Boolean(body.forceHarvest || forceSend);
 
-      // Count how many Verified Ready leads are ALREADY vaulted in this campaign
-      const existingReadyCount = campaignLeads.filter(
-        (l) =>
-          l.verification?.canSend === true &&
-          l.verification?.status === 'verified' &&
-          l.verification?.subStatus !== 'mx_confirmed' &&
-          l.sentStatus !== 'sent' &&
-          !l.bounced,
-      ).length;
+      const isBossReadyLead = (l: any): boolean => {
+        if (!l || l.archivedReason || l.sentStatus === 'sent' || l.bounced) return false;
+        const em = String(l.email || '').toLowerCase().trim();
+        const compLower = String(l.company || '').toLowerCase();
+        return (
+          isAmplemarketDecisionMakerLead(l) &&
+          !IGNORED_EMAIL_PATTERN.test(em) &&
+          !NON_ICP_COMPANY_OR_DOMAIN_RE.test(`${l.company || ''} ${l.domain || ''}`) &&
+          !compLower.includes('zeneva retail test')
+        );
+      };
+
+      // ─── PHASE 1 (DISPATCH FIRST!): EMAIL DISPATCH & FOLLOW-UPS ───
+      // Runs BEFORE harvesting/verification so slow scrapes or backlog probes NEVER time out before sending!
+      let dispatchedCount = 0;
+      let followUpsSentCount = 0;
+      const dispatchedLeads: string[] = [];
+      let senderPoolHalted = false;
+      const sentEmailsSet = new Set<string>();
+      const suppressedEmailsSet = new Set<string>();
+      const allOutreachDocs: Array<{ id: string; ref: any; data: any }> = [];
+
+      if (shouldSendEmails && adminFirestore) {
+        try {
+          const sentSnap = await adminFirestore
+            .collection('admin_outreach_emails')
+            .where('sentAt', '>=', todayPrefix)
+            .select('sentAt')
+            .get();
+          sentToday = sentSnap.size;
+        } catch (_) {}
+
+        if (sentToday < DAILY_SAFE_CAP) {
+          // Check sender pool health up front before scanning outreach docs or burning IMAP/LLM cycles
+          const preCheckSender = await pickNextSenderInbox().catch(() => null);
+          if (!preCheckSender || !preCheckSender.pass) {
+            senderPoolHalted = true;
+            logZenGtmActivity({
+              type: 'skip',
+              campaignId,
+              summary: 'Sending halted by Bounce-Guard / Daily Cap',
+              detail: 'All sender inboxes are paused or capped — open Senders & API to resume',
+            }).catch(() => {});
+          } else {
+            // Single throttled IMAP reply & bounce sync (max once per 15 mins) before follow-ups
+            const nowMs = Date.now();
+            const shouldSyncImap =
+              nowMs - lastPreFollowUpImapSyncMs > 15 * 60 * 1000 ||
+              !lastReplySyncAt ||
+              nowMs - new Date(lastReplySyncAt).getTime() > 30 * 60 * 1000;
+            const freshImapBlocked = new Set<string>();
+            if (shouldSyncImap) {
+              lastPreFollowUpImapSyncMs = nowMs;
+              try {
+                const replySync = await syncImapReplies({ days: 10, maxMessages: 90 });
+                await adminFirestore.collection('admin_autogtm_engine_state').doc('status').set(
+                  { lastReplySyncAt: new Date().toISOString() },
+                  { merge: true },
+                ).catch(() => {});
+                if (replySync.ok) {
+                  for (const b of replySync.bouncedEmails || []) freshImapBlocked.add(b.toLowerCase().trim());
+                  for (const r of replySync.matchedEmails || []) freshImapBlocked.add(r.toLowerCase().trim());
+                }
+                if (replySync.matched > 0) {
+                  await logZenGtmActivity({
+                    type: 'reply',
+                    campaignId: 'all',
+                    summary: `Auto-matched ${replySync.matched} new repl${replySync.matched === 1 ? 'y' : 'ies'} in Gmail`,
+                    detail: replySync.matchedEmails.join(', '),
+                  });
+                }
+              } catch (_) {}
+            }
+
+            try {
+              const [sentHistorySnap, suppSnap] = await Promise.all([
+                adminFirestore.collection('admin_outreach_emails').get(),
+                adminFirestore.collection('admin_autogtm_suppressions').get(),
+              ]);
+              sentHistorySnap.forEach((d: any) => {
+                const data = d.data();
+                const em = data.leadEmail || data.to;
+                if (em) sentEmailsSet.add(String(em).toLowerCase().trim());
+                allOutreachDocs.push({ id: d.id, ref: d.ref, data });
+              });
+              suppSnap.forEach((d: any) => {
+                const em = d.data()?.email;
+                if (em) suppressedEmailsSet.add(String(em).toLowerCase().trim());
+              });
+            } catch (_) {}
+
+            const heldGenericCount = campaignLeads.filter(
+              (l) =>
+                !l.archivedReason &&
+                l.verification?.canSend === true &&
+                l.verification?.status === 'verified' &&
+                l.sentStatus !== 'sent' &&
+                !l.bounced &&
+                Boolean(l.email) &&
+                !isAmplemarketDecisionMakerLead(l),
+            ).length;
+
+            const readyLeads = campaignLeads
+              .filter((l) => {
+                if (!isBossReadyLead(l)) return false;
+                const em = String(l.email || '').toLowerCase().trim();
+                return !sentEmailsSet.has(em) && !suppressedEmailsSet.has(em);
+              })
+              // Rank Named Bosses FIRST, then Direct Owner Gmails, then highest Fit Score!
+              .sort((a, b) => {
+                const aScore = (a.contactName ? 100 : 0) + (isCoreTargetMarket(a.location, a.domain) ? 50 : 0) + Number(a.fitScore || 0);
+                const bScore = (b.contactName ? 100 : 0) + (isCoreTargetMarket(b.location, b.domain) ? 50 : 0) + Number(b.fitScore || 0);
+                return bScore - aScore;
+              });
+
+            if (readyLeads.length === 0 && heldGenericCount > 0) {
+              logZenGtmActivity({
+                type: 'skip',
+                campaignId,
+                summary: `🎯 Amplemarket Guard held ${heldGenericCount} generic/non-ICP leads — upgrading to Boss emails first`,
+                detail: 'Zero info@/sales@ or UK/AU waste sent',
+              }).catch(() => {});
+            }
+
+            // Build strict per-email follow-up safety index across ALL outreach docs so duplicate legacy rows NEVER loop!
+            const blockedFollowUpEmails = new Set<string>([...suppressedEmailsSet, ...freshImapBlocked]);
+            const latestTouchMsByEmail = new Map<string, number>();
+            const maxStepByEmail = new Map<string, number>();
+
+            const leadByEmail = new Map<string, any>();
+            for (const l of campaignLeads) {
+              const em = String(l.email || '').toLowerCase().trim();
+              if (em) {
+                leadByEmail.set(em, l);
+                if (l.bounced === true || l.verification?.status === 'invalid') {
+                  blockedFollowUpEmails.add(em);
+                }
+              }
+            }
+
+            for (const { data } of allOutreachDocs) {
+              const em = String(data.leadEmail || data.to || '').toLowerCase().trim();
+              if (!em) continue;
+              if (
+                data.replied === true ||
+                data.bounced === true ||
+                data.status === 'bounced' ||
+                data.deliveredCleanly === false ||
+                data.followUpStatus === 'blocked_bounced' ||
+                data.followUpStatus === 'blocked_broken' ||
+                data.followUpStatus === 'blocked_unverified'
+              ) {
+                blockedFollowUpEmails.add(em);
+              }
+              const step = Number(data.followUpStep || 0);
+              if (step > (maxStepByEmail.get(em) || 0)) maxStepByEmail.set(em, step);
+              const sentMs = data.sentAt ? new Date(data.sentAt).getTime() : 0;
+              const lastFuMs = data.lastFollowUpAt ? new Date(data.lastFollowUpAt).getTime() : 0;
+              const touchMs = Math.max(sentMs || 0, lastFuMs || 0);
+              if (touchMs > (latestTouchMsByEmail.get(em) || 0)) {
+                latestTouchMsByEmail.set(em, touchMs);
+              }
+            }
+
+            // A) AUTOMATED DAY-3 & DAY-7 FOLLOW-UP SEQUENCE
+            const dueFollowUpDoc = allOutreachDocs.find(({ data }) => {
+              const em = String(data.leadEmail || '').toLowerCase().trim();
+              if (!em || !data.sentAt) return false;
+              if (blockedFollowUpEmails.has(em)) return false;
+              if (em.startsWith('contact@')) return false;
+              if (/zeneva\s+retail\s+test|test\s+store/i.test(String(data.companyName || ''))) return false;
+              if (campaignId && campaignId !== 'all' && data.campaignId && data.campaignId !== campaignId) return false;
+
+              if (data.status !== 'sent' || !data.messageId || data.deliveredCleanly === false) return false;
+
+              const matchedLead = leadByEmail.get(em);
+              if (matchedLead) {
+                if (matchedLead.bounced === true || matchedLead.verification?.status === 'invalid') return false;
+                if (matchedLead.verification?.subStatus === 'mx_confirmed') return false;
+              }
+
+              const maxStep = maxStepByEmail.get(em) || 0;
+              if (maxStep >= 2) return false;
+
+              const latestTouchMs = latestTouchMsByEmail.get(em) || 0;
+              const daysSinceAnyTouch = latestTouchMs > 0 ? (nowMs - latestTouchMs) / 86400000 : 0;
+              if (daysSinceAnyTouch < 3) return false;
+
+              const daysSinceInitial = (nowMs - new Date(data.sentAt).getTime()) / 86400000;
+              if (maxStep === 0 && daysSinceInitial >= 3) return true;
+              if (maxStep === 1 && daysSinceInitial >= 7) return true;
+              return false;
+            });
+
+            const fuSender = dueFollowUpDoc ? await pickNextSenderInbox().catch(() => null) : null;
+
+            if (dueFollowUpDoc && fuSender && fuSender.pass && sentToday + dispatchedCount < DAILY_SAFE_CAP) {
+              const d = dueFollowUpDoc.data;
+              const normalizedFuEmail = String(d.leadEmail).toLowerCase().trim();
+              const cleanName = cleanCompanyName(d.companyName || '', normalizedFuEmail.split('@')[1]);
+              const targetCampId = d.campaignId || campaignId;
+
+              const fuVerify = await verifyEmailAddress(normalizedFuEmail).catch(() => null);
+              const isStrictlyVerified =
+                fuVerify?.canSend === true &&
+                fuVerify?.status === 'verified' &&
+                fuVerify?.subStatus !== 'mx_confirmed';
+
+              if (!isStrictlyVerified) {
+                const blockedStatus = fuVerify?.status === 'invalid' ? 'blocked_broken' : 'blocked_unverified';
+                const blockedReason = fuVerify?.reason || 'Mailbox not confirmed verified — follow-up blocked to protect sender reputation.';
+                for (const docItem of allOutreachDocs) {
+                  const em = String(docItem.data.leadEmail || docItem.data.to || '').toLowerCase().trim();
+                  if (em === normalizedFuEmail) {
+                    await docItem.ref
+                      .set({ followUpStatus: blockedStatus, followUpBlockedReason: blockedReason }, { merge: true })
+                      .catch(() => {});
+                  }
+                }
+                if (fuVerify?.status === 'invalid') {
+                  const leadSnap = await adminFirestore
+                    .collection('admin_autogtm_leads')
+                    .where('email', '==', normalizedFuEmail)
+                    .get()
+                    .catch(() => null);
+                  if (leadSnap && !leadSnap.empty) {
+                    for (const ld of leadSnap.docs) {
+                      await ld.ref.set({ verification: fuVerify, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+                    }
+                  }
+                }
+                logZenGtmActivity({
+                  type: 'skip',
+                  campaignId: targetCampId,
+                  summary: `Blocked Follow-Up → ${cleanName} (not confirmed verified)`,
+                  detail: `${normalizedFuEmail} • ${blockedStatus}`,
+                }).catch(() => {});
+              } else {
+                const nextStep = (maxStepByEmail.get(normalizedFuEmail) || 0) + 1;
+                try {
+                  let fuSubject = d.subject?.startsWith('Re:') ? d.subject : `Re: ${d.subject || `Quick question for ${cleanName}`}`;
+                  let fuHtml = '';
+                  let pivotOffer: CampaignOffer | null = null;
+
+                  if (nextStep === 1) {
+                    fuHtml = `<p>Hi ${cleanName} team,</p><p>Just bumping this up in case it got buried this week — mind if I send a 90-second video showing how Zeneva catches shift variance and stock leaks, or are you already sorted?</p><p>Best,<br>Bello</p>`;
+                  } else {
+                    const campOffers = await getCampaignOffersWithStats(targetCampId).catch(() => []);
+                    pivotOffer =
+                      campOffers.find((o) => o.active && o.id !== d.offerId) ||
+                      campOffers.find((o) => o.id !== d.offerId) ||
+                      null;
+                    fuSubject = `quick follow-up — ${cleanName}`;
+                    fuHtml = `<p>Hi ${cleanName} team,</p><p>Last quick note from me — most ${d.campaign || 'retail'} owners we speak with are focused on ${(pivotOffer?.angle || 'stopping cashier shift variance and tracking live daily profit').toLowerCase()}.</p><p>Should I close your file for now, or worth sending a 90-second preview?</p><p>Best,<br>Bello</p>`;
+                  }
+
+                  const fuSend = await sendEmail({
+                    to: normalizedFuEmail,
+                    subject: fuSubject,
+                    html: fuHtml,
+                    fromName: fuSender.fromName || 'Bello from Zeneva',
+                    senderOverride: {
+                      host: fuSender.host,
+                      port: fuSender.port,
+                      user: fuSender.email,
+                      pass: fuSender.pass,
+                      fromName: fuSender.fromName,
+                    },
+                    ...(nextStep === 1 && d.messageId ? { inReplyTo: d.messageId, references: d.messageId } : {}),
+                  });
+
+                  if (fuSend.success) {
+                    dispatchedCount++;
+                    followUpsSentCount++;
+                    dispatchedLeads.push(`${normalizedFuEmail} (FU#${nextStep})`);
+                    if (fuSender.id) markSenderUsed(fuSender.id).catch(() => {});
+                    trackCampaignApiUsage(targetCampId, 'gmail_smtp', 1).catch(() => {});
+                    const nowIso = new Date().toISOString();
+
+                    for (const docItem of allOutreachDocs) {
+                      const em = String(docItem.data.leadEmail || docItem.data.to || '').toLowerCase().trim();
+                      if (em === normalizedFuEmail) {
+                        await docItem.ref
+                          .set(
+                            {
+                              followUpStep: nextStep,
+                              lastFollowUpAt: nowIso,
+                              followUpStatus: nextStep >= 2 ? 'completed' : 'scheduled',
+                            },
+                            { merge: true },
+                          )
+                          .catch(() => {});
+                      }
+                    }
+
+                    await adminFirestore.collection('admin_outreach_emails').add({
+                      companyName: cleanName,
+                      leadEmail: normalizedFuEmail,
+                      campaign: d.campaign || canonicalCamp?.title || targetCampId,
+                      campaignId: targetCampId,
+                      offerId: pivotOffer?.id || d.offerId || null,
+                      offerVariant: pivotOffer?.variant || d.offerVariant || null,
+                      offerName: pivotOffer?.name || d.offerName || null,
+                      subject: fuSubject,
+                      senderEmail: fuSend.senderEmail || fuSender.email,
+                      sentAt: nowIso,
+                      lastFollowUpAt: nowIso,
+                      verifiedAtSend: true,
+                      verificationProvider: fuVerify?.provider || 'Verified',
+                      verificationSubStatus: fuVerify?.subStatus || 'verified',
+                      deliveredCleanly: Boolean(fuSend.messageId),
+                      followUpStatus: nextStep >= 2 ? 'completed' : 'scheduled',
+                      provider: fuSend.provider,
+                      messageId: fuSend.messageId,
+                      status: 'sent',
+                      followUpStep: nextStep,
+                      replied: false,
+                    });
+
+                    const leadSnap = await adminFirestore
+                      .collection('admin_autogtm_leads')
+                      .where('email', '==', normalizedFuEmail)
+                      .get()
+                      .catch(() => null);
+                    if (leadSnap && !leadSnap.empty) {
+                      for (const ld of leadSnap.docs) {
+                        await ld.ref
+                          .set(
+                            {
+                              followUpStep: nextStep,
+                              lastFollowUpAt: nowIso,
+                              followUpStatus: nextStep >= 2 ? 'completed' : 'scheduled',
+                            },
+                            { merge: true },
+                          )
+                          .catch(() => {});
+                      }
+                    }
+
+                    logZenGtmActivity({
+                      type: 'followup',
+                      campaignId: targetCampId,
+                      summary: `Sent Verified Day-${nextStep === 1 ? '3' : '7'} Follow-Up #${nextStep} to ${cleanName}`,
+                      detail: normalizedFuEmail,
+                    }).catch(() => {});
+                  }
+                } catch (fuErr: any) {
+                  console.warn('[ZenGTM Follow-Up Error]', normalizedFuEmail, fuErr?.message);
+                }
+              }
+            }
+
+            // B) INITIAL DAY-0 VERIFIED COLD EMAILS (up to maxDispatchesPerRun) — WITH CLAYGENT ICP GATEKEEPER!
+            for (const lead of readyLeads.slice(0, Math.max(6, maxDispatchesPerRun * 5))) {
+              if (dispatchedCount >= maxDispatchesPerRun || sentToday + dispatchedCount >= DAILY_SAFE_CAP) break;
+              const normalizedEmail = String(lead.email || '').toLowerCase().trim();
+              if (sentEmailsSet.has(normalizedEmail) || suppressedEmailsSet.has(normalizedEmail)) continue;
+              if (IGNORED_EMAIL_PATTERN.test(normalizedEmail)) continue;
+
+              const cleanComp = cleanCompanyName(lead.company, lead.domain);
+              if (lead.icpQualified !== true) {
+                const icpCheck = await verifyLeadIsRealIcpTarget({
+                  company: cleanComp,
+                  domain: lead.domain,
+                  description: lead.description,
+                  email: normalizedEmail,
+                  campaign: lead.campaign || canonicalCamp?.title,
+                });
+                if (!icpCheck.isIcp) {
+                  const reasonText = `non_icp_claygent: ${icpCheck.reason}`;
+                  lead.icpQualified = false;
+                  lead.archivedReason = reasonText;
+                  cacheDirty = true;
+                  if (lead.id) {
+                    await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set(
+                      { icpQualified: false, archivedReason: reasonText, updatedAt: new Date().toISOString() },
+                      { merge: true },
+                    ).catch(() => {});
+                  }
+                  logZenGtmActivity({
+                    type: 'skip',
+                    campaignId,
+                    summary: `Claygent ICP Gate skipped ${cleanComp}`,
+                    detail: icpCheck.reason,
+                  }).catch(() => {});
+                  continue;
+                }
+                lead.icpQualified = true;
+                cacheDirty = true;
+                if (lead.id) {
+                  await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set(
+                    { icpQualified: true, updatedAt: new Date().toISOString() },
+                    { merge: true },
+                  ).catch(() => {});
+                }
+              }
+
+              const activeSender = await pickNextSenderInbox().catch(() => null);
+              if (!activeSender || !activeSender.pass) {
+                senderPoolHalted = true;
+                logZenGtmActivity({
+                  type: 'skip',
+                  campaignId,
+                  summary: 'Sending halted by Bounce-Guard / Daily Cap',
+                  detail: 'No healthy active sender inbox available in pool',
+                }).catch(() => {});
+                break;
+              }
+
+              try {
+                const targetCampId = lead.campaignId || campaignId;
+                const activeOffer = await pickNextActiveOffer(targetCampId).catch(() => null);
+
+                const pitch = await craftGroqPitchEmail({
+                  companyName: cleanComp,
+                  domain: lead.domain,
+                  location: lead.location,
+                  category: lead.campaign || canonicalCamp?.title || 'Retail',
+                  campaign: lead.campaign || canonicalCamp?.title,
+                  campaignId: targetCampId,
+                  buyingSignals: lead.buyingSignals,
+                  snippet: lead.description,
+                  recipientName: lead.contactName || lead.decisionMaker || null,
+                  contactRole: lead.contactRole || lead.title || null,
+                  detectedTechStack: lead.detectedTechStack,
+                  detectedBranchCount: lead.detectedBranchCount,
+                  offer: activeOffer,
+                });
+
+                const sendRes = await sendEmail({
+                  to: lead.email,
+                  subject: pitch.subject,
+                  html: pitch.html,
+                  fromName: activeSender.fromName || 'Bello from Zeneva',
+                  senderOverride: {
+                    host: activeSender.host,
+                    port: activeSender.port,
+                    user: activeSender.email,
+                    pass: activeSender.pass,
+                    fromName: activeSender.fromName,
+                  },
+                });
+
+                if (sendRes.success) {
+                  dispatchedCount++;
+                  dispatchedLeads.push(lead.email);
+                  sentEmailsSet.add(normalizedEmail);
+                  if (activeSender?.id) markSenderUsed(activeSender.id).catch(() => {});
+                  trackCampaignApiUsage(targetCampId, 'gmail_smtp', 1).catch(() => {});
+
+                  const nowMs2 = Date.now();
+                  const sentAtIso = new Date(nowMs2).toISOString();
+                  const nextFollowUpAt = new Date(nowMs2 + 3 * 86400 * 1000).toISOString();
+                  const followUp2At = new Date(nowMs2 + 7 * 86400 * 1000).toISOString();
+
+                  // Patch in-memory cached lead IMMEDIATELY so the 6h cache never re-queues the same email!
+                  lead.company = cleanComp;
+                  lead.sentStatus = 'sent';
+                  lead.sentAt = sentAtIso;
+                  lead.nextFollowUpAt = nextFollowUpAt;
+                  lead.followUp2At = followUp2At;
+                  lead.followUpStatus = 'scheduled';
+                  lead.followUpStep = 0;
+                  lead.lastOfferId = activeOffer?.id || null;
+                  lead.lastOfferVariant = activeOffer?.variant || null;
+                  cacheDirty = true;
+
+                  await adminFirestore.collection('admin_outreach_emails').add({
+                    companyName: cleanComp,
+                    leadEmail: lead.email,
+                    campaign: lead.campaign || canonicalCamp?.title || targetCampId,
+                    campaignId: targetCampId,
+                    offerId: activeOffer?.id || null,
+                    offerVariant: activeOffer?.variant || null,
+                    offerName: activeOffer?.name || null,
+                    subject: pitch.subject,
+                    senderEmail: sendRes.senderEmail || activeSender?.email || null,
+                    sentAt: sentAtIso,
+                    nextFollowUpAt,
+                    followUp2At,
+                    followUpStatus: 'scheduled',
+                    verifiedAtSend: true,
+                    verificationProvider: lead.verification?.provider || 'Verified',
+                    verificationSubStatus: lead.verification?.subStatus || 'verified',
+                    deliveredCleanly: Boolean(sendRes.messageId),
+                    provider: sendRes.provider,
+                    messageId: sendRes.messageId,
+                    status: 'sent',
+                    followUpStep: 0,
+                    replied: false,
+                  });
+
+                  if (lead.id) {
+                    await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
+                      company: cleanComp,
+                      sentStatus: 'sent',
+                      sentAt: sentAtIso,
+                      nextFollowUpAt,
+                      followUp2At,
+                      followUpStatus: 'scheduled',
+                      followUpStep: 0,
+                      lastOfferId: activeOffer?.id || null,
+                      lastOfferVariant: activeOffer?.variant || null,
+                    }, { merge: true }).catch(() => {});
+                  }
+
+                  const matchSnap = await adminFirestore.collection('admin_autogtm_leads')
+                    .where('email', '==', lead.email)
+                    .get()
+                    .catch(() => null);
+                  if (matchSnap && !matchSnap.empty) {
+                    for (const d of matchSnap.docs) {
+                      await d.ref.set({
+                        sentStatus: 'sent',
+                        sentAt: sentAtIso,
+                        followUpStep: 0,
+                        lastOfferId: activeOffer?.id || null,
+                        lastOfferVariant: activeOffer?.variant || null,
+                      }, { merge: true }).catch(() => {});
+                    }
+                  }
+
+                  logZenGtmActivity({
+                    type: 'send',
+                    campaignId: targetCampId,
+                    summary: `Sent Offer ${activeOffer?.variant || 'A'} to ${cleanComp}`,
+                    detail: lead.email,
+                  }).catch(() => {});
+
+                  // Box-Muller Gaussian delay jitter between dispatches (human-like, never bot bursts)
+                  if (dispatchedCount < maxDispatchesPerRun) {
+                    const u1 = Math.random();
+                    const u2 = Math.random();
+                    const z0 = Math.sqrt(-2.0 * Math.log(u1 || 0.0001)) * Math.cos(2.0 * Math.PI * u2);
+                    const jitterMs = Math.round(Math.min(18000, Math.max(7000, 12000 + z0 * 2500)));
+                    await new Promise(r => setTimeout(r, jitterMs));
+                  }
+                }
+              } catch (e: any) {
+                console.warn('[ZenGTM Auto-Worker] Dispatch error:', lead.email, e.message);
+              }
+            }
+          }
+        }
+      }
+
+      // ─── PHASE 2: BOSS-READY VAULT GUARD, BUDGET-PROTECTED HARVESTER & ENRICHMENT ───
+      // Base vaultAlreadyFull strictly on BOSS-READY leads (never generic info@ or non-core UK/AU leads!)
+      const existingBossReadyCount = campaignLeads.filter((l) => isBossReadyLead(l)).length;
 
       if (dailyBgSearchDate !== todayPrefix) {
         dailyBgSearchDate = todayPrefix;
         dailyBgSearchCount = 0;
       }
 
-      const vaultAlreadyFull = !isManualBurst && existingReadyCount >= VAULT_READY_BUFFER_PER_CAMPAIGN;
+      const vaultAlreadyFull = !isManualBurst && existingBossReadyCount >= VAULT_READY_BUFFER_PER_CAMPAIGN;
       const dailyBudgetExhausted = !isManualBurst && dailyBgSearchCount >= DAILY_BG_DISCOVERY_CAP;
 
-      // ─── ENGINE A: BUDGET-PROTECTED HARVESTER + IMMEDIATE 9-LAYER VERIFIER ───
-      // Protects Exa & Keenable: skips background discovery once campaign vault has 45+ Verified Ready OR 24/day cap hit,
-      // and uses Keenable-first (only falling back to Exa when Keenable returns < 6 domains — saves ~90% of Exa credits!).
       let newlyDiscoveredCount = 0;
       let newConfirmedDeliverable = 0;
       const queryAngles = [
@@ -4285,7 +4833,7 @@ Return ONLY valid JSON matching this exact structure:
       const hubA = GLOBAL_TARGET_HUBS[hubIdxA];
       const angleA = queryAngles[Math.floor(Math.random() * queryAngles.length)];
 
-      if (canonicalCamp && !vaultAlreadyFull && !dailyBudgetExhausted) {
+      if (canonicalCamp && !vaultAlreadyFull && !dailyBudgetExhausted && elapsedMs() < 45_000) {
         try {
           if (!isManualBurst) dailyBgSearchCount++;
           const queryA = `${canonicalCamp.title} in ${hubA} ${angleA}`;
@@ -4317,10 +4865,11 @@ Return ONLY valid JSON matching this exact structure:
             freshQueue.push({ item, hub: hubA });
           }
 
-          // Crawl & IMMEDIATELY verify up to 10 fresh storefronts in parallel (chunks of 5)
-          const targets = freshQueue.slice(0, 10);
-          for (let i = 0; i < targets.length; i += 5) {
-            const chunk = targets.slice(i, i + 5);
+          // Crawl & IMMEDIATELY verify up to 8 fresh storefronts in parallel (chunks of 4) within time budget
+          const targets = freshQueue.slice(0, 8);
+          for (let i = 0; i < targets.length; i += 4) {
+            if (elapsedMs() > 55_000) break;
+            const chunk = targets.slice(i, i + 4);
             const settled = await Promise.all(
               chunk.map(async ({ item, hub }) => {
                 try {
@@ -4425,7 +4974,7 @@ Return ONLY valid JSON matching this exact structure:
           }
 
           // AUTO OWNER-GMAIL MIXER: On 65% of background passes (or manual bursts), mine direct Owner @gmail.com + WhatsApp from IG/FB/Bumpa!
-          if (isManualBurst || Math.random() < 0.65) {
+          if ((isManualBurst || Math.random() < 0.65) && elapsedMs() < 60_000) {
             try {
               const socialOwners = await huntOwnerGmailsFromSocial({
                 campaignId: canonicalCamp.id,
@@ -4466,271 +5015,310 @@ Return ONLY valid JSON matching this exact structure:
         } catch (_) {}
       }
 
-      // Parallel auto-heal for legacy leads missing emails / synthetic contact@ (8 in parallel per pass)
-      const needsRealEmailEnrichment = campaignLeads.filter(
-        (l) =>
-          Boolean(l.domain) &&
-          !l.emailCrawledAt &&
-          (!l.email || String(l.email).toLowerCase().startsWith('contact@')),
-      );
-      await Promise.all(
-        needsRealEmailEnrichment.slice(0, 8).map(async (lead) => {
-          try {
-            const found = await findRealWebsiteEmail(lead.domain, lead.company, campaignId);
-            const nowIso = new Date().toISOString();
-            if (found.email && !found.email.startsWith('contact@')) {
-              lead.email = found.email;
-              lead.verification = await verifyEmailAddress(found.email).catch(() => ({
-                email: found.email!,
-                canSend: false,
-                status: 'unverified' as const,
-                reason: 'Real website email extracted — pending mailbox check',
-              }));
-              trackCampaignApiUsage(campaignId, 'port25_socket', 1).catch(() => {});
-              if (found.phone && !lead.phone) lead.phone = found.phone;
-              if (found.whatsapp && !lead.whatsapp) lead.whatsapp = found.whatsapp;
-              lead.emailCrawledAt = nowIso;
-              if (adminFirestore) {
-                await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
-                  email: found.email,
-                  phone: lead.phone || null,
-                  whatsapp: lead.whatsapp || null,
-                  verification: lead.verification,
-                  emailCrawledAt: nowIso,
-                  updatedAt: nowIso,
-                }, { merge: true }).catch(() => {});
-              }
-            } else {
-              const wasSynthetic = Boolean(lead.email && String(lead.email).toLowerCase().startsWith('contact@'));
-              lead.emailCrawledAt = nowIso;
-              if (wasSynthetic) {
-                lead.email = null;
-                lead.verification = undefined;
-              }
-              if (adminFirestore) {
-                await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
-                  ...(wasSynthetic ? { email: null, verification: null } : {}),
-                  emailCrawledAt: nowIso,
-                  updatedAt: nowIso,
-                }, { merge: true }).catch(() => {});
-              }
-            }
-          } catch (_) {}
-        }),
-      );
-
-      // AMPLEMARKET $0 M365 BOSS-EMAIL UPGRADER: Upgrade up to 5 generic `info@` M365 stores in Core Markets IN PARALLEL per pass!
-      const genericM365Candidates = campaignLeads
-        .filter(
+      // Parallel auto-heal for legacy leads missing emails / synthetic contact@ (up to 4 per pass within time budget)
+      if (elapsedMs() < 60_000) {
+        const needsRealEmailEnrichment = campaignLeads.filter(
           (l) =>
-            l.sentStatus !== 'sent' &&
-            !l.bounced &&
-            !l.founderUpgradeAttemptedAt &&
-            Boolean(l.email) &&
-            isGenericRoleInboxEmail(l.email) &&
-            /protection\.outlook\.com/i.test(String(l.verification?.mxHost || '')),
-        )
-        .sort(
-          (a, b) =>
-            (isCoreTargetMarket(b.location, b.domain) ? 1 : 0) - (isCoreTargetMarket(a.location, a.domain) ? 1 : 0) ||
-            Number(b.fitScore || 0) - Number(a.fitScore || 0),
-        )
-        .slice(0, 5);
+            !l.archivedReason &&
+            Boolean(l.domain) &&
+            !l.emailCrawledAt &&
+            (!l.email || String(l.email).toLowerCase().startsWith('contact@')),
+        );
+        await Promise.all(
+          needsRealEmailEnrichment.slice(0, 4).map(async (lead) => {
+            try {
+              const found = await findRealWebsiteEmail(lead.domain, lead.company, campaignId);
+              const nowIso = new Date().toISOString();
+              if (found.email && !found.email.startsWith('contact@')) {
+                lead.email = found.email;
+                lead.verification = await verifyEmailAddress(found.email).catch(() => ({
+                  email: found.email!,
+                  canSend: false,
+                  status: 'unverified' as const,
+                  reason: 'Real website email extracted — pending mailbox check',
+                  checkedAt: nowIso,
+                }));
+                trackCampaignApiUsage(campaignId, 'port25_socket', 1).catch(() => {});
+                if (found.phone && !lead.phone) lead.phone = found.phone;
+                if (found.whatsapp && !lead.whatsapp) lead.whatsapp = found.whatsapp;
+                lead.emailCrawledAt = nowIso;
+                cacheDirty = true;
+                if (adminFirestore) {
+                  await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
+                    email: found.email,
+                    phone: lead.phone || null,
+                    whatsapp: lead.whatsapp || null,
+                    verification: lead.verification,
+                    emailCrawledAt: nowIso,
+                    updatedAt: nowIso,
+                  }, { merge: true }).catch(() => {});
+                }
+              } else {
+                const wasSynthetic = Boolean(lead.email && String(lead.email).toLowerCase().startsWith('contact@'));
+                lead.emailCrawledAt = nowIso;
+                if (wasSynthetic) {
+                  lead.email = null;
+                  lead.verification = undefined;
+                }
+                cacheDirty = true;
+                if (adminFirestore) {
+                  await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
+                    ...(wasSynthetic ? { email: null, verification: null } : {}),
+                    emailCrawledAt: nowIso,
+                    updatedAt: nowIso,
+                  }, { merge: true }).catch(() => {});
+                }
+              }
+            } catch (_) {}
+          }),
+        );
+      }
 
-      await Promise.all(
-        genericM365Candidates.map(async (mLead) => {
-          try {
-            const nowIso = new Date().toISOString();
-            mLead.founderUpgradeAttemptedAt = nowIso;
-            const dom = String(mLead.email).split('@')[1]?.toLowerCase();
-            const mxHost = String(mLead.verification?.mxHost || '');
-            if (dom && mxHost) {
-              const boss = await discoverFounderNameForCompany(mLead.company, dom, campaignId);
-              if (boss) {
-                const f = boss.firstName.toLowerCase().replace(/[^a-z]/g, '');
-                const l = boss.lastName.toLowerCase().replace(/[^a-z]/g, '');
-                const patterns = [
-                  ...new Set([
-                    `${f}@${dom}`,
-                    `${f}.${l}@${dom}`,
-                    `${f[0]}${l}@${dom}`,
-                    `${f}_${l}@${dom}`,
-                    `${f[0]}.${l}@${dom}`,
-                    `${f}${l[0]}@${dom}`,
-                    `${l}@${dom}`,
-                  ]),
-                ].filter((p) => p.length >= 6);
-                let matchedEmail: string | null = null;
-                let matchedVer: EmailVerificationDetail | null = null;
-                for (const cand of patterns) {
-                  const v = await verifyMicrosoft365Https(cand, mxHost).catch(() => null);
-                  if (v && v.canSend && v.status === 'verified') {
-                    matchedEmail = cand;
-                    matchedVer = {
-                      ...v,
-                      subStatus: 'm365_founder_verified',
-                      reason: `Direct Boss Inbox Verified ($0 M365 HTTPS): ${boss.fullName} (${boss.role}).`,
-                    };
-                    break;
+      // AMPLEMARKET $0 M365 BOSS-EMAIL UPGRADER: Upgrade up to 4 generic `info@` M365 stores in Core Markets IN PARALLEL per pass!
+      if (elapsedMs() < 68_000) {
+        const genericM365Candidates = campaignLeads
+          .filter(
+            (l) =>
+              !l.archivedReason &&
+              l.sentStatus !== 'sent' &&
+              !l.bounced &&
+              !l.founderUpgradeAttemptedAt &&
+              Boolean(l.email) &&
+              isGenericRoleInboxEmail(l.email) &&
+              /protection\.outlook\.com/i.test(String(l.verification?.mxHost || '')),
+          )
+          .sort(
+            (a, b) =>
+              (isCoreTargetMarket(b.location, b.domain) ? 1 : 0) - (isCoreTargetMarket(a.location, a.domain) ? 1 : 0) ||
+              Number(b.fitScore || 0) - Number(a.fitScore || 0),
+          )
+          .slice(0, 4);
+
+        await Promise.all(
+          genericM365Candidates.map(async (mLead) => {
+            try {
+              const nowIso = new Date().toISOString();
+              mLead.founderUpgradeAttemptedAt = nowIso;
+              cacheDirty = true;
+              const dom = String(mLead.email).split('@')[1]?.toLowerCase();
+              const mxHost = String(mLead.verification?.mxHost || '');
+              if (dom && mxHost) {
+                const boss = await discoverFounderNameForCompany(mLead.company, dom, campaignId);
+                if (boss) {
+                  const f = boss.firstName.toLowerCase().replace(/[^a-z]/g, '');
+                  const l = boss.lastName.toLowerCase().replace(/[^a-z]/g, '');
+                  const patterns = [
+                    ...new Set([
+                      `${f}@${dom}`,
+                      `${f}.${l}@${dom}`,
+                      `${f[0]}${l}@${dom}`,
+                      `${f}_${l}@${dom}`,
+                      `${f[0]}.${l}@${dom}`,
+                      `${f}${l[0]}@${dom}`,
+                      `${l}@${dom}`,
+                    ]),
+                  ].filter((p) => p.length >= 6);
+                  let matchedEmail: string | null = null;
+                  let matchedVer: EmailVerificationDetail | null = null;
+                  for (const cand of patterns) {
+                    const v = await verifyMicrosoft365Https(cand, mxHost).catch(() => null);
+                    if (v && v.canSend && v.status === 'verified') {
+                      matchedEmail = cand;
+                      matchedVer = {
+                        ...v,
+                        subStatus: 'm365_founder_verified',
+                        reason: `Direct Boss Inbox Verified ($0 M365 HTTPS): ${boss.fullName} (${boss.role}).`,
+                        checkedAt: nowIso,
+                      };
+                      break;
+                    }
+                  }
+                  if (matchedEmail && matchedVer) {
+                    mLead.email = matchedEmail;
+                    mLead.contactName = boss.fullName;
+                    mLead.contactRole = boss.role;
+                    mLead.verification = matchedVer;
+                    mLead.fitScore = Math.min(99, Math.max(96, Number(mLead.fitScore || 90) + 6));
+                    mLead.fitBand = 'A';
+                    if (adminFirestore) {
+                      await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
+                        {
+                          email: matchedEmail,
+                          contactName: boss.fullName,
+                          contactRole: boss.role,
+                          verification: matchedVer,
+                          fitScore: mLead.fitScore,
+                          fitBand: 'A',
+                          founderUpgradeAttemptedAt: nowIso,
+                          updatedAt: nowIso,
+                        },
+                        { merge: true },
+                      ).catch(() => {});
+                    }
+                    logZenGtmActivity({
+                      type: 'moltseats',
+                      campaignId,
+                      summary: `👑 Upgraded ${mLead.company} → Boss ${boss.fullName} (${matchedEmail})`,
+                      detail: '$0 M365 Executive Pattern Finder',
+                    }).catch(() => {});
+                    return;
                   }
                 }
-                if (matchedEmail && matchedVer) {
-                  mLead.email = matchedEmail;
-                  mLead.contactName = boss.fullName;
-                  mLead.contactRole = boss.role;
-                  mLead.verification = matchedVer;
-                  mLead.fitScore = Math.min(99, Math.max(96, Number(mLead.fitScore || 90) + 6));
-                  mLead.fitBand = 'A';
-                  if (adminFirestore) {
-                    await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
-                      {
-                        email: matchedEmail,
-                        contactName: boss.fullName,
-                        contactRole: boss.role,
-                        verification: matchedVer,
-                        fitScore: mLead.fitScore,
-                        fitBand: 'A',
-                        founderUpgradeAttemptedAt: nowIso,
-                        updatedAt: nowIso,
-                      },
-                      { merge: true },
-                    ).catch(() => {});
+              }
+              if (adminFirestore) {
+                await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
+                  { founderUpgradeAttemptedAt: nowIso },
+                  { merge: true },
+                ).catch(() => {});
+              }
+            } catch (_) {}
+          }),
+        );
+      }
+
+      // Surgical Executive Enrichment (Prospeo 100 free monthly credits reserved STRICTLY for Core-Market Grade-A stores!)
+      // Re-eligible on a new calendar month if previous month's attempt did not find a match (e.g. quota had run out).
+      const hasProspeoKey = Boolean((process.env.PROSPEO_API_KEY || '').trim()) && prospeoExhaustedDate !== todayPrefix;
+      const hasMoltseatsKey = Boolean((process.env.MOLTSEATS_API_KEY || '').trim());
+      if ((hasProspeoKey || hasMoltseatsKey) && elapsedMs() < 74_000) {
+        const highFitGenericLead = campaignLeads.find((l) => {
+          if (l.archivedReason || l.sentStatus === 'sent' || l.bounced) return false;
+          if ((l.fitScore || 0) < 88 || !isCoreTargetMarket(l.location, l.domain) || !l.domain) return false;
+          if (l.contactName && l.email && !isGenericRoleInboxEmail(l.email)) return false;
+          const prevMonthAttempt = l.prospeoEnrichedAt ? String(l.prospeoEnrichedAt).slice(0, 7) : '';
+          const eligibleForProspeo =
+            hasProspeoKey && (!prevMonthAttempt || (prevMonthAttempt < currentMonthKey && l.prospeoResult !== 'found'));
+          const eligibleForMolt = hasMoltseatsKey && !l.moltseatsEnrichedAt;
+          return eligibleForProspeo || eligibleForMolt;
+        });
+
+        if (highFitGenericLead) {
+          const nowIso = new Date().toISOString();
+          let enrichedByProspeo = false;
+          const prevMonthAttempt = highFitGenericLead.prospeoEnrichedAt
+            ? String(highFitGenericLead.prospeoEnrichedAt).slice(0, 7)
+            : '';
+          const canCallProspeo =
+            hasProspeoKey && (!prevMonthAttempt || (prevMonthAttempt < currentMonthKey && highFitGenericLead.prospeoResult !== 'found'));
+
+          if (canCallProspeo) {
+            try {
+              const pRes = await enrichLeadWithProspeo({
+                domain: highFitGenericLead.domain,
+                companyName: highFitGenericLead.company,
+                contactName: highFitGenericLead.contactName || undefined,
+              });
+              if (pRes.quotaExhausted) {
+                prospeoExhaustedDate = todayPrefix;
+                console.warn('[Prospeo] Monthly credits exhausted — pausing Prospeo for today.');
+              } else {
+                highFitGenericLead.prospeoEnrichedAt = nowIso;
+                highFitGenericLead.prospeoResult = pRes.email ? 'found' : 'not_found';
+                cacheDirty = true;
+                if (pRes.email && !IGNORED_EMAIL_PATTERN.test(pRes.email)) {
+                  enrichedByProspeo = true;
+                  if (!pRes.freeEnrichment) {
+                    trackCampaignApiUsage(campaignId, 'prospeo', 1).catch(() => {});
                   }
+                  highFitGenericLead.email = pRes.email.toLowerCase();
+                  highFitGenericLead.contactName = pRes.fullName || highFitGenericLead.contactName;
+                  highFitGenericLead.contactRole = pRes.jobTitle || highFitGenericLead.contactRole;
+                  if (pRes.phone && !highFitGenericLead.phone) highFitGenericLead.phone = pRes.phone;
+                  highFitGenericLead.verification =
+                    pRes.emailStatus === 'VERIFIED'
+                      ? {
+                          email: pRes.email.toLowerCase(),
+                          canSend: true,
+                          status: 'verified',
+                          subStatus: 'prospeo_verified',
+                          provider: 'Prospeo Decision-Maker Enrich',
+                          reason: `Verified decision-maker email (${pRes.fullName || 'Executive'} — ${pRes.jobTitle || 'Leadership'}) via Prospeo.`,
+                          checkedAt: nowIso,
+                        }
+                      : await verifyEmailAddress(pRes.email).catch(() => ({
+                          email: pRes.email!.toLowerCase(),
+                          canSend: false,
+                          status: 'unverified' as const,
+                          reason: 'Prospeo executive email — pending verification',
+                          checkedAt: nowIso,
+                        }));
                   logZenGtmActivity({
                     type: 'moltseats',
                     campaignId,
-                    summary: `👑 Upgraded ${mLead.company} → Boss ${boss.fullName} (${matchedEmail})`,
-                    detail: '$0 M365 Executive Pattern Finder',
+                    summary: `Prospeo enriched ${highFitGenericLead.company} → ${pRes.fullName || pRes.email}`,
+                    detail: pRes.jobTitle || 'Decision Maker',
                   }).catch(() => {});
-                  return;
+                }
+                if (adminFirestore) {
+                  await adminFirestore.collection('admin_autogtm_leads').doc(highFitGenericLead.id).set({
+                    contactName: highFitGenericLead.contactName || null,
+                    contactRole: highFitGenericLead.contactRole || null,
+                    email: highFitGenericLead.email || null,
+                    phone: highFitGenericLead.phone || null,
+                    verification: highFitGenericLead.verification || null,
+                    prospeoEnrichedAt: nowIso,
+                    prospeoResult: highFitGenericLead.prospeoResult,
+                    updatedAt: nowIso,
+                  }, { merge: true }).catch(() => {});
                 }
               }
-            }
-            if (adminFirestore) {
-              await adminFirestore.collection('admin_autogtm_leads').doc(mLead.id).set(
-                { founderUpgradeAttemptedAt: nowIso },
-                { merge: true },
-              ).catch(() => {});
-            }
-          } catch (_) {}
-        }),
-      );
+            } catch (_) {}
+          }
 
-      // Surgical Executive Enrichment (Prospeo 100 free credits reserved STRICTLY for Core-Market Grade-A 90%+ stores!)
-      const highFitGenericLead = campaignLeads.find(
-        (l) =>
-          (l.fitScore || 0) >= 90 &&
-          isCoreTargetMarket(l.location, l.domain) &&
-          l.sentStatus !== 'sent' &&
-          !l.prospeoEnrichedAt &&
-          !l.moltseatsEnrichedAt &&
-          Boolean(l.domain) &&
-          (!l.contactName || !l.email || isGenericRoleInboxEmail(l.email)),
-      );
-      if (highFitGenericLead) {
-        const nowIso = new Date().toISOString();
-        let enrichedByProspeo = false;
-        if (process.env.PROSPEO_API_KEY) {
-          try {
-            const pRes = await enrichLeadWithProspeo({
-              domain: highFitGenericLead.domain,
-              companyName: highFitGenericLead.company,
-            });
-            highFitGenericLead.prospeoEnrichedAt = nowIso;
-            if (pRes.email && !IGNORED_EMAIL_PATTERN.test(pRes.email)) {
-              enrichedByProspeo = true;
-              highFitGenericLead.email = pRes.email.toLowerCase();
-              highFitGenericLead.contactName = pRes.fullName || highFitGenericLead.contactName;
-              highFitGenericLead.contactRole = pRes.jobTitle || highFitGenericLead.contactRole;
-              if (pRes.phone && !highFitGenericLead.phone) highFitGenericLead.phone = pRes.phone;
-              highFitGenericLead.verification =
-                pRes.emailStatus === 'VERIFIED'
-                  ? {
-                      email: pRes.email.toLowerCase(),
-                      canSend: true,
-                      status: 'verified',
-                      subStatus: 'prospeo_verified',
-                      provider: 'Prospeo Decision-Maker Enrich',
-                      reason: `Verified decision-maker email (${pRes.fullName || 'Executive'} — ${pRes.jobTitle || 'Leadership'}) via Prospeo.`,
-                    }
-                  : await verifyEmailAddress(pRes.email).catch(() => ({
-                      email: pRes.email!.toLowerCase(),
-                      canSend: false,
-                      status: 'unverified' as const,
-                      reason: 'Prospeo executive email — pending verification',
-                    }));
-              logZenGtmActivity({
-                type: 'moltseats',
-                campaignId,
-                summary: `Prospeo enriched ${highFitGenericLead.company} → ${pRes.fullName || pRes.email}`,
-                detail: pRes.jobTitle || 'Decision Maker',
-              }).catch(() => {});
-            }
-            if (adminFirestore) {
-              await adminFirestore.collection('admin_autogtm_leads').doc(highFitGenericLead.id).set({
-                contactName: highFitGenericLead.contactName || null,
-                contactRole: highFitGenericLead.contactRole || null,
-                email: highFitGenericLead.email || null,
-                phone: highFitGenericLead.phone || null,
-                verification: highFitGenericLead.verification || null,
-                prospeoEnrichedAt: nowIso,
-                updatedAt: nowIso,
-              }, { merge: true }).catch(() => {});
-            }
-          } catch (_) {}
-        }
-
-        if (!enrichedByProspeo) {
-          try {
-            trackCampaignApiUsage(campaignId, 'moltseats', 1).catch(() => {});
-            const moltHits = await searchMoltseatsLeads({
-              query: highFitGenericLead.company,
-              titles: canonicalCamp?.targetTitles || ['Managing Director', 'Founder', 'Owner', 'Superintendent Pharmacist'],
-              locations: ['Nigeria', 'United Kingdom', 'UAE', 'Kenya', 'Ghana', 'South Africa'],
-              limit: 3,
-            });
-            const best = moltHits.find(
-              (m) =>
-                m.email &&
-                !IGNORED_EMAIL_PATTERN.test(m.email) &&
-                (m.companyDomain?.includes(highFitGenericLead.domain) ||
-                  m.companyName?.toLowerCase().includes(highFitGenericLead.company.toLowerCase().split(' ')[0])),
-            );
-            highFitGenericLead.moltseatsEnrichedAt = nowIso;
-            if (best) {
-              highFitGenericLead.contactName = best.name || highFitGenericLead.contactName;
-              highFitGenericLead.contactRole = best.title || highFitGenericLead.contactRole;
-              if (best.email) {
-                highFitGenericLead.email = best.email.toLowerCase();
-                highFitGenericLead.verification = await verifyEmailAddress(best.email).catch(() => ({
-                  email: best.email!.toLowerCase(),
-                  canSend: false,
-                  status: 'unverified' as const,
-                  reason: 'Moltseats executive email — pending verification',
-                }));
+          if (!enrichedByProspeo && hasMoltseatsKey && !highFitGenericLead.moltseatsEnrichedAt) {
+            try {
+              trackCampaignApiUsage(campaignId, 'moltseats', 1).catch(() => {});
+              const moltHits = await searchMoltseatsLeads({
+                query: highFitGenericLead.company,
+                titles: canonicalCamp?.targetTitles || ['Managing Director', 'Founder', 'Owner', 'Superintendent Pharmacist'],
+                locations: ['Nigeria', 'United Kingdom', 'UAE', 'Kenya', 'Ghana', 'South Africa'],
+                limit: 3,
+              });
+              const best = moltHits.find(
+                (m) =>
+                  m.email &&
+                  !IGNORED_EMAIL_PATTERN.test(m.email) &&
+                  (m.companyDomain?.includes(highFitGenericLead.domain) ||
+                    m.companyName?.toLowerCase().includes(highFitGenericLead.company.toLowerCase().split(' ')[0])),
+              );
+              highFitGenericLead.moltseatsEnrichedAt = nowIso;
+              cacheDirty = true;
+              if (best) {
+                highFitGenericLead.contactName = best.name || highFitGenericLead.contactName;
+                highFitGenericLead.contactRole = best.title || highFitGenericLead.contactRole;
+                if (best.email) {
+                  highFitGenericLead.email = best.email.toLowerCase();
+                  highFitGenericLead.verification = await verifyEmailAddress(best.email).catch(() => ({
+                    email: best.email!.toLowerCase(),
+                    canSend: false,
+                    status: 'unverified' as const,
+                    reason: 'Moltseats executive email — pending verification',
+                    checkedAt: nowIso,
+                  }));
+                }
+                logZenGtmActivity({
+                  type: 'moltseats',
+                  campaignId,
+                  summary: `Enriched ${highFitGenericLead.company} → ${best.name || best.email}`,
+                  detail: best.title || 'Decision Maker',
+                }).catch(() => {});
               }
-              logZenGtmActivity({
-                type: 'moltseats',
-                campaignId,
-                summary: `Enriched ${highFitGenericLead.company} → ${best.name || best.email}`,
-                detail: best.title || 'Decision Maker',
-              }).catch(() => {});
-            }
-            if (adminFirestore) {
-              await adminFirestore.collection('admin_autogtm_leads').doc(highFitGenericLead.id).set({
-                contactName: highFitGenericLead.contactName || null,
-                contactRole: highFitGenericLead.contactRole || null,
-                email: highFitGenericLead.email || null,
-                verification: highFitGenericLead.verification || null,
-                moltseatsEnrichedAt: nowIso,
-                updatedAt: nowIso,
-              }, { merge: true }).catch(() => {});
-            }
-          } catch (_) {}
+              if (adminFirestore) {
+                await adminFirestore.collection('admin_autogtm_leads').doc(highFitGenericLead.id).set({
+                  contactName: highFitGenericLead.contactName || null,
+                  contactRole: highFitGenericLead.contactRole || null,
+                  email: highFitGenericLead.email || null,
+                  verification: highFitGenericLead.verification || null,
+                  moltseatsEnrichedAt: nowIso,
+                  updatedAt: nowIso,
+                }, { merge: true }).catch(() => {});
+              }
+            } catch (_) {}
+          }
         }
       }
 
-      // ALWAYS-ON PARALLEL VERIFICATION SWEEPER: drains existing Unverified Email backlog (15 in parallel per pass!)
+      // SMART PARALLEL VERIFICATION SWEEPER: avoids re-checking the exact same port25_blocked leads every 3 mins!
       let autoVerifiedCount = 0;
       let confirmedDeliverableInPass = newConfirmedDeliverable;
       const hasExternalHttpsKeys = Boolean(
@@ -4740,556 +5328,79 @@ Return ONLY valid JSON matching this exact structure:
           process.env.VALIDO_API_KEY ||
           process.env.ABSTRACT_EMAIL_API_KEY ||
           process.env.EMAILVALIDATION_API_KEY ||
-          process.env.SMTP_VERIFIER_PROXY_URL,
+          process.env.SMTP_VERIFIER_PROXY_URL ||
+          (Boolean((process.env.ZEROBOUNCE_API_KEY || '').trim()) && zeroBounceExhaustedDate !== todayPrefix),
       );
-      const unverifiedLeads = campaignLeads
-        .filter(
-          (l) =>
-            Boolean(l.email) &&
-            !String(l.email).toLowerCase().startsWith('contact@') &&
-            !l.bounced &&
-            l.sentStatus !== 'sent' &&
-            (!l.verification ||
-              l.verification.subStatus === 'mx_confirmed' ||
-              (l.verification.status === 'unverified' &&
-                (hasExternalHttpsKeys || l.verification.subStatus !== 'port25_blocked_no_https_key'))),
-        )
-        // Always spend verification credits on highest-fit Grade-A stores FIRST!
-        .sort((a, b) => Number(b.fitScore || 0) - Number(a.fitScore || 0));
 
-      // Process up to 15 unverified backlog leads in parallel (chunks of 8) so the backlog clears rapidly!
-      const toSweep = unverifiedLeads.slice(0, 15);
-      for (let i = 0; i < toSweep.length; i += 8) {
-        const chunk = toSweep.slice(i, i + 8);
-        await Promise.all(
-          chunk.map(async (lead) => {
-            try {
-              const v = await verifyEmailAddress(lead.email);
-              trackCampaignApiUsage(campaignId, 'port25_socket', 1).catch(() => {});
-              lead.verification = v;
-              autoVerifiedCount++;
-              if (v.canSend && v.status === 'verified') confirmedDeliverableInPass++;
-              if (adminFirestore) {
-                await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
-                  verification: v,
-                  updatedAt: new Date().toISOString(),
-                }, { merge: true }).catch(() => {});
+      if (elapsedMs() < 78_000) {
+        const nowSweepMs = Date.now();
+        const cooldownMs = hasExternalHttpsKeys ? 12 * 3600 * 1000 : 24 * 3600 * 1000;
+        const unverifiedLeads = campaignLeads
+          .filter((l) => {
+            if (l.archivedReason || !l.email || l.bounced || l.sentStatus === 'sent') return false;
+            if (String(l.email).toLowerCase().startsWith('contact@')) return false;
+            if (!l.verification || l.verification.subStatus === 'mx_confirmed') return true;
+            if (l.verification.status !== 'unverified') return false;
+
+            const sub = String(l.verification.subStatus || '');
+            const isM365Mx = /protection\.outlook\.com/i.test(String(l.verification.mxHost || ''));
+            if (isM365Mx) return true;
+
+            if (['port25_blocked', 'port25_blocked_no_https_key', 'policy_block', 'timeout'].includes(sub)) {
+              const checkedIso = l.verification.checkedAt || l.updatedAt || '';
+              const checkedMs = checkedIso ? Date.parse(checkedIso) : 0;
+              if (checkedMs > 0 && nowSweepMs - checkedMs < cooldownMs && !isManualBurst) {
+                return false;
               }
-            } catch (_) {}
-          }),
-        );
-      }
-      if (confirmedDeliverableInPass > 0) {
-        logZenGtmActivity({
-          type: 'verify',
-          campaignId,
-          summary: `Vaulted ${confirmedDeliverableInPass} Verified Ready inbox${confirmedDeliverableInPass === 1 ? '' : 'es'} (${autoVerifiedCount} backlog checked)`,
-          detail: canonicalCamp?.title || campaignId,
-        }).catch(() => {});
-      }
-
-      // ─── ENGINE B: EMAIL DISPATCH & FOLLOW-UPS (STRICTLY GATED — ONLY READS OUTREACH COLLECTION WHEN SENDING!) ───
-      const sentEmailsSet = new Set<string>();
-      const suppressedEmailsSet = new Set<string>();
-      const allOutreachDocs: Array<{ id: string; ref: any; data: any }> = [];
-      if (shouldSendEmails && sentToday < DAILY_SAFE_CAP && adminFirestore) {
-        try {
-          const [sentHistorySnap, suppSnap] = await Promise.all([
-            adminFirestore.collection('admin_outreach_emails').get(),
-            adminFirestore.collection('admin_autogtm_suppressions').get(),
-          ]);
-          sentHistorySnap.forEach((d: any) => {
-            const data = d.data();
-            const em = data.leadEmail || data.to;
-            if (em) sentEmailsSet.add(String(em).toLowerCase().trim());
-            allOutreachDocs.push({ id: d.id, ref: d.ref, data });
+            }
+            return true;
+          })
+          // Prioritize NEVER-VERIFIED & MX-only leads first so new M365 domains verify instantly, then highest fitScore!
+          .sort((a, b) => {
+            const aNever = !a.verification || a.verification.subStatus === 'mx_confirmed' ? 1 : 0;
+            const bNever = !b.verification || b.verification.subStatus === 'mx_confirmed' ? 1 : 0;
+            if (bNever !== aNever) return bNever - aNever;
+            return Number(b.fitScore || 0) - Number(a.fitScore || 0);
           });
-          suppSnap.forEach((d: any) => {
-            const em = d.data()?.email;
-            if (em) suppressedEmailsSet.add(String(em).toLowerCase().trim());
-          });
-        } catch (_) {}
-      }
 
-      // AMPLEMARKET PRECISION SENDING QUEUE:
-      // STRICTLY blocks generic role inboxes (info@, sales@, finance@, *.branch@) and non-target UK/AU/US entities!
-      // Only verified Named Decision-Makers & Direct Owner Emails in Core Markets (Nigeria / Africa / UAE) enter Autopilot!
-      const heldGenericCount = campaignLeads.filter(
-        (l) =>
-          l.verification?.canSend === true &&
-          l.verification?.status === 'verified' &&
-          l.sentStatus !== 'sent' &&
-          !l.bounced &&
-          Boolean(l.email) &&
-          !isAmplemarketDecisionMakerLead(l),
-      ).length;
-
-      const readyLeads = campaignLeads
-        .filter((l) => {
-          const em = String(l.email || '').toLowerCase().trim();
-          const compLower = String(l.company || '').toLowerCase();
-          return (
-            isAmplemarketDecisionMakerLead(l) &&
-            l.sentStatus !== 'sent' &&
-            !IGNORED_EMAIL_PATTERN.test(em) &&
-            !NON_ICP_COMPANY_OR_DOMAIN_RE.test(`${l.company || ''} ${l.domain || ''}`) &&
-            !compLower.includes('zeneva retail test') &&
-            !sentEmailsSet.has(em) &&
-            !suppressedEmailsSet.has(em)
-          );
-        })
-        // Rank Named Bosses FIRST, then Direct Owner Gmails, then highest Fit Score!
-        .sort((a, b) => {
-          const aScore = (a.contactName ? 100 : 0) + (isCoreTargetMarket(a.location, a.domain) ? 50 : 0) + Number(a.fitScore || 0);
-          const bScore = (b.contactName ? 100 : 0) + (isCoreTargetMarket(b.location, b.domain) ? 50 : 0) + Number(b.fitScore || 0);
-          return bScore - aScore;
-        });
-
-      if (shouldSendEmails && readyLeads.length === 0 && heldGenericCount > 0) {
-        logZenGtmActivity({
-          type: 'skip',
-          campaignId,
-          summary: `🎯 Amplemarket Guard held ${heldGenericCount} generic/non-ICP leads — upgrading to Boss emails first`,
-          detail: 'Zero info@/sales@ or UK/AU waste sent',
-        }).catch(() => {});
-      }
-
-      let dispatchedCount = 0;
-      let followUpsSentCount = 0;
-      const dispatchedLeads: string[] = [];
-
-      // Only send emails if daily Gaussian autopilot is active AND under daily safe cap (harvesting ALWAYS runs above!)
-      if (shouldSendEmails && sentToday < DAILY_SAFE_CAP) {
-        // Build strict per-email follow-up safety index across ALL outreach docs so duplicate legacy rows NEVER loop!
-        const nowMs = Date.now();
-        const blockedFollowUpEmails = new Set<string>(suppressedEmailsSet);
-        const latestTouchMsByEmail = new Map<string, number>();
-        const maxStepByEmail = new Map<string, number>();
-
-        // Run a fresh IMAP bounce & reply sync (throttled to max once per 10 mins) BEFORE ANY follow-up fires,
-        // ensuring we know for a fact whether the previous email bounced or received a reply!
-        if (nowMs - lastPreFollowUpImapSyncMs > 10 * 60 * 1000) {
-          lastPreFollowUpImapSyncMs = nowMs;
-          try {
-            const freshImap = await syncImapReplies({ days: 7, maxMessages: 80 });
-            if (freshImap.ok) {
-              for (const b of freshImap.bouncedEmails || []) blockedFollowUpEmails.add(b.toLowerCase().trim());
-              for (const r of freshImap.matchedEmails || []) blockedFollowUpEmails.add(r.toLowerCase().trim());
-            }
-          } catch (_) {}
-        }
-
-        // Index campaign leads by email so any broken/bounced lead is immediately blocked from follow-ups
-        const leadByEmail = new Map<string, any>();
-        for (const l of campaignLeads) {
-          const em = String(l.email || '').toLowerCase().trim();
-          if (em) {
-            leadByEmail.set(em, l);
-            if (l.bounced === true || l.verification?.status === 'invalid') {
-              blockedFollowUpEmails.add(em);
-            }
-          }
-        }
-
-        for (const { data } of allOutreachDocs) {
-          const em = String(data.leadEmail || data.to || '').toLowerCase().trim();
-          if (!em) continue;
-          if (
-            data.replied === true ||
-            data.bounced === true ||
-            data.status === 'bounced' ||
-            data.deliveredCleanly === false ||
-            data.followUpStatus === 'blocked_bounced' ||
-            data.followUpStatus === 'blocked_broken' ||
-            data.followUpStatus === 'blocked_unverified'
-          ) {
-            blockedFollowUpEmails.add(em);
-          }
-          const step = Number(data.followUpStep || 0);
-          if (step > (maxStepByEmail.get(em) || 0)) maxStepByEmail.set(em, step);
-          const sentMs = data.sentAt ? new Date(data.sentAt).getTime() : 0;
-          const lastFuMs = data.lastFollowUpAt ? new Date(data.lastFollowUpAt).getTime() : 0;
-          const touchMs = Math.max(sentMs || 0, lastFuMs || 0);
-          if (touchMs > (latestTouchMsByEmail.get(em) || 0)) {
-            latestTouchMsByEmail.set(em, touchMs);
-          }
-        }
-
-        // A) AUTOMATED DAY-3 & DAY-7 FOLLOW-UP SEQUENCE
-        // STRICT INVARIANT: ONLY follow up when BOTH:
-        //   (1) Previous email was CONFIRMED cleanly delivered (status==='sent', real SMTP messageId, zero bounce after fresh IMAP sync, zero reply/suppression)
-        //   (2) Recipient email is CONFIRMED verified (canSend===true, status==='verified', subStatus!=='mx_confirmed')!
-        const dueFollowUpDoc = allOutreachDocs.find(({ data }) => {
-          const em = String(data.leadEmail || '').toLowerCase().trim();
-          if (!em || !data.sentAt) return false;
-          if (blockedFollowUpEmails.has(em)) return false;
-          if (em.startsWith('contact@')) return false;
-          if (/zeneva\s+retail\s+test|test\s+store/i.test(String(data.companyName || ''))) return false;
-          if (campaignId && campaignId !== 'all' && data.campaignId && data.campaignId !== campaignId) return false;
-
-          // DELIVERY PROOF: Previous email MUST have been accepted cleanly by SMTP with a real Message-ID
-          if (data.status !== 'sent' || !data.messageId || data.deliveredCleanly === false) return false;
-
-          // If corresponding lead exists in Firestore, block immediately if its verification is invalid or MX-only legacy rubber-stamp
-          const matchedLead = leadByEmail.get(em);
-          if (matchedLead) {
-            if (matchedLead.bounced === true || matchedLead.verification?.status === 'invalid') return false;
-            if (matchedLead.verification?.subStatus === 'mx_confirmed') return false;
-          }
-
-          const maxStep = maxStepByEmail.get(em) || 0;
-          if (maxStep >= 2) return false;
-
-          // HARD COOLDOWN: NEVER email the same address twice within 72 hours across ALL docs!
-          const latestTouchMs = latestTouchMsByEmail.get(em) || 0;
-          const daysSinceAnyTouch = latestTouchMs > 0 ? (nowMs - latestTouchMs) / 86400000 : 0;
-          if (daysSinceAnyTouch < 3) return false;
-
-          const daysSinceInitial = (nowMs - new Date(data.sentAt).getTime()) / 86400000;
-          if (maxStep === 0 && daysSinceInitial >= 3) return true;
-          if (maxStep === 1 && daysSinceInitial >= 7) return true;
-          return false;
-        });
-
-        // MANDATORY BOUNCE-GUARD CHECK: Never send if ALL sender inboxes are paused or capped!
-        const fuSender = dueFollowUpDoc ? await pickNextSenderInbox().catch(() => null) : null;
-
-        if (dueFollowUpDoc && fuSender && fuSender.pass && sentToday + dispatchedCount < DAILY_SAFE_CAP) {
-          const d = dueFollowUpDoc.data;
-          const normalizedFuEmail = String(d.leadEmail).toLowerCase().trim();
-          const cleanName = cleanCompanyName(d.companyName || '', normalizedFuEmail.split('@')[1]);
-          const targetCampId = d.campaignId || campaignId;
-
-          // MANDATORY MAILBOX VERIFICATION CONFIRMATION BEFORE FOLLOW-UP (hits 30-day ledger cache in ~5ms for $0)
-          const fuVerify = await verifyEmailAddress(normalizedFuEmail).catch(() => null);
-          const isStrictlyVerified =
-            fuVerify?.canSend === true &&
-            fuVerify?.status === 'verified' &&
-            fuVerify?.subStatus !== 'mx_confirmed';
-
-          if (!isStrictlyVerified) {
-            const blockedStatus = fuVerify?.status === 'invalid' ? 'blocked_broken' : 'blocked_unverified';
-            const blockedReason = fuVerify?.reason || 'Mailbox not confirmed verified — follow-up blocked to protect sender reputation.';
-            for (const docItem of allOutreachDocs) {
-              const em = String(docItem.data.leadEmail || docItem.data.to || '').toLowerCase().trim();
-              if (em === normalizedFuEmail) {
-                await docItem.ref
-                  .set({ followUpStatus: blockedStatus, followUpBlockedReason: blockedReason }, { merge: true })
-                  .catch(() => {});
-              }
-            }
-            if (adminFirestore && fuVerify?.status === 'invalid') {
-              const leadSnap = await adminFirestore
-                .collection('admin_autogtm_leads')
-                .where('email', '==', normalizedFuEmail)
-                .get()
-                .catch(() => null);
-              if (leadSnap && !leadSnap.empty) {
-                for (const ld of leadSnap.docs) {
-                  await ld.ref.set({ verification: fuVerify, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
-                }
-              }
-            }
-            logZenGtmActivity({
-              type: 'skip',
-              campaignId: targetCampId,
-              summary: `Blocked Follow-Up → ${cleanName} (not confirmed verified)`,
-              detail: `${normalizedFuEmail} • ${blockedStatus}`,
-            }).catch(() => {});
-          } else {
-            const nextStep = (maxStepByEmail.get(normalizedFuEmail) || 0) + 1;
-            try {
-              let fuSubject = d.subject?.startsWith('Re:') ? d.subject : `Re: ${d.subject || `Quick question for ${cleanName}`}`;
-              let fuHtml = '';
-              let pivotOffer: CampaignOffer | null = null;
-
-              if (nextStep === 1) {
-                fuHtml = `<p>Hi ${cleanName} team,</p><p>Just bumping this up in case it got buried this week — mind if I send a 90-second video showing how Zeneva catches shift variance and stock leaks, or are you already sorted?</p><p>Best,<br>Bello</p>`;
-              } else {
-                const campOffers = await getCampaignOffersWithStats(targetCampId).catch(() => []);
-                pivotOffer =
-                  campOffers.find((o) => o.active && o.id !== d.offerId) ||
-                  campOffers.find((o) => o.id !== d.offerId) ||
-                  null;
-                fuSubject = `quick follow-up — ${cleanName}`;
-                fuHtml = `<p>Hi ${cleanName} team,</p><p>Last quick note from me — most ${d.campaign || 'retail'} owners we speak with are focused on ${(pivotOffer?.angle || 'stopping cashier shift variance and tracking live daily profit').toLowerCase()}.</p><p>Should I close your file for now, or worth sending a 90-second preview?</p><p>Best,<br>Bello</p>`;
-              }
-
-              const fuSend = await sendEmail({
-                to: normalizedFuEmail,
-                subject: fuSubject,
-                html: fuHtml,
-                fromName: fuSender.fromName || 'Bello from Zeneva',
-                senderOverride: {
-                  host: fuSender.host,
-                  port: fuSender.port,
-                  user: fuSender.email,
-                  pass: fuSender.pass,
-                  fromName: fuSender.fromName,
-                },
-                ...(nextStep === 1 && d.messageId ? { inReplyTo: d.messageId, references: d.messageId } : {}),
-              });
-
-              if (fuSend.success) {
-                dispatchedCount++;
-                followUpsSentCount++;
-                dispatchedLeads.push(`${normalizedFuEmail} (FU#${nextStep})`);
-                if (fuSender.id) markSenderUsed(fuSender.id).catch(() => {});
-                trackCampaignApiUsage(targetCampId, 'gmail_smtp', 1).catch(() => {});
+        // Process up to 8 unverified backlog leads in parallel (chunks of 4) so passes stay fast (<30s)
+        const toSweep = unverifiedLeads.slice(0, 8);
+        for (let i = 0; i < toSweep.length; i += 4) {
+          if (elapsedMs() > 88_000) break;
+          const chunk = toSweep.slice(i, i + 4);
+          await Promise.all(
+            chunk.map(async (lead) => {
+              try {
+                const v = await verifyEmailAddress(lead.email);
                 const nowIso = new Date().toISOString();
-
-                // Stamp followUpStep & lastFollowUpAt across ALL matching outreach docs for this email (prevents duplicate loops!)
-                for (const docItem of allOutreachDocs) {
-                  const em = String(docItem.data.leadEmail || docItem.data.to || '').toLowerCase().trim();
-                  if (em === normalizedFuEmail) {
-                    await docItem.ref
-                      .set(
-                        {
-                          followUpStep: nextStep,
-                          lastFollowUpAt: nowIso,
-                          followUpStatus: nextStep >= 2 ? 'completed' : 'scheduled',
-                        },
-                        { merge: true },
-                      )
-                      .catch(() => {});
-                  }
-                }
-
+                if (!v.checkedAt) v.checkedAt = nowIso;
+                trackCampaignApiUsage(campaignId, 'port25_socket', 1).catch(() => {});
+                lead.verification = v;
+                lead.updatedAt = nowIso;
+                autoVerifiedCount++;
+                cacheDirty = true;
+                if (v.canSend && v.status === 'verified') confirmedDeliverableInPass++;
                 if (adminFirestore) {
-                  await adminFirestore.collection('admin_outreach_emails').add({
-                    companyName: cleanName,
-                    leadEmail: normalizedFuEmail,
-                    campaign: d.campaign || canonicalCamp?.title || targetCampId,
-                    campaignId: targetCampId,
-                    offerId: pivotOffer?.id || d.offerId || null,
-                    offerVariant: pivotOffer?.variant || d.offerVariant || null,
-                    offerName: pivotOffer?.name || d.offerName || null,
-                    subject: fuSubject,
-                    senderEmail: fuSend.senderEmail || fuSender.email,
-                    sentAt: nowIso,
-                    lastFollowUpAt: nowIso,
-                    verifiedAtSend: true,
-                    verificationProvider: fuVerify?.provider || 'Verified',
-                    verificationSubStatus: fuVerify?.subStatus || 'verified',
-                    deliveredCleanly: Boolean(fuSend.messageId),
-                    followUpStatus: nextStep >= 2 ? 'completed' : 'scheduled',
-                    provider: fuSend.provider,
-                    messageId: fuSend.messageId,
-                    status: 'sent',
-                    followUpStep: nextStep,
-                    replied: false,
-                  });
-
-                  const leadSnap = await adminFirestore
-                    .collection('admin_autogtm_leads')
-                    .where('email', '==', normalizedFuEmail)
-                    .get()
-                    .catch(() => null);
-                  if (leadSnap && !leadSnap.empty) {
-                    for (const ld of leadSnap.docs) {
-                      await ld.ref
-                        .set(
-                          {
-                            followUpStep: nextStep,
-                            lastFollowUpAt: nowIso,
-                            followUpStatus: nextStep >= 2 ? 'completed' : 'scheduled',
-                          },
-                          { merge: true },
-                        )
-                        .catch(() => {});
-                    }
-                  }
-                }
-
-                logZenGtmActivity({
-                  type: 'followup',
-                  campaignId: targetCampId,
-                  summary: `Sent Verified Day-${nextStep === 1 ? '3' : '7'} Follow-Up #${nextStep} to ${cleanName}`,
-                  detail: normalizedFuEmail,
-                }).catch(() => {});
-              }
-            } catch (fuErr: any) {
-              console.warn('[ZenGTM Follow-Up Error]', normalizedFuEmail, fuErr?.message);
-            }
-          }
-        }
-
-        // B) INITIAL DAY-0 VERIFIED COLD EMAILS (up to maxDispatchesPerRun) — WITH CLAYGENT ICP GATEKEEPER!
-        for (const lead of readyLeads.slice(0, maxDispatchesPerRun * 3)) {
-          if (dispatchedCount >= maxDispatchesPerRun || sentToday + dispatchedCount >= DAILY_SAFE_CAP) break;
-          const normalizedEmail = String(lead.email || '').toLowerCase().trim();
-          if (sentEmailsSet.has(normalizedEmail) || suppressedEmailsSet.has(normalizedEmail)) continue;
-          if (IGNORED_EMAIL_PATTERN.test(normalizedEmail)) continue;
-
-          // AI "Claygent" ICP Gatekeeper: reject banks, hotels, malls, complaints pages & mega-PLCs BEFORE sending!
-          const cleanComp = cleanCompanyName(lead.company, lead.domain);
-          if (lead.icpQualified !== true) {
-            const icpCheck = await verifyLeadIsRealIcpTarget({
-              company: cleanComp,
-              domain: lead.domain,
-              description: lead.description,
-              email: normalizedEmail,
-              campaign: lead.campaign || canonicalCamp?.title,
-            });
-            if (!icpCheck.isIcp) {
-              if (adminFirestore && lead.id) {
-                await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set(
-                  { icpQualified: false, archivedReason: `non_icp_claygent: ${icpCheck.reason}`, updatedAt: new Date().toISOString() },
-                  { merge: true },
-                ).catch(() => {});
-              }
-              logZenGtmActivity({
-                type: 'skip',
-                campaignId,
-                summary: `Claygent ICP Gate skipped ${cleanComp}`,
-                detail: icpCheck.reason,
-              }).catch(() => {});
-              continue;
-            }
-            if (adminFirestore && lead.id) {
-              await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set(
-                { icpQualified: true, updatedAt: new Date().toISOString() },
-                { merge: true },
-              ).catch(() => {});
-            }
-          }
-
-          // MANDATORY BOUNCE-GUARD CHECK: If pickNextSenderInbox() returns null (paused/capped), STOP IMMEDIATELY!
-          const activeSender = await pickNextSenderInbox().catch(() => null);
-          if (!activeSender || !activeSender.pass) {
-            logZenGtmActivity({
-              type: 'skip',
-              campaignId,
-              summary: 'Sending halted by Bounce-Guard / Daily Cap',
-              detail: 'No healthy active sender inbox available in pool',
-            }).catch(() => {});
-            break;
-          }
-
-          try {
-            const targetCampId = lead.campaignId || campaignId;
-            const activeOffer = await pickNextActiveOffer(targetCampId).catch(() => null);
-
-            // Craft Groq pitch exploiting Honest Buying Signals + Tech Stack + Offer Bandit Variant
-            const pitch = await craftGroqPitchEmail({
-              companyName: cleanComp,
-              domain: lead.domain,
-              location: lead.location,
-              category: lead.campaign || canonicalCamp?.title || 'Retail',
-              campaign: lead.campaign || canonicalCamp?.title,
-              campaignId: targetCampId,
-              buyingSignals: lead.buyingSignals,
-              snippet: lead.description,
-              recipientName: lead.contactName || lead.decisionMaker || null,
-              contactRole: lead.contactRole || lead.title || null,
-              detectedTechStack: lead.detectedTechStack,
-              detectedBranchCount: lead.detectedBranchCount,
-              offer: activeOffer,
-            });
-
-            const sendRes = await sendEmail({
-              to: lead.email,
-              subject: pitch.subject,
-              html: pitch.html,
-              fromName: activeSender.fromName || 'Bello from Zeneva',
-              senderOverride: {
-                host: activeSender.host,
-                port: activeSender.port,
-                user: activeSender.email,
-                pass: activeSender.pass,
-                fromName: activeSender.fromName,
-              },
-            });
-
-            if (sendRes.success) {
-              dispatchedCount++;
-              dispatchedLeads.push(lead.email);
-              sentEmailsSet.add(normalizedEmail);
-              if (activeSender?.id) markSenderUsed(activeSender.id).catch(() => {});
-              trackCampaignApiUsage(targetCampId, 'gmail_smtp', 1).catch(() => {});
-
-              if (adminFirestore) {
-                const nowMs2 = Date.now();
-                const sentAtIso = new Date(nowMs2).toISOString();
-                const nextFollowUpAt = new Date(nowMs2 + 3 * 86400 * 1000).toISOString();
-                const followUp2At = new Date(nowMs2 + 7 * 86400 * 1000).toISOString();
-                await adminFirestore.collection('admin_outreach_emails').add({
-                  companyName: cleanComp,
-                  leadEmail: lead.email,
-                  campaign: lead.campaign || canonicalCamp?.title || targetCampId,
-                  campaignId: targetCampId,
-                  offerId: activeOffer?.id || null,
-                  offerVariant: activeOffer?.variant || null,
-                  offerName: activeOffer?.name || null,
-                  subject: pitch.subject,
-                  senderEmail: sendRes.senderEmail || activeSender?.email || null,
-                  sentAt: sentAtIso,
-                  nextFollowUpAt,
-                  followUp2At,
-                  followUpStatus: 'scheduled',
-                  verifiedAtSend: true,
-                  verificationProvider: lead.verification?.provider || 'Verified',
-                  verificationSubStatus: lead.verification?.subStatus || 'verified',
-                  deliveredCleanly: Boolean(sendRes.messageId),
-                  provider: sendRes.provider,
-                  messageId: sendRes.messageId,
-                  status: 'sent',
-                  followUpStep: 0,
-                  replied: false,
-                });
-
-                if (lead.id) {
                   await adminFirestore.collection('admin_autogtm_leads').doc(lead.id).set({
-                    company: cleanComp,
-                    sentStatus: 'sent',
-                    sentAt: sentAtIso,
-                    nextFollowUpAt,
-                    followUp2At,
-                    followUpStatus: 'scheduled',
-                    followUpStep: 0,
-                    lastOfferId: activeOffer?.id || null,
-                    lastOfferVariant: activeOffer?.variant || null,
+                    verification: v,
+                    updatedAt: nowIso,
                   }, { merge: true }).catch(() => {});
                 }
-
-                const matchSnap = await adminFirestore.collection('admin_autogtm_leads')
-                  .where('email', '==', lead.email)
-                  .get()
-                  .catch(() => null);
-                if (matchSnap && !matchSnap.empty) {
-                  for (const d of matchSnap.docs) {
-                    await d.ref.set({
-                      sentStatus: 'sent',
-                      sentAt: sentAtIso,
-                      followUpStep: 0,
-                      lastOfferId: activeOffer?.id || null,
-                      lastOfferVariant: activeOffer?.variant || null,
-                    }, { merge: true }).catch(() => {});
-                  }
-                }
-              }
-
-              logZenGtmActivity({
-                type: 'send',
-                campaignId: targetCampId,
-                summary: `Sent Offer ${activeOffer?.variant || 'A'} to ${cleanComp}`,
-                detail: lead.email,
-              }).catch(() => {});
-
-              // Box-Muller Gaussian delay jitter between dispatches (human-like, never bot bursts)
-              if (dispatchedCount < maxDispatchesPerRun) {
-                const u1 = Math.random();
-                const u2 = Math.random();
-                const z0 = Math.sqrt(-2.0 * Math.log(u1 || 0.0001)) * Math.cos(2.0 * Math.PI * u2);
-                const jitterMs = Math.round(Math.min(25000, Math.max(8000, 15000 + z0 * 3000)));
-                await new Promise(r => setTimeout(r, jitterMs));
-              }
-            }
-          } catch (e: any) {
-            console.warn('[ZenGTM Auto-Worker] Dispatch error:', lead.email, e.message);
-          }
+              } catch (_) {}
+            }),
+          );
+        }
+        if (confirmedDeliverableInPass > 0) {
+          logZenGtmActivity({
+            type: 'verify',
+            campaignId,
+            summary: `Vaulted ${confirmedDeliverableInPass} Verified Ready inbox${confirmedDeliverableInPass === 1 ? '' : 'es'} (${autoVerifiedCount} backlog checked)`,
+            detail: canonicalCamp?.title || campaignId,
+          }).catch(() => {});
         }
       }
+
+      const finalBossReadyCount = campaignLeads.filter((l) => isBossReadyLead(l)).length;
 
       // Update engine heartbeat
       if (adminFirestore) {
@@ -5300,20 +5411,23 @@ Return ONLY valid JSON matching this exact structure:
           sentToday: sentToday + dispatchedCount,
           dailyCap: DAILY_SAFE_CAP,
           lastDispatched: dispatchedLeads,
-          remainingReady: Math.max(0, readyLeads.length - (dispatchedCount - followUpsSentCount)),
+          remainingReady: finalBossReadyCount,
           campaignId,
           statusMessage: !autopilotEnabled && !forceSend
             ? `Discovery & Port 25 active (${newlyDiscoveredCount} new, ${autoVerifiedCount} verified). Sending paused.`
-            : dispatchedCount > 0
-              ? `Dispatched ${dispatchedCount} (${followUpsSentCount} follow-up) via Gaussian jitter (${sentToday + dispatchedCount}/${DAILY_SAFE_CAP} today).`
-              : `Scoured ${newlyDiscoveredCount} new & verified ${autoVerifiedCount} mailboxes (${sentToday}/${DAILY_SAFE_CAP} today).`,
+            : senderPoolHalted
+              ? `Sending halted: all sender inboxes are paused or capped (${sentToday}/${DAILY_SAFE_CAP} today). Open Senders & API.`
+              : dispatchedCount > 0
+                ? `Dispatched ${dispatchedCount} (${followUpsSentCount} follow-up) via Gaussian jitter (${sentToday + dispatchedCount}/${DAILY_SAFE_CAP} today).`
+                : `Scoured ${newlyDiscoveredCount} new & verified ${autoVerifiedCount} mailboxes (${sentToday}/${DAILY_SAFE_CAP} today).`,
         }, { merge: true }).catch(() => {});
       }
 
-      // Write-through updated campaignLeads straight back into Upstash Redis (NEVER nuke the 6h leads cache!)
-      if (newlyDiscoveredCount > 0 || autoVerifiedCount > 0 || dispatchedCount > 0) {
+      // Write-through updated campaignLeads straight back into cache (filtering out newly archived leads immediately!)
+      if (newlyDiscoveredCount > 0 || autoVerifiedCount > 0 || dispatchedCount > 0 || cacheDirty) {
         if (campaignId && campaignId !== 'all') {
-          await zengtmCacheSet(ZENGTM_CACHE_KEYS.leads(String(campaignId)), campaignLeads, ZENGTM_TTL.leads);
+          const cleanCachedLeads = campaignLeads.filter((l) => !l.archivedReason);
+          await zengtmCacheSet(ZENGTM_CACHE_KEYS.leads(String(campaignId)), cleanCachedLeads, ZENGTM_TTL.leads);
         }
         await zengtmCacheInvalidate(
           ZENGTM_CACHE_KEYS.campaigns,
@@ -5326,6 +5440,7 @@ Return ONLY valid JSON matching this exact structure:
         success: true,
         autopilotEnabled,
         harvesterActive: true,
+        senderPoolHalted,
         vaultAlreadyFull,
         dailyBudgetExhausted,
         dailyBgSearchCount,
@@ -5338,8 +5453,8 @@ Return ONLY valid JSON matching this exact structure:
         autoVerifiedCount,
         confirmedDeliverableInPass,
         newlyDiscoveredCount,
-        deliverableReadyCount: Math.max(0, readyLeads.length - (dispatchedCount - followUpsSentCount)),
-        remainingReady: Math.max(0, readyLeads.length - (dispatchedCount - followUpsSentCount)),
+        deliverableReadyCount: finalBossReadyCount,
+        remainingReady: finalBossReadyCount,
       });
     }
 
@@ -5664,9 +5779,12 @@ Return ONLY valid JSON matching this exact structure:
 
     // 14. GET REAL-TIME API USAGE TELEMETRY (SERVED FROM UPSTASH REDIS — 0 FIRESTORE READS)
     if (action === 'get_api_usage_telemetry') {
+      const month = currentUsageMonthKey();
+      const todayKey = new Date().toISOString().split('T')[0];
       const usageSummary: any = {
         exa: { count: 0, lastUsed: null },
         keenable: { count: 0, lastUsed: null },
+        prospeo: { count: 0, lastUsed: null },
         moltseats: { count: 0, lastUsed: null },
         port25_socket: { count: 0, lastUsed: null },
         cerebras: { count: 0, lastUsed: null },
@@ -5677,7 +5795,7 @@ Return ONLY valid JSON matching this exact structure:
         meta_whatsapp: { count: 0, lastUsed: null },
       };
 
-      const redisUsage = await zengtmGetApiUsage('summary');
+      const redisUsage = await zengtmGetApiUsage('summary', month);
       for (const key of Object.keys(usageSummary)) {
         if (redisUsage[key]) {
           usageSummary[key] = {
@@ -5689,6 +5807,9 @@ Return ONLY valid JSON matching this exact structure:
 
       return NextResponse.json({
         success: true,
+        month,
+        zeroBounceExhausted: zeroBounceExhaustedDate === todayKey,
+        prospeoExhausted: prospeoExhaustedDate === todayKey,
         usage: usageSummary,
         llmStatus: getFastLlmStatus(),
       });
@@ -5853,7 +5974,7 @@ Return ONLY valid JSON matching this exact structure:
       const { id, email, fromName, host, port, pass, dailyCap, active } = body;
       if (!email) return NextResponse.json({ error: 'email is required' }, { status: 400 });
       const sender = await addOrUpdateSenderInbox({ id, email, fromName, host, port, pass, dailyCap, active });
-      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.senders, ZENGTM_CACHE_KEYS.analytics);
+      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.senders, ZENGTM_CACHE_KEYS.campaigns, ZENGTM_CACHE_KEYS.analytics);
       return NextResponse.json({ success: true, sender });
     }
 
@@ -5861,7 +5982,7 @@ Return ONLY valid JSON matching this exact structure:
       const { senderId, active } = body;
       if (!senderId) return NextResponse.json({ error: 'senderId is required' }, { status: 400 });
       await toggleSenderInbox(senderId, Boolean(active));
-      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.senders, ZENGTM_CACHE_KEYS.analytics);
+      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.senders, ZENGTM_CACHE_KEYS.campaigns, ZENGTM_CACHE_KEYS.analytics);
       return NextResponse.json({ success: true, senderId, active: Boolean(active) });
     }
 
@@ -5869,7 +5990,7 @@ Return ONLY valid JSON matching this exact structure:
       const { senderId } = body;
       if (!senderId) return NextResponse.json({ error: 'senderId is required' }, { status: 400 });
       await deleteSenderInbox(senderId);
-      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.senders, ZENGTM_CACHE_KEYS.analytics);
+      await zengtmCacheInvalidate(ZENGTM_CACHE_KEYS.senders, ZENGTM_CACHE_KEYS.campaigns, ZENGTM_CACHE_KEYS.analytics);
       return NextResponse.json({ success: true, senderId });
     }
 

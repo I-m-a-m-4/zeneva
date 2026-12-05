@@ -325,6 +325,10 @@ export async function zengtmCacheInvalidate(...keys: string[]): Promise<void> {
   }
 }
 
+export function currentUsageMonthKey(): string {
+  return new Date().toISOString().slice(0, 7); // YYYY-MM (auto-resets every calendar month)
+}
+
 export async function zengtmIncrApiUsage(
   campaignId: string | undefined,
   provider: string,
@@ -332,16 +336,18 @@ export async function zengtmIncrApiUsage(
 ): Promise<void> {
   if (count <= 0) return;
   const now = new Date().toISOString();
+  const month = currentUsageMonthKey();
   const safeCampaignId = (campaignId || 'global').replace(/[^a-zA-Z0-9_-]/g, '_');
   const targets = ['summary', `campaign_${safeCampaignId}`];
 
   for (const t of targets) {
-    const cur = memApiUsage.get(t) || {};
+    const memKey = `${month}:${t}`;
+    const cur = memApiUsage.get(memKey) || {};
     cur[provider] = {
       count: Number(cur[provider]?.count || 0) + count,
       lastUsed: now,
     };
-    memApiUsage.set(t, cur);
+    memApiUsage.set(memKey, cur);
   }
 
   if (isRedisReady()) {
@@ -349,10 +355,11 @@ export async function zengtmIncrApiUsage(
       () =>
         Promise.all(
           targets.map(async (t) => {
-            const key = `zengtm:v1:api_usage:${t}`;
+            const key = `zengtm:v2:api_usage:${month}:${t}`;
             await Promise.all([
               redis.hincrby(key, `${provider}:count`, count),
               redis.hset(key, { [`${provider}:lastUsed`]: now }),
+              redis.expire(key, 45 * 86400),
             ]);
           }),
         ),
@@ -363,14 +370,16 @@ export async function zengtmIncrApiUsage(
 
 export async function zengtmGetApiUsage(
   docKey: string,
+  monthOverride?: string,
 ): Promise<Record<string, { count: number; lastUsed: string | null }>> {
+  const month = monthOverride || currentUsageMonthKey();
   const out: Record<string, { count: number; lastUsed: string | null }> = {};
 
   const hash = await withRedisTimeout(
-    () => redis.hgetall<Record<string, any>>(`zengtm:v1:api_usage:${docKey}`),
+    () => redis.hgetall<Record<string, any>>(`zengtm:v2:api_usage:${month}:${docKey}`),
     2000,
   );
-  if (hash && typeof hash === 'object') {
+  if (hash && typeof hash === 'object' && Object.keys(hash).length > 0) {
     for (const [field, val] of Object.entries(hash)) {
       const [prov, prop] = field.split(':');
       if (!prov || !prop) continue;
@@ -381,5 +390,5 @@ export async function zengtmGetApiUsage(
     return out;
   }
 
-  return memApiUsage.get(docKey) || out;
+  return memApiUsage.get(`${month}:${docKey}`) || out;
 }

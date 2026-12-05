@@ -242,6 +242,9 @@ interface EngineState {
   isDaemonActive: boolean;
   sentToday: number;
   dailyCap: number;
+  activeSendersCount?: number;
+  totalSendersCount?: number;
+  pausedSendersSummary?: string | null;
   lastDaemonRunAt?: string | null;
   statusMessage?: string;
 }
@@ -647,6 +650,7 @@ export default function ZenGtmDedicatedPage() {
 
   // Minimalist Per-Campaign API Usage state
   const [apiUsage, setApiUsage] = useState<CampaignApiProviderUsage[]>([]);
+  const [apiUsageMonth, setApiUsageMonth] = useState<string>('');
   const [totalApiCalls, setTotalApiCalls] = useState(0);
   const [loadingUsage, setLoadingUsage] = useState(false);
 
@@ -866,6 +870,7 @@ export default function ZenGtmDedicatedPage() {
       if (data.success && Array.isArray(data.providers)) {
         setApiUsage(data.providers);
         setTotalApiCalls(data.totalCalls || 0);
+        if (data.month) setApiUsageMonth(String(data.month));
       }
       const poolData = await poolRes.json();
       if (poolData.success && Array.isArray(poolData.senders)) {
@@ -1811,12 +1816,17 @@ export default function ZenGtmDedicatedPage() {
 
   const handleToggleSenderInbox = async (sender: SenderInboxItem) => {
     const next = !sender.active;
-    setSenderPool((prev) => prev.map((s) => (s.id === sender.id ? { ...s, active: next } : s)));
+    setSenderPool((prev) =>
+      prev.map((s) =>
+        s.id === sender.id ? { ...s, active: next, pausedReason: next ? null : 'Paused by operator' } : s,
+      ),
+    );
     await fetch('/api/admin/seo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'toggle_sender_inbox', senderId: sender.id, active: next }),
     }).catch(() => {});
+    fetchCampaigns(true);
   };
 
   const handleDeleteSenderInbox = async (sender: SenderInboxItem) => {
@@ -2834,6 +2844,33 @@ export default function ZenGtmDedicatedPage() {
             </Button>
           </div>
         </header>
+
+        {/* ZERO ACTIVE SENDERS ALERT BANNER */}
+        {typeof engineState.totalSendersCount === 'number' &&
+          engineState.totalSendersCount > 0 &&
+          engineState.activeSendersCount === 0 && (
+            <div className="px-6 py-2.5 bg-rose-50 dark:bg-rose-950/30 border-b border-rose-200/80 dark:border-rose-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+              <div className="flex items-start sm:items-center gap-2 text-xs text-rose-800 dark:text-rose-200 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+                <div className="min-w-0">
+                  <span className="font-bold">Sending Halted &mdash; 0 of {engineState.totalSendersCount} Sender Inboxes Active.</span>{' '}
+                  <span className="text-rose-700/90 dark:text-rose-300/90">
+                    {engineState.pausedSendersSummary || 'All sender accounts are paused or at daily cap.'}
+                  </span>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCurrentView('usage');
+                  fetchCampaignApiUsage(selectedCampaignId, true);
+                }}
+                className="h-7 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white shrink-0"
+              >
+                Open Senders &amp; Resume
+              </Button>
+            </div>
+          )}
 
         {/* SUBNAV PILLS & FILTER BAR */}
         <div className="px-6 py-3 border-b border-slate-100 dark:border-zinc-800/80 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 shrink-0 bg-[#FCFCFC] dark:bg-[#09090b]">
@@ -4720,7 +4757,7 @@ export default function ZenGtmDedicatedPage() {
                       <span>{selectedCampaign.title} &mdash; API Usage</span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Real-time metered calls strictly for this campaign &bull; <span className="font-mono font-semibold text-slate-700 dark:text-zinc-300">{totalApiCalls} total calls</span>
+                      Monthly metered calls ({apiUsageMonth || new Date().toISOString().slice(0, 7)}, auto-resets each month) &bull; <span className="font-mono font-semibold text-slate-700 dark:text-zinc-300">{totalApiCalls} total calls</span>
                     </p>
                   </div>
                   <Button

@@ -193,6 +193,15 @@ export function applyQueuedProductActions<T extends { id: string; stock?: number
       if (action.payload?.id && !merged.some((p) => p.id === action.payload.id)) {
         merged.push({ ...action.payload, isOptimistic: true });
       }
+    } else if (action.type === 'bulk-add-products') {
+      const items = Array.isArray(action.payload?.products) ? action.payload.products : [];
+      const existingIds = new Set(merged.map((p) => p.id));
+      for (const item of items) {
+        if (item?.id && !existingIds.has(item.id)) {
+          merged.push({ ...item, isOptimistic: true });
+          existingIds.add(item.id);
+        }
+      }
     } else if (action.type === 'complete-sale') {
       if (action.payload?.receiptData?.stockDeducted !== false) {
         const items = action.payload?.receiptData?.items || action.payload?.items;

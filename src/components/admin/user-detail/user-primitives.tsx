@@ -125,3 +125,148 @@ export const UserPresence = ({ lastSeen, status }: { lastSeen: any, status?: str
     );
 };
 
+export type ActivitySource = 'presence' | 'sale' | 'audit' | 'catalog' | 'onboarding' | 'signup';
+
+export interface EffectiveUserActivity {
+    at: Date;
+    source: ActivitySource;
+    label: string;
+    /** True when the latest observed action is newer than `user.lastSeen` (e.g. Mobile App or offline sync). */
+    fromAppActivity: boolean;
+}
+
+function labelForAuditAction(action?: string): string {
+    const a = String(action || '').toLowerCase();
+    if (a === 'product.create') return 'Added product';
+    if (a === 'product.update' || a === 'product.stock_adjustment' || a.startsWith('product.')) return 'Edited product';
+    if (a.includes('sale') || a.includes('receipt')) return 'Recorded sale';
+    if (a.includes('invoice')) return 'Updated invoice';
+    if (a.includes('customer')) return 'Updated customer';
+    if (a.includes('expense')) return 'Logged expense';
+    return 'Account activity';
+}
+
+/**
+ * Computes the true latest activity timestamp per user across ALL live signals:
+ * `user.lastSeen`, `lastLoginAt`, `onboardingLastActive`, `createdAt`, recorded
+ * sales (`receipts`), `auditLogs`, and single-owner catalog updates (`products`).
+ *
+ * Why: clients without the web heartbeat (such as the native Expo Mobile App, or
+ * brief offline sessions whose queued sales/edits synced later) still write real
+ * receipts, products, and audit logs to Firestore even when `users/{uid}.lastSeen`
+ * is missing or stale. Sorting User Management strictly by `user.lastSeen` buried
+ * those active users at the bottom of "Most Recently Active".
+ */
+export function buildEffectiveUserActivityMap({
+    users = [],
+    businesses = [],
+    receipts = [],
+    products = [],
+    auditLogs = [],
+}: {
+    users?: any[];
+    businesses?: any[];
+    receipts?: any[];
+    products?: any[];
+    auditLogs?: any[];
+}): Map<string, EffectiveUserActivity> {
+    const maxAllowedMs = Date.now() + 5 * 60 * 1000;
+    const best = new Map<string, { at: Date; source: ActivitySource; label: string }>();
+
+    const record = (uid: string | undefined | null, rawDate: any, source: ActivitySource, label: string) => {
+        if (!uid) return;
+        const d = toDate(rawDate);
+        if (!d) return;
+        const ms = d.getTime();
+        if (ms <= 0 || ms > maxAllowedMs) return;
+
+        const cur = best.get(uid);
+        if (!cur) {
+            best.set(uid, { at: d, source, label });
+            return;
+        }
+        const curMs = cur.at.getTime();
+        // Keep `presence` when another signal lands within the same minute so
+        // normal web/desktop heartbeats are not relabeled unnecessarily.
+        if (cur.source === 'presence' && source !== 'presence' && ms <= curMs + 60_000) {
+            return;
+        }
+        if (ms > curMs) {
+            best.set(uid, { at: d, source, label });
+        }
+    };
+
+    const userCountByBiz = new Map<string, number>();
+    const userIdByEmail = new Map<string, string>();
+    const rawLastSeenMsByUid = new Map<string, number>();
+
+    for (const u of users) {
+        if (!u?.id) continue;
+        if (u.businessId) {
+            userCountByBiz.set(u.businessId, (userCountByBiz.get(u.businessId) || 0) + 1);
+        }
+        if (u.email) {
+            userIdByEmail.set(String(u.email).toLowerCase(), u.id);
+        }
+        const ls = toDate(u.lastSeen);
+        if (ls && ls.getTime() <= maxAllowedMs) {
+            rawLastSeenMsByUid.set(u.id, ls.getTime());
+            record(u.id, ls, 'presence', 'Active in app');
+        }
+        if (u.lastLoginAt) record(u.id, u.lastLoginAt, 'presence', 'Signed in');
+        if (u.onboardingLastActive) record(u.id, u.onboardingLastActive, 'onboarding', 'Onboarding');
+        if (u.createdAt) record(u.id, u.createdAt, 'signup', 'Signed up');
+    }
+
+    const ownerByBiz = new Map<string, string>();
+    for (const b of businesses) {
+        if (b?.id && b?.ownerId) {
+            ownerByBiz.set(b.id, b.ownerId);
+        }
+    }
+
+    // 1. Sales receipts (skip backdated sales whose `createdAt` is a historical date)
+    for (const r of receipts) {
+        if (!r || r.isBackdated) continue;
+        let uid: string | undefined = r.createdBy;
+        if (!uid && r.businessId && userCountByBiz.get(r.businessId) === 1) {
+            uid = ownerByBiz.get(r.businessId);
+        }
+        record(uid, r.createdAt, 'sale', 'Recorded sale');
+    }
+
+    // 2. Recent audit logs (strictly attributed to the acting `userId`)
+    for (const log of auditLogs) {
+        if (!log) continue;
+        const uid = log.userId || (log.userEmail ? userIdByEmail.get(String(log.userEmail).toLowerCase()) : undefined);
+        record(uid, log.createdAt, 'audit', labelForAuditAction(log.action));
+    }
+
+    // 3. Product creations / edits (unambiguously attributed for single-user stores or explicit `createdBy`)
+    for (const p of products) {
+        if (!p) continue;
+        if (p.createdBy) {
+            record(p.createdBy, p.createdAt, 'catalog', 'Added product');
+        }
+        if (p.businessId && userCountByBiz.get(p.businessId) === 1) {
+            const ownerId = ownerByBiz.get(p.businessId);
+            if (p.updatedAt) record(ownerId, p.updatedAt, 'catalog', 'Edited product');
+            if (p.createdAt) record(ownerId, p.createdAt, 'catalog', 'Added product');
+        }
+    }
+
+    const out = new Map<string, EffectiveUserActivity>();
+    best.forEach((entry, uid) => {
+        const rawLs = rawLastSeenMsByUid.get(uid) ?? 0;
+        const fromAppActivity = entry.source !== 'presence' && (rawLs === 0 || entry.at.getTime() > rawLs + 60_000);
+        out.set(uid, {
+            at: entry.at,
+            source: entry.source,
+            label: entry.label,
+            fromAppActivity,
+        });
+    });
+
+    return out;
+}
+

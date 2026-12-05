@@ -26,6 +26,7 @@ import {
     BarChart3,
     Globe,
     Minus,
+    Printer,
     ScanLine,
     Share2,
     ShoppingCart,
@@ -76,11 +77,14 @@ type Bucket = {
     online: number;
     offline: number;
     scanned: number;
+    printed: number;
+    reprints: number;
     digital: number;
     storefrontShares: number;
     receiptShares: number;
     offlineRate: number | null;
     scannerRate: number | null;
+    printedRate: number | null;
     digitalRate: number | null;
 };
 
@@ -88,11 +92,14 @@ type Totals = {
     sales: number;
     offline: number;
     scanned: number;
+    printed: number;
+    reprints: number;
     digital: number;
     storefrontShares: number;
     receiptShares: number;
     offlineRate: number;
     scannerRate: number;
+    printedRate: number;
     digitalRate: number;
 };
 
@@ -123,11 +130,14 @@ const emptyTotals = (): Totals => ({
     sales: 0,
     offline: 0,
     scanned: 0,
+    printed: 0,
+    reprints: 0,
     digital: 0,
     storefrontShares: 0,
     receiptShares: 0,
     offlineRate: 0,
     scannerRate: 0,
+    printedRate: 0,
     digitalRate: 0,
 });
 
@@ -302,12 +312,14 @@ interface OperationsAdoptionPanelProps {
     receipts: Receipt[];
     storefrontShares: any[];
     receiptShares: any[];
+    receiptPrints?: any[];
 }
 
 export default function OperationsAdoptionPanel({
     receipts,
     storefrontShares,
     receiptShares,
+    receiptPrints = [],
 }: OperationsAdoptionPanelProps) {
     const [timeframe, setTimeframe] = React.useState<Timeframe>('30d');
     const [showTable, setShowTable] = React.useState(false);
@@ -358,11 +370,14 @@ export default function OperationsAdoptionPanel({
                 online: 0,
                 offline: 0,
                 scanned: 0,
+                printed: 0,
+                reprints: 0,
                 digital: 0,
                 storefrontShares: 0,
                 receiptShares: 0,
                 offlineRate: null,
                 scannerRate: null,
+                printedRate: null,
                 digitalRate: null,
             };
         });
@@ -392,18 +407,21 @@ export default function OperationsAdoptionPanel({
             if (!d) return;
             const isOffline = !!r.isOffline;
             const isScanned = !!r.wasScanned;
+            const isPrinted = r.receiptMethod === 'printed';
             const isDigital = r.receiptMethod === 'digital';
 
             if (d >= prevStart && d < prevEnd) {
                 prev.sales += 1;
                 if (isOffline) prev.offline += 1;
                 if (isScanned) prev.scanned += 1;
+                if (isPrinted) prev.printed += 1;
                 if (isDigital) prev.digital += 1;
             }
             if (d < firstStart) return;
             cur.sales += 1;
             if (isOffline) cur.offline += 1;
             if (isScanned) cur.scanned += 1;
+            if (isPrinted) cur.printed += 1;
             if (isDigital) cur.digital += 1;
 
             const b = findBucket(d);
@@ -412,10 +430,11 @@ export default function OperationsAdoptionPanel({
             if (isOffline) b.offline += 1;
             else b.online += 1;
             if (isScanned) b.scanned += 1;
+            if (isPrinted) b.printed += 1;
             if (isDigital) b.digital += 1;
         });
 
-        const countShares = (rows: any[], field: 'storefrontShares' | 'receiptShares') => {
+        const countEvents = (rows: any[], field: 'storefrontShares' | 'receiptShares' | 'reprints') => {
             (rows || []).forEach(s => {
                 const d = toDate(s?.timestamp);
                 if (!d) return;
@@ -426,30 +445,34 @@ export default function OperationsAdoptionPanel({
                 if (b) b[field] += 1;
             });
         };
-        countShares(storefrontShares, 'storefrontShares');
-        countShares(receiptShares, 'receiptShares');
+        countEvents(storefrontShares, 'storefrontShares');
+        countEvents(receiptShares, 'receiptShares');
+        countEvents(receiptPrints, 'reprints');
 
         // A bucket with no sales has no rate — leave it null so the chart breaks
         // the series rather than drawing a misleading 0%.
         list.forEach(b => {
             b.offlineRate = rate(b.offline, b.sales);
             b.scannerRate = rate(b.scanned, b.sales);
+            b.printedRate = rate(b.printed, b.sales);
             b.digitalRate = rate(b.digital, b.sales);
         });
 
         [cur, prev].forEach(t => {
             t.offlineRate = rate(t.offline, t.sales) ?? 0;
             t.scannerRate = rate(t.scanned, t.sales) ?? 0;
+            t.printedRate = rate(t.printed, t.sales) ?? 0;
             t.digitalRate = rate(t.digital, t.sales) ?? 0;
         });
 
-        // One unit across every spoke: events per 100 sales. The first three are
+        // One unit across every spoke: events per 100 sales. The first four are
         // rates by definition; the two sharing spokes are capped at 100 so a
         // heavily-shared, low-volume period cannot blow the web out of shape.
         const perHundred = (n: number, sales: number) => (sales > 0 ? Math.min(100, (n / sales) * 100) : 0);
         const spokes = [
             { axis: 'Offline sync', cur: cur.offlineRate, prev: prev.offlineRate },
             { axis: 'Scanner use', cur: cur.scannerRate, prev: prev.scannerRate },
+            { axis: 'Printed receipts', cur: cur.printedRate, prev: prev.printedRate },
             { axis: 'Digital receipts', cur: cur.digitalRate, prev: prev.digitalRate },
             {
                 axis: 'Storefront shares',
@@ -479,7 +502,7 @@ export default function OperationsAdoptionPanel({
             radarData: spokes,
             radarMax,
         };
-    }, [receipts, storefrontShares, receiptShares, timeframe]);
+    }, [receipts, storefrontShares, receiptShares, receiptPrints, timeframe]);
 
     const sparkOf = (pick: (b: Bucket) => number) => {
         const vals = buckets.map(pick);
@@ -490,12 +513,12 @@ export default function OperationsAdoptionPanel({
     const axisTick = { fontSize: 11, fill: 'hsl(var(--muted-foreground))' };
     const hoverBand = { fill: 'hsl(var(--foreground) / 0.05)' };
 
-    // One shared scale across the three adoption panels — small multiples are only
-    // comparable if their axes match, so the max is taken across all three.
+    // One shared scale across the four adoption panels — small multiples are only
+    // comparable if their axes match, so the max is taken across all four.
     const adoptionMax = niceCeil(
         Math.max(
             0,
-            ...buckets.flatMap(b => [b.offlineRate ?? 0, b.scannerRate ?? 0, b.digitalRate ?? 0])
+            ...buckets.flatMap(b => [b.offlineRate ?? 0, b.scannerRate ?? 0, b.printedRate ?? 0, b.digitalRate ?? 0])
         )
     );
     const adoptionTicks = [0, adoptionMax / 2, adoptionMax];
@@ -541,6 +564,15 @@ export default function OperationsAdoptionPanel({
             countLabel: `${current.scanned.toLocaleString()} of ${current.sales.toLocaleString()} sales`,
         },
         {
+            key: 'printedRate' as const,
+            title: 'Receipts printed',
+            blurb: 'Sales where checkout receipt printing was actually triggered.',
+            icon: Printer,
+            color: VIZ.s1,
+            value: current.printedRate,
+            countLabel: `${current.printed.toLocaleString()} of ${current.sales.toLocaleString()} sales${current.reprints > 0 ? ` (+${current.reprints.toLocaleString()} reprints)` : ''}`,
+        },
+        {
             key: 'digitalRate' as const,
             title: 'Digital receipts',
             blurb: 'Receipts delivered by email or WhatsApp.',
@@ -583,7 +615,7 @@ export default function OperationsAdoptionPanel({
             </CardHeader>
 
             <CardContent className="space-y-6">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
                     <KpiTile
                         label="Sales processed"
                         value={current.sales.toLocaleString()}
@@ -592,6 +624,21 @@ export default function OperationsAdoptionPanel({
                         spark={sparkOf(b => b.sales)}
                         color={VIZ.s1}
                         delta={<Delta current={current.sales} previous={previous.sales} periodLabel={periodLabel} />}
+                    />
+                    <KpiTile
+                        label="Receipts printed"
+                        value={(current.printed + current.reprints).toLocaleString()}
+                        icon={Printer}
+                        hint={`${current.printed.toLocaleString()} checkout (${current.printedRate.toFixed(1)}%)${current.reprints > 0 ? ` + ${current.reprints.toLocaleString()} reprints` : ''}`}
+                        spark={sparkOf(b => b.printed + b.reprints)}
+                        color={VIZ.s1}
+                        delta={
+                            <Delta
+                                current={current.printed + current.reprints}
+                                previous={previous.printed + previous.reprints}
+                                periodLabel={periodLabel}
+                            />
+                        }
                     />
                     <KpiTile
                         label="Offline sync rate"
@@ -686,6 +733,8 @@ export default function OperationsAdoptionPanel({
                                     <TableHead className="text-right text-xs">Offline %</TableHead>
                                     <TableHead className="text-right text-xs">Scanned</TableHead>
                                     <TableHead className="text-right text-xs">Scanner %</TableHead>
+                                    <TableHead className="text-right text-xs">Printed</TableHead>
+                                    <TableHead className="text-right text-xs">Print %</TableHead>
                                     <TableHead className="text-right text-xs">Digital</TableHead>
                                     <TableHead className="text-right text-xs">Digital %</TableHead>
                                     <TableHead className="text-right text-xs">Store shares</TableHead>
@@ -706,6 +755,12 @@ export default function OperationsAdoptionPanel({
                                         <TableCell className="text-right text-xs tabular-nums">
                                             {b.scannerRate === null ? '—' : `${b.scannerRate.toFixed(1)}%`}
                                         </TableCell>
+                                        <TableCell className="text-right text-xs tabular-nums">
+                                            {b.printed + b.reprints}
+                                        </TableCell>
+                                        <TableCell className="text-right text-xs tabular-nums">
+                                            {b.printedRate === null ? '—' : `${b.printedRate.toFixed(1)}%`}
+                                        </TableCell>
                                         <TableCell className="text-right text-xs tabular-nums">{b.digital}</TableCell>
                                         <TableCell className="text-right text-xs tabular-nums">
                                             {b.digitalRate === null ? '—' : `${b.digitalRate.toFixed(1)}%`}
@@ -716,7 +771,7 @@ export default function OperationsAdoptionPanel({
                                 ))}
                                 {buckets.length === 0 && (
                                     <TableRow>
-                                        <TableCell colSpan={11} className="py-8 text-center text-xs text-muted-foreground">
+                                        <TableCell colSpan={13} className="py-8 text-center text-xs text-muted-foreground">
                                             No activity in this period.
                                         </TableCell>
                                     </TableRow>
@@ -804,10 +859,10 @@ export default function OperationsAdoptionPanel({
 
                         {/* Small multiples — one adoption rate each, so no second y-axis is ever needed. */}
                         <p className="text-xs text-muted-foreground">
-                            All three panels share one 0–{Number(adoptionMax.toFixed(1))}% axis, so their heights are
+                            All four panels share one 0–{Number(adoptionMax.toFixed(1))}% axis, so their heights are
                             directly comparable. The axis is zoomed to fit the data rather than fixed at 100%.
                         </p>
-                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                             {adoptionSeries.map(series => {
                                 const values = buckets
                                     .map(b => b[series.key])

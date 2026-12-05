@@ -178,7 +178,7 @@ async function scanMailboxViaImap(
       servername: creds.host,
       rejectUnauthorized: true,
     });
-    socket.setTimeout(18000);
+    socket.setTimeout(12000);
 
     socket.on('timeout', () => finish({ ok: false, checked: 0, replies, bouncedAddresses, error: 'IMAP connection timed out.' }));
     socket.on('error', (err) => finish({ ok: false, checked: 0, replies, bouncedAddresses, error: err.message }));
@@ -389,14 +389,21 @@ export async function syncImapReplies(
   const errors: string[] = [];
   const nowIso = new Date().toISOString();
 
-  for (const sender of senders) {
-    const imapHost = deriveImapHost(sender.host, sender.email);
-    const scan = await scanMailboxViaImap(
-      { host: imapHost, port: 993, user: sender.email, pass: sender.pass! },
-      knownRecipients,
-      options.days ?? 14,
-      options.maxMessages ?? 120,
-    );
+  // Scan all sender inboxes in parallel so 3 inboxes complete in ~5-12s instead of ~50s sequentially
+  const scans = await Promise.all(
+    senders.map(async (sender) => {
+      const imapHost = deriveImapHost(sender.host, sender.email);
+      const scan = await scanMailboxViaImap(
+        { host: imapHost, port: 993, user: sender.email, pass: sender.pass! },
+        knownRecipients,
+        options.days ?? 14,
+        options.maxMessages ?? 120,
+      );
+      return { sender, scan };
+    }),
+  );
+
+  for (const { sender, scan } of scans) {
 
     if (!scan.ok) {
       errors.push(`${sender.email}: ${scan.error}`);
@@ -405,14 +412,17 @@ export async function syncImapReplies(
 
     totalChecked += scan.checked;
 
-    // A) Process Hard Bounces + Auto-Pause Guard
+    // A) Process Hard Bounces + Auto-Pause Guard (ONLY trigger guard when a NEW bounce is recorded!)
     for (const bouncedAddr of scan.bouncedAddresses) {
       if (!bouncedEmails.includes(bouncedAddr)) bouncedEmails.push(bouncedAddr);
       if (adminFirestore) {
         const matchingSent = sentDocs.filter(
           ({ data }) => String(data.leadEmail || data.to || '').toLowerCase().trim() === bouncedAddr && !data.bounced,
         );
+        if (matchingSent.length === 0) continue;
+
         for (const doc of matchingSent) {
+          doc.data.bounced = true;
           await doc.ref
             .set(
               {

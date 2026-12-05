@@ -23,6 +23,7 @@ import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
 import { exportDocumentToPdf } from "@/lib/document-pdf";
 import { safeToDate } from "@/lib/utils";
+import { trackFeature } from "@/lib/product-telemetry";
 import Link from 'next/link';
 import NProgress from 'nprogress';
 
@@ -102,6 +103,20 @@ function ReceiptContent() {
   const isInvoice = false;
 
   const handlePrint = () => {
+    trackFeature('pos_receipt_reprinted');
+    if (firestore && receipt && user) {
+      addDoc(collection(firestore, 'receipt_prints'), {
+        receiptId: receipt.id,
+        receiptNumber: receipt.receiptNumber || `rec-${receipt.id.substring(0, 8)}`,
+        businessId: receipt.businessId,
+        businessName: business?.name || 'Unknown',
+        userId: user.uid,
+        source: 'reprint',
+        totalAmount: receipt.total || 0,
+        customerName: receipt.customer?.name || 'Walk-in',
+        timestamp: serverTimestamp(),
+      }).catch(() => {});
+    }
     window.print();
   };
 

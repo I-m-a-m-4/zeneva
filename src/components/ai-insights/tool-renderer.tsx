@@ -1210,7 +1210,19 @@ export function ProductDetailCard({ result }: { result: any }) {
   if (product.sku) facts.push(['SKU', product.sku]);
   if (product.category) facts.push(['Category', product.category]);
   facts.push(['Price', fmtMoney(product.price, result.currency)]);
+  if (product.wholesalePrice != null) facts.push(['Wholesale', fmtMoney(product.wholesalePrice, result.currency)]);
   if (product.costPrice != null) facts.push(['Cost', fmtMoney(product.costPrice, result.currency)]);
+  if (Array.isArray(product.uomConversions) && product.uomConversions.length > 0) {
+    const unitSummary = product.uomConversions
+      .map((u: any) => {
+        const parts = [`${u.unitName} (${u.multiplier})`];
+        if (u.price != null) parts.push(fmtMoney(u.price, result.currency));
+        if (u.wholesalePrice != null) parts.push(`WS ${fmtMoney(u.wholesalePrice, result.currency)}`);
+        return parts.join(' · ');
+      })
+      .join(', ');
+    facts.push(['Packs (UoM)', unitSummary]);
+  }
   if (result.velocity?.margin != null) facts.push(['Margin', `${result.velocity.margin}%`]);
   if (!isService) facts.push(['In stock', `${stock}${product.baseUnit ? ` ${product.baseUnit}` : ''}`]);
   if (result.velocity?.unitsSoldLast30Days != null) {

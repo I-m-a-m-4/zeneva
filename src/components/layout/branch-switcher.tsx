@@ -12,6 +12,7 @@ import { useSidebar } from '@/components/ui/sidebar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useRouter } from 'next/navigation';
 import { FeatureGateUpgradeCard } from '@/components/shared/feature-gate';
+import { canManageBranches, hasMultiBranchAccess } from '@/lib/branches';
 import { getCountryFromIP } from '@/lib/utils';
 
 interface BranchSwitcherProps {
@@ -20,7 +21,7 @@ interface BranchSwitcherProps {
 }
 
 export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitcherProps) {
-  const { activeBranchId, setActiveBranchId, branches, isLoadingBranches } = useBranch();
+  const { activeBranchId, setActiveBranchId, branches, isLoadingBranches, canSwitchBranches } = useBranch();
   const { currentUserProfile, business } = usePOS();
   const { state } = useSidebar();
   const router = useRouter();
@@ -40,10 +41,8 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
     }
   }, [showProModal]);
 
-  const isOwner = currentUserProfile && (
-    currentUserProfile.role === 'owner' ||
-    business?.ownerId === currentUserProfile.id
-  );
+  const canSwitch = canManageBranches(currentUserProfile, business) && canSwitchBranches;
+  const hasBranchAccess = hasMultiBranchAccess(business);
 
   const [isMounted, setIsMounted] = React.useState(false);
 
@@ -96,7 +95,7 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
     const btn = (
       <Button 
         variant={variant === 'header' ? 'ghost' : 'outline'} 
-        disabled={!isOwner} 
+        disabled={!canSwitch} 
         className={btnClass}
       >
         {renderButtonContent(iconClass, textClass)}
@@ -124,7 +123,7 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
           <DropdownMenuSeparator />
           <DropdownMenuItem 
             onClick={(e) => {
-              if (business?.plan === 'starter' || !business?.plan) {
+              if (!hasBranchAccess) {
                 e.preventDefault();
                 setShowProModal(true);
               } else {
@@ -137,7 +136,7 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
               <Plus className="w-4 h-4" />
               Create branch
             </div>
-            {(!business?.plan || business?.plan === 'starter') && (
+            {!hasBranchAccess && (
               <div className="flex items-center gap-1 bg-muted text-muted-foreground text-[9px] uppercase px-1.5 py-0.5 rounded-sm font-bold">
                 <Lock className="w-2.5 h-2.5" />
                 Pro

@@ -25,7 +25,7 @@ export interface SafeSenderInbox extends Omit<SenderInbox, 'pass'> {
 
 const SENDERS_COLLECTION = 'admin_autogtm_senders';
 const BOUNCE_PAUSE_THRESHOLD_PCT = 5.0;
-const BOUNCE_MIN_SAMPLE = 12;
+const BOUNCE_MIN_SAMPLE = 20;
 const MAX_DAILY_HARD_BOUNCES = 3;
 
 function todayKey(): string {
@@ -290,9 +290,9 @@ export async function recordSenderBounceAndGuard(senderEmail: string): Promise<{
   if (!sender) return { autoPaused: false, bounceRate: 0 };
 
   const sent = Math.max(1, sender.sentToday);
-  // Note: IMAP bounce sync already marks bounced:true in admin_outreach_emails BEFORE calling this guard,
-  // so do NOT add +1 on top of sender.bouncesToday (that double-counted 1 bounce as 2!).
-  const bounces = Math.max(1, sender.bouncesToday);
+  // Only count TODAY's actual bounces (never fabricate 1 bounce from an old historical DSN!)
+  const bounces = sender.bouncesToday;
+  if (bounces <= 0) return { autoPaused: false, bounceRate: 0 };
   const bounceRate = Math.round((bounces / sent) * 1000) / 10;
 
   if (bounces >= MAX_DAILY_HARD_BOUNCES || (sent >= BOUNCE_MIN_SAMPLE && bounceRate > BOUNCE_PAUSE_THRESHOLD_PCT)) {
@@ -301,6 +301,7 @@ export async function recordSenderBounceAndGuard(senderEmail: string): Promise<{
         email: sender.email,
         active: false,
         isEnvDefault: Boolean(sender.isEnvDefault),
+        autoPausedDate: todayKey(),
         pausedReason: `Auto-paused: ${bounces} hard bounces (${bounceRate}%) triggered strict reputation guard`,
         updatedAt: new Date().toISOString(),
       },

@@ -348,7 +348,7 @@ export interface OnlineOrder {
 
 export interface QueuedAction {
     id: string;
-    type: 'complete-sale' | 'update-product' | 'adjust-stock' | 'add-customer' | 'update-customer' | 'delete-customer' | 'bulk-update-products' | 'add-product' | 'delete-product' | 'update-settings' | 'add-audit-log' | 'delete-receipt' | 'add-inventory-transaction';
+    type: 'complete-sale' | 'update-product' | 'adjust-stock' | 'add-customer' | 'update-customer' | 'delete-customer' | 'bulk-update-products' | 'bulk-add-products' | 'add-product' | 'delete-product' | 'update-settings' | 'add-audit-log' | 'delete-receipt' | 'add-inventory-transaction';
     description: string;
     payload: any;
     timestamp: number;

@@ -72,10 +72,13 @@ export function purgeBloatedLocalStorage(): boolean {
       const key = localStorage.key(i);
       if (!key) continue;
 
-      // Preserve active auth keys unless explicitly corrupted
+      // Preserve active auth keys and branch lock/selection keys unless explicitly corrupted
       if (
         key.startsWith('firebase:authUser:') ||
         key === 'zeneva_active_branch' ||
+        key.startsWith('zeneva_active_branch_') ||
+        key.startsWith('zeneva_user_branch_id_') ||
+        key.startsWith('zeneva_user_role_') ||
         key === 'zeneva_locale' ||
         key === 'pos_cache_owner_business_id' ||
         key === 'pos_queued_actions'
@@ -107,7 +110,14 @@ export function purgeBloatedLocalStorage(): boolean {
       const preserved: Record<string, string> = {};
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && (key.startsWith('firebase:authUser:') || key === 'pos_queued_actions')) {
+        if (
+          key &&
+          (key.startsWith('firebase:authUser:') ||
+            key === 'pos_queued_actions' ||
+            key.startsWith('zeneva_active_branch_') ||
+            key.startsWith('zeneva_user_branch_id_') ||
+            key.startsWith('zeneva_user_role_'))
+        ) {
           const val = localStorage.getItem(key);
           if (val) preserved[key] = val;
         }

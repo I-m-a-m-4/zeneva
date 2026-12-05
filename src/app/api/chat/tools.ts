@@ -313,6 +313,24 @@ function similarity(query: string, target: string): number {
 
 /** Trim a product doc to what the UI card and the model actually need. */
 function slimProduct(p: any) {
+  const wholesale =
+    typeof p.wholesalePrice === 'number' && Number.isFinite(p.wholesalePrice) && p.wholesalePrice > 0
+      ? p.wholesalePrice
+      : undefined;
+  const uoms = Array.isArray(p.uomConversions) && p.uomConversions.length > 0
+    ? p.uomConversions
+        .filter((u: any) => u && typeof u.unitName === 'string' && u.unitName.trim())
+        .map((u: any) => ({
+          unitName: String(u.unitName).trim(),
+          multiplier: Number(u.multiplier) || 1,
+          ...(typeof u.price === 'number' && Number.isFinite(u.price) && u.price > 0 ? { price: u.price } : {}),
+          ...(typeof u.wholesalePrice === 'number' && Number.isFinite(u.wholesalePrice) && u.wholesalePrice > 0
+            ? { wholesalePrice: u.wholesalePrice }
+            : {}),
+          ...(typeof u.barcode === 'string' && u.barcode.trim() ? { barcode: u.barcode.trim() } : {}),
+        }))
+    : undefined;
+
   return {
     id: p.id,
     name: p.name ?? 'Unnamed',
@@ -320,11 +338,13 @@ function slimProduct(p: any) {
     category: p.category ?? null,
     categoryType: p.categoryType ?? 'product',
     price: p.price ?? 0,
+    ...(wholesale !== undefined ? { wholesalePrice: wholesale } : {}),
     costPrice: p.costPrice ?? null,
     stock: p.stock ?? 0,
     lowStockThreshold: p.lowStockThreshold ?? 5,
     imageUrl: p.imageUrl ?? null,
     baseUnit: p.baseUnit ?? null,
+    ...(uoms && uoms.length > 0 ? { uomConversions: uoms } : {}),
     expiryDate: p.expiryDate ? new Date(toMillis(p.expiryDate)).toISOString() : null,
   };
 }
@@ -394,27 +414,41 @@ type Ctx = {
  */
 const APP_ROUTES = new Set([
   '/dashboard', '/reports', '/inventory', '/inventory/add', '/inventory/debts',
-  '/inventory/details', '/inventory/troubleshoot', '/customers', '/customers/details',
-  '/receipts', '/invoices', '/audit-log', '/settings', '/settings/branches',
-  '/users', '/online-orders', '/product-items', '/achievements', '/billing',
-  '/notifications', '/terminal-alerts', '/support', '/storefront',
-  '/sales/pos/select-products', '/sales/pos/customer', '/sales/pos/payment', '/sales/pos/review',
-  '/ai-insights', '/ai-insights/use-cases',
+  '/inventory/details', '/inventory/stock-take', '/inventory/suppliers',
+  '/inventory/suppliers/orders', '/inventory/troubleshoot', '/customers',
+  '/customers/details', '/receipts', '/invoices', '/expenses', '/purchases',
+  '/audit-log', '/settings', '/settings/branches', '/users', '/online-orders',
+  '/product-items', '/achievements', '/billing', '/notifications',
+  '/terminal-alerts', '/support', '/storefront', '/referrals', '/cameras',
+  '/vision', '/sales/pos/select-products', '/sales/pos/customer',
+  '/sales/pos/payment', '/sales/pos/review', '/ai-insights',
+  '/ai-insights/use-cases',
 ]);
 
 /** One-line context shown under the link card, keyed by the same paths. */
 const ROUTE_HINTS: Record<string, string> = {
-  '/inventory': 'Bulk import, add products, adjust stock — the Import button is at the top of this page.',
-  '/inventory/add': 'Add one product with full detail.',
+  '/inventory': 'Smart Import (7 sources), Deleted Products archive, Auto Reorder PO, and stock controls.',
+  '/inventory/add': 'Add one product with Base Unit, Units of Measure (UoM/grouped pricing), wholesale price, serials, and Auto-Fill Details.',
+  '/inventory/details': 'Edit a product, set grouped/pack UoM & wholesale prices, or inspect Stock History.',
   '/inventory/debts': 'Unpaid supplier balances.',
+  '/inventory/stock-take': 'Visual Stock Take — snap a photo of your shelves to count and reconcile stock.',
+  '/inventory/suppliers': 'Manage wholesale suppliers and distributor contacts.',
+  '/inventory/suppliers/orders': 'Supplier purchase orders and incoming restock deliveries.',
   '/inventory/troubleshoot': 'Data health checks for inventory records.',
-  '/reports': 'Sales, inventory and customer reports.',
-  '/receipts': 'Every past sale.',
-  '/invoices': 'Outstanding and paid invoices.',
-  '/customers': 'Customer directory and loyalty.',
-  '/settings/branches': 'Manage branches and locations.',
-  '/audit-log': 'Every change made to your data, by whom and when.',
-  '/sales/pos/select-products': 'Start a new sale.',
+  '/reports': 'Sales, inventory, Profit & Loss (4 financial tiers), and Retail vs. Wholesale analytics.',
+  '/receipts': 'Every past sale, split tender details, Sales Smart Import, returns/voids, and manual receipt reprints.',
+  '/invoices': 'Outstanding and paid B2B invoices and pro-forma quotations.',
+  '/expenses': 'Operating expenses, profit reinvestments/drawings, and supplier purchases.',
+  '/purchases': 'Supplier purchase orders and stock restock logs.',
+  '/customers': 'Customer directory, loyalty points, debt book, and Customer Smart Import.',
+  '/settings': 'Store profile, Wholesale Pricing Mode toggle (Appearance & Personalization tabs), printers, Business Rating, and Zeneva Terminal.',
+  '/settings/branches': 'Manage multi-branch locations, copy catalogs, and inspect per-branch stats.',
+  '/audit-log': 'Every change, void, backdated sale, reprint, and loss-prevention finding.',
+  '/terminal-alerts': 'Live bank transfer alerts and Paystack DVA chimes from Zeneva Terminal.',
+  '/users': 'Invite staff, assign roles/export access, and map staff to branches.',
+  '/storefront': 'Configure your public e-commerce storefront and WhatsApp order routing.',
+  '/online-orders': 'Track incoming orders placed on your online storefront.',
+  '/sales/pos/select-products': 'Start a new sale, switch Retail/Wholesale mode, or pick Base/Pack/Carton UoM.',
 };
 
 /**
@@ -428,48 +462,164 @@ const ROUTE_HINTS: Record<string, string> = {
  * answer, because the owner goes looking for a button that isn't there.
  */
 const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[]; href?: string; hrefLabel?: string; tips?: string[] }> = {
-  bulkImport: {
-    title: 'Bulk import products from a spreadsheet',
-    intro: 'Import lives on the Inventory page as a dialog, not a page of its own.',
+  groupedPricing: {
+    title: 'Set up grouped, pack, or carton prices (Units of Measure)',
+    intro: 'In Zeneva, grouped / multi-unit pricing (selling by Sachet, Piece, Pack of 12, Carton, or Box) lives under Inventory Configuration → Units of Measure (UoM) on each product.',
     steps: [
-      'Open Inventory and tap the Import button at the top of the page.',
-      'Save your spreadsheet as CSV — up to 10MB. Excel files must be exported to CSV first.',
-      'Make sure it has at least a Name column and a Price column. Without both, the import is refused.',
-      'Upload the file. Every row is previewed with what was matched before anything is saved.',
-      'Check the preview, then confirm to import.',
+      'Open Inventory and tap Add Product (or open an existing product to edit it).',
+      'Scroll to Inventory Configuration → Units of Measure (UoM).',
+      'Set Base Unit to the smallest individual unit you stock (e.g. Piece, Sachet, Bottle). All stock is tracked in base units.',
+      'Tap Add UoM, enter Unit Name (e.g. Pack of 12, Carton, Box) and Contains (multiplier) (how many base units are inside 1 pack/carton).',
+      'Enter an explicit retail Price (Opt.) for that pack/group — or leave it blank to auto-multiply Base Price × Multiplier. Optionally scan a Pack Barcode (Opt.) so scanning the carton adds the pack straight to cart.',
+      'Save. At the POS, cashiers can tap the unit pills (Piece vs. Pack vs. Carton) on the item card and Zeneva prices it automatically and deducts exact base units.',
     ],
     tips: [
-      'Column names are matched loosely, so a WooCommerce or Shopify export usually works as-is: Regular Price, Qty, Image Src and Product Name are all understood.',
-      'Optional columns worth including: SKU, Category, Cost Price, Stock, Description and Image URL. Cost Price is what makes margin reporting work later.',
-      'Products already in your inventory are matched rather than duplicated.',
+      'If you also want different Retail vs. Wholesale prices per pack, turn on Wholesale Pricing Mode in Settings → Appearance (or Personalization).',
+      'Smart Importer also understands pack/UoM and Wholesale Price columns when bulk importing from Excel or CSV.',
+    ],
+    href: '/inventory/add',
+    hrefLabel: 'Open Add Product',
+  },
+  wholesalePricing: {
+    title: 'Enable Wholesale Pricing Mode & Retail/Wholesale tiers',
+    intro: 'Wholesale Mode unlocks dedicated wholesale prices per base unit and per UoM pack, a 1-click Retail/Wholesale POS switcher, and Retail vs. Wholesale analytics in Reports.',
+    steps: [
+      'Open Settings → Appearance (instant toggle) or Settings → Personalization and switch on Wholesale Pricing Mode.',
+      'Open any product in Inventory (or Add Product) and fill in Wholesale Price (Opt.) — plus optional wholesale prices inside each UoM Pack/Carton row. Items left blank automatically fall back to retail price.',
+      'On the POS Select Products screen, use the Retail / Wholesale toggle at the top to switch the whole cart between retail and wholesale rates in one click.',
+      'Open Reports to inspect the Retail vs. Wholesale analytics card for margin tradeoffs, pack share, top wholesale buyers, and cashier wholesale activity.',
+    ],
+    tips: [
+      'Units of Measure (Pack, Box, Carton) stay available even if Wholesale Pricing Mode is switched off.',
+      'Ask me about any product and I will show its retail price, wholesale price, and UoM pack pricing if configured.',
+    ],
+    href: '/settings',
+    hrefLabel: 'Open Settings',
+  },
+  bulkImport: {
+    title: 'Bulk import Inventory, Customers, or Sales (Smart Importer)',
+    intro: 'Smart Importer lives right behind the Import button on Inventory, Customers, and Receipts — no fixed CSV template required.',
+    steps: [
+      'Open Inventory (for products), Customers (for clients), or Receipts (for past sales) and tap Import at the top.',
+      'Pick any of the 7 sources: Excel (.xlsx/.xls) or CSV, Paste data (Excel, Sheets, or WhatsApp), Photo of your stock/sheet, Supplier invoice/waybill, Just describe it in plain text, Another program (desktop migration), or Scan barcodes.',
+      'Review the auto-matched column mapping (Name, Retail Price, Wholesale Price, Cost Price, Stock, SKU/Barcode, Category, Base Unit, etc.) and adjust anything needed.',
+      'Check the preview — existing products are matched instead of duplicated — then confirm to import.',
+    ],
+    tips: [
+      'Excel (.xlsx/.xls) files work directly without converting to CSV first.',
+      'Exports from WooCommerce, Shopify, QuickBooks, Sage, Tally, or handwritten sheets are mapped automatically.',
     ],
     href: '/inventory',
     hrefLabel: 'Open Inventory',
+  },
+  shadowMigration: {
+    title: 'Migrate from an old desktop POS (Shadow Migration)',
+    intro: 'On the Zeneva Desktop app, Shadow Migration captures products, customers, and sales directly from your legacy POS screens without hunting for CSV exports.',
+    steps: [
+      'Open Inventory and tap Import, then choose "Another program" (desktop screen capture) or open the Shadow Migration inbox in the desktop title bar.',
+      'Keep your old POS software open as you browse your catalog, customer list, or sales tables.',
+      'Review the staged candidates in the Shadow Inbox dialog — duplicates already in Zeneva are flagged automatically.',
+      'Select the clean rows and approve import to bring them straight into Zeneva.',
+    ],
+    href: '/inventory',
+    hrefLabel: 'Open Inventory',
+  },
+  splitPayment: {
+    title: 'Split Tender payments & Backdated sales',
+    intro: 'Cashiers can combine multiple payment methods on one receipt, and admins/owners can backdate missed sales safely.',
+    steps: [
+      'On the POS, pick products (and UoM unit/Retail or Wholesale tier) and attach a customer if needed.',
+      'On the Payment step, pick Cash, POS Card, Bank Transfer, Invoice — or choose Split Payment to enter exact Cash + Transfer + Card amounts.',
+      'To record a missed sale from an earlier day, admins/owners can enable Backdate Sale (Admin/Owner Only) and pick the past date (this is flagged in the Audit Log).',
+      'On Review, verify the split breakdown and tap Complete Sale.',
+    ],
+    href: '/sales/pos/select-products',
+    hrefLabel: 'Open POS',
+  },
+  reprintReceipt: {
+    title: 'Print, reprint, or share a receipt',
+    intro: 'Receipts can be auto-printed on 58mm/80mm thermal printers, downloaded as PDF, shared to WhatsApp, or manually reprinted later.',
+    steps: [
+      'Right after a sale, tap Print Receipt (or configure Auto-Print in Settings → System / Printers).',
+      'To reprint an older receipt, open Receipts and search by receipt number, customer, payment method, or amount.',
+      'Open the receipt details view and tap Print / Reprint (or Share via WhatsApp / PDF).',
+    ],
+    tips: ['Every manual reprint is logged for store accountability and receipt print analytics.'],
+    href: '/receipts',
+    hrefLabel: 'Open Receipts',
+  },
+  deletedArchive: {
+    title: 'Find Archived or restore Deleted Products',
+    intro: 'Discontinued items can be archived out of daily POS view, and deleted products keep recovery snapshots in the Deleted Products dialog.',
+    steps: [
+      'Open Inventory.',
+      'To view discontinued items, tap Filter and switch from Active Products Only to Discontinued / Archived (or All Items).',
+      'To audit or restore deleted products, open Filter → Deleted Products (Archive)... OR tap Tools → Deleted Products at the top of Inventory.',
+      'Pick any deleted snapshot to review who deleted it, its last stock/price, or restore it.',
+    ],
+    href: '/inventory',
+    hrefLabel: 'Open Inventory',
+  },
+  visualStockTake: {
+    title: 'Run a Visual Stock Take with your camera',
+    intro: 'Use Visual Stock Take to count physical shelves by photo and reconcile discrepancies in one tap.',
+    steps: [
+      'Open Inventory → Tools → Visual Stock Take (or go directly to Visual Stock Take).',
+      'Take a photo of your shelf or carton with your camera (or upload an image).',
+      'Zeneva’s proprietary visual AI model detects and counts items on the shelf and compares them to your live stock records.',
+      'Review any variance and apply the reconciliation adjustment.',
+    ],
+    tips: ['Note: Search Web for Image & Auto-Fill Details inside Add/Edit Product are for fetching packaging photos and specs, not counting shelf stock.'],
+    href: '/inventory/stock-take',
+    hrefLabel: 'Open Visual Stock Take',
+  },
+  zenevaTerminal: {
+    title: 'Set up Zeneva Terminal automated bank transfer alerts',
+    intro: 'Zeneva Terminal gives your store a permanent Paystack static transfer account that chimes and verifies customer transfers automatically at POS checkout.',
+    steps: [
+      'First add and save your Business Phone Number (+234...) in Settings → General → Business Profile.',
+      'Open Settings → Financials and click Activate Zeneva Terminal to provision your Dedicated Virtual Account.',
+      'At POS checkout, choose Bank Transfer to show the store account details — Zeneva verifies incoming transfers and chimes automatically.',
+      'Monitor all incoming transfer confirmations anytime on the Terminal Alerts page.',
+    ],
+    href: '/terminal-alerts',
+    hrefLabel: 'Open Terminal Alerts',
+  },
+  serialNumbers: {
+    title: 'Track IMEI & Serial Numbers on products and sales',
+    intro: 'Devices and electronics support per-unit serial/IMEI tracking from inventory intake right onto the receipt.',
+    steps: [
+      'Open Inventory → Add Product (or edit a product) in a serial-enabled category.',
+      'Scroll to Electronics IMEI & Serial Numbers and enter each IMEI or serial number (one per line or comma-separated).',
+      'Save the product. At POS checkout, the cashier scans or picks the exact IMEI/serial being sold, and it prints directly on the customer receipt.',
+    ],
+    href: '/inventory/add',
+    hrefLabel: 'Add Serialized Product',
   },
   recordSale: {
     title: 'Record a sale on the POS',
     intro: 'Four steps, and you can leave at any point without losing the basket.',
     steps: [
-      'Open the POS and pick your products — scan a barcode or search by name.',
-      'Attach a customer, or continue as a walk-in.',
-      'Take payment: cash, transfer, card, or split across several methods.',
-      'Review and confirm. Stock comes down and the receipt is issued at that point, not before.',
+      'Open the POS and pick your products — scan a barcode (including UoM pack barcodes), pick Retail or Wholesale mode, select Base Unit vs. Pack/Carton, or search by name.',
+      'Attach a customer (for loyalty points, debt tracking, or wholesale history), or continue as a walk-in.',
+      'Take payment: Cash, Card, Bank Transfer (with Zeneva Terminal auto-check), Invoice (Pay Later), or Split Payment — plus optional Admin/Owner Backdate Sale.',
+      'Review and confirm. Stock deducts in exact base units and the receipt is ready to print or send on WhatsApp.',
     ],
     tips: [
       'A sale can be held and resumed later if a customer steps away.',
-      'Selling offline is fine — it queues and syncs when you reconnect.',
+      'Selling offline is fine — it writes locally and syncs automatically when you reconnect.',
     ],
     href: '/sales/pos/select-products',
     hrefLabel: 'Start a sale',
   },
   addProduct: {
-    title: 'Add a single product',
-    intro: 'For one item at a time. Use bulk import for a whole catalogue.',
+    title: 'Add a single product (with Auto-Fill & UoM)',
+    intro: 'For one item at a time. Use Smart Import for a whole catalogue.',
     steps: [
       'Open Inventory and tap Add Product.',
-      'Fill in the name and selling price — everything else is optional.',
-      'Set the cost price if you know it, so margin and profit figures work.',
-      'Set a low stock threshold so you get warned before you run out.',
+      'Type the product name or scan its barcode, then optionally tap Auto-Fill Details to pull brand, specs, base unit, suggested pack UoM, and image automatically.',
+      'Set Base Unit (e.g. Piece, Sachet) and optionally add Units of Measure (Pack, Carton) under Inventory Configuration for grouped/pack pricing.',
+      'Fill in Retail Price (and optional Wholesale Price if Wholesale Mode is on), Cost Price, Stock, Low Stock Threshold, and optional Expiry or IMEI/Serial numbers.',
       'Save.',
     ],
     href: '/inventory/add',
@@ -481,7 +631,7 @@ const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[];
     steps: [
       'Open Inventory and pick the product.',
       'Set its low stock threshold to the count where you want to be warned.',
-      'Save. It appears in low-stock alerts as soon as it drops to that number.',
+      'Save. It appears in low-stock alerts and Auto Reorder PO as soon as it drops to that number.',
     ],
     tips: ['Ask me "what should I restock?" and I can suggest thresholds from how fast each item actually sells.'],
     href: '/inventory',
@@ -491,10 +641,10 @@ const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[];
     title: 'Add a branch',
     intro: 'Each branch keeps its own stock counts and its own sales figures.',
     steps: [
-      'Open Settings, then Branches.',
-      'Add the branch with its name and location.',
+      'Open Settings → Organization / Branches (or /settings/branches).',
+      'Add the branch with its name, location, and optional catalog copy from primary branch.',
       'Assign staff to it from the Users page.',
-      'Switch branches from the selector in the header.',
+      'Switch active branches anytime from the selector in the header.',
     ],
     href: '/settings/branches',
     hrefLabel: 'Manage branches',
@@ -504,19 +654,18 @@ const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[];
     intro: 'Refunds start from the original receipt, so stock goes back correctly.',
     steps: [
       'Open Receipts and find the sale.',
-      'Open it and choose the refund or return option.',
-      'Pick which items are coming back and how much is being refunded.',
-      'Confirm. Stock is returned and the refund is written to the audit log.',
+      'Open it and choose the refund, return, or void option (Admin PIN required if void approval is enabled in Settings → Personalization).',
+      'Pick which items are coming back and confirm. Stock is returned and the action is written to the audit log.',
     ],
     href: '/receipts',
     hrefLabel: 'Open Receipts',
   },
   addStaff: {
     title: 'Add a staff member',
-    intro: 'Staff get their own login, and their role decides what they can reach.',
+    intro: 'Staff get their own login, and their role/permissions decide what they can reach.',
     steps: [
       'Open the Users page and invite the staff member.',
-      'Choose their role — this controls what they can see and change.',
+      'Choose their role and permissions (including voiding sales or exporting data).',
       'Assign them to a branch if you run more than one.',
       'They set their own password on first sign-in.',
     ],
@@ -531,7 +680,7 @@ const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[];
       'Open Invoices and create a new one.',
       'Pick the customer and add the items.',
       'Set the due date.',
-      'Save and send it. It shows as outstanding until you mark it paid.',
+      'Save and send it as PDF or WhatsApp. It shows as outstanding until you record payment.',
     ],
     tips: ['Ask me "who owes me money?" for everything outstanding, oldest first.'],
     href: '/invoices',
@@ -541,20 +690,20 @@ const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[];
     title: 'Do a stock count',
     intro: 'Bringing the system in line with what is physically on the shelf.',
     steps: [
-      'Count what you actually have, category by category.',
+      'Count what you actually have — manually category by category, or with Visual Stock Take (/inventory/stock-take) using your camera.',
       'Ask me for the current count of anything as you go.',
       'Where they differ, tell me the real number and I will draw up an adjustment for you to approve.',
       'Approving it corrects the count and records why in the audit log.',
     ],
     tips: ['I never change stock myself — you approve every adjustment, and it is re-checked against live data at that moment.'],
-    href: '/inventory',
-    hrefLabel: 'Open Inventory',
+    href: '/inventory/stock-take',
+    hrefLabel: 'Open Visual Stock Take',
   },
   loyalty: {
     title: 'Run customer loyalty',
     intro: 'Points accrue on sales and can be redeemed against future ones.',
     steps: [
-      'Turn loyalty on in Settings and set what a point is worth.',
+      'Turn loyalty on in Settings → Storefront & Loyalty and set what a point is worth.',
       'Attach a customer to sales at the POS so their points accrue.',
       'Points build automatically as they spend.',
       'Redeem them at payment time on a later sale.',
@@ -1623,12 +1772,15 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
      */
     explainHowTo: tool({
       description:
-        "Step-by-step walkthrough for an app task (bulkImport, recordSale, addProduct, refund, addStaff). Returns a card with steps and page link.",
+        "Step-by-step walkthrough for an app task (groupedPricing, wholesalePricing, bulkImport, shadowMigration, splitPayment, reprintReceipt, deletedArchive, visualStockTake, zenevaTerminal, serialNumbers, recordSale, addProduct, lowStockThreshold, addBranch, refund, addStaff, invoice, stocktake, loyalty). Returns a card with steps and page link.",
       inputSchema: z.object({
         topic: z
           .enum([
-            'bulkImport', 'recordSale', 'addProduct', 'lowStockThreshold', 'addBranch',
-            'refund', 'addStaff', 'invoice', 'stocktake', 'loyalty',
+            'groupedPricing', 'wholesalePricing', 'bulkImport', 'shadowMigration',
+            'splitPayment', 'reprintReceipt', 'deletedArchive', 'visualStockTake',
+            'zenevaTerminal', 'serialNumbers', 'recordSale', 'addProduct',
+            'lowStockThreshold', 'addBranch', 'refund', 'addStaff', 'invoice',
+            'stocktake', 'loyalty',
           ])
           .describe('Walkthrough topic to show.'),
       }),
@@ -1671,6 +1823,16 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             path = '/sales/pos/select-products';
         } else if (path === '/products') {
             path = '/inventory';
+        } else if (path === '/stock-take' || path === '/visual-stock-take') {
+            path = '/inventory/stock-take';
+        } else if (path === '/suppliers') {
+            path = '/inventory/suppliers';
+        } else if (path === '/branches') {
+            path = '/settings/branches';
+        } else if (path === '/terminal') {
+            path = '/terminal-alerts';
+        } else if (path === '/audit' || path === '/logs') {
+            path = '/audit-log';
         }
 
         if (!APP_ROUTES.has(path)) {

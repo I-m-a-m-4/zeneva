@@ -314,15 +314,13 @@ export function UserActivityTracker() {
                         platformTag = isMobile ? 'Mobile Web' : 'Web';
                     }
 
-                    // Detect country from IP once per session
+                    // Read cached country synchronously so slow/unreachable geo-IP
+                    // providers on flaky connections can NEVER block `lastSeen`
+                    // or `journey` from committing. If uncached, resolve in the
+                    // background and patch `country` once it arrives.
                     let country = sessionStorage.getItem('zeneva_session_country') || '';
                     if (country === 'Unknown') country = '';
-                    if (!country) {
-                        country = await getCountryFromIP();
-                        if (country && country !== 'Unknown') {
-                            sessionStorage.setItem('zeneva_session_country', country);
-                        }
-                    }
+                    const needsCountryLookup = !country;
 
                     // ——— Page-visit behavior tracking ———
                     // Drains the routes accumulated since the last flush. These
@@ -353,13 +351,16 @@ export function UserActivityTracker() {
                         pageViewFields.pagesVisited = increment([...totals.values()].reduce((a, b) => a + b, 0));
                     }
 
+                    // NOTE: Do NOT write `status: 'active'` here. `firestore.rules`
+                    // locks `status` under `identityFieldsLocked()` for self-updates,
+                    // so writing `status` on any document missing the field rejects
+                    // the entire batch (silently dropping `lastSeen` and `journey`).
                     batch.set(userRef, {
                         lastSeen: serverTimestamp(),
-                        status: 'active',
                         deviceType,
                         platformsUsed: arrayUnion(deviceType, platformTag),
                         userAgent: navigator.userAgent,
-                        country: country || 'Unknown',
+                        ...(country ? { country } : {}),
                         appVersion: AppConfig.version || 'unknown',
                         // One extra field on a write that already happens, so the
                         // admin language breakdown costs nothing beyond the
@@ -420,6 +421,17 @@ export function UserActivityTracker() {
                     await batch.commit();
                     sessionStorage.setItem('last_user_activity_update', now.toString());
                     console.log("User session updated successfully");
+
+                    if (needsCountryLookup) {
+                        getCountryFromIP()
+                            .then((resolved) => {
+                                if (resolved && resolved !== 'Unknown') {
+                                    sessionStorage.setItem('zeneva_session_country', resolved);
+                                    setDoc(userRef, { country: resolved }, { merge: true }).catch(() => {});
+                                }
+                            })
+                            .catch(() => {});
+                    }
                 }
             } catch (error: any) {
                 if (error?.message?.includes('Missing or insufficient permissions') || error?.code === 'permission-denied') {
@@ -447,6 +459,14 @@ export function UserActivityTracker() {
                 checkAndUpdateActivity(auth.currentUser);
             }
         }, 60 * 1000);
+
+        // Retry immediately when connectivity returns after an offline / poor-network start
+        const handleOnline = () => {
+            if (auth.currentUser) {
+                checkAndUpdateActivity(auth.currentUser);
+            }
+        };
+        window.addEventListener('online', handleOnline);
 
         // Fire-and-forget flush on unload. The 5-minute heartbeat gate would
         // otherwise drop a brand-new user's whole first session if they closed
@@ -498,7 +518,10 @@ export function UserActivityTracker() {
             }
 
             if (Object.keys(pageViewUpdate).length > 0) {
-                setDoc(doc(firestore, 'users', uid), pageViewUpdate, { merge: true }).catch(() => {});
+                setDoc(doc(firestore, 'users', uid), {
+                    ...pageViewUpdate,
+                    lastSeen: serverTimestamp(),
+                }, { merge: true }).catch(() => {});
             }
         };
         window.addEventListener('beforeunload', flushOnUnload);
@@ -506,6 +529,7 @@ export function UserActivityTracker() {
         return () => {
             unsubscribe();
             clearInterval(intervalId);
+            window.removeEventListener('online', handleOnline);
             window.removeEventListener('beforeunload', flushOnUnload);
         };
     }, [auth, firestore, pathname]);

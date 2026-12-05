@@ -48,13 +48,17 @@ export async function getCountryFromIP(): Promise<string> {
 
   for (const provider of providers) {
     if (country !== 'Unknown') break;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
     try {
-      const res = await fetch(provider.url);
+      const res = await fetch(provider.url, controller ? { signal: controller.signal } : undefined);
       if (!res.ok) continue;
       const value = provider.read(await res.json());
       if (value) country = value;
     } catch {
-      // Provider unreachable or blocked - fall through to the next one.
+      // Provider unreachable, timed out, or blocked - fall through to the next one.
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

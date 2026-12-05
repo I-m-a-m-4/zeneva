@@ -146,10 +146,10 @@ export function selectActiveTools(
 
   // 1. Sales, Profit, Expenses, Invoices & Forecasting (read)
   const wantsSales =
-    /\b(sale|sales|sold|revenue|profit|loss|margin|expense|expenses|invoice|invoices|receipt|receipts|unpaid|owed|owing|credit|debt|today|yesterday|week|month|quarter|year|trend|compare|peak|hour|forecast|growth|report|purchase|purchases|supplier|taking|takings|cash|card|transfer|best\s*sell|top\s*sell|worst\s*sell|slow\s*mov|earning|earnings|income|net|gross|p&l)\b/.test(
+    /\b(sale|sales|sold|revenue|profit|loss|margin|expense|expenses|invoice|invoices|receipt|receipts|unpaid|owed|owing|credit|debt|today|yesterday|week|month|quarter|year|trend|compare|peak|hour|forecast|growth|report|purchase|purchases|supplier|taking|takings|cash|card|transfer|split\s*tender|split\s*payment\w*|backdat\w*|reprint\w*|terminal|chime\w*|best\s*sell|top\s*sell|worst\s*sell|slow\s*mov|earning|earnings|income|net|gross|p&l|wholesale)\b/.test(
       current,
     ) ||
-    /\b(revenue|profit|expense|invoice|unpaid|trend|forecast|sales)\b/.test(combined);
+    /\b(revenue|profit|expense|invoice|unpaid|trend|forecast|sales|reprint|terminal|split\s*tender|wholesale)\b/.test(combined);
 
   if (wantsSales) {
     add(SALES_READ_TOOLS);
@@ -157,10 +157,10 @@ export function selectActiveTools(
 
   // 2. Inventory, Stock Levels, Valuation, Data Health (read)
   const wantsInventory =
-    /\b(stock|stockout|inventory|product|products|item|items|sku|barcode|price|prices|cost|costs|restock|reorder|low\s*stock|out\s*of\s*stock|expir|dead\s*stock|categor|shelf|count|threshold|markup|margin|missing|valu|worth|cover|coverage|history|wholesale|catalog|catalogue|health)\b/.test(
+    /\b(stock|stockout|inventory|product|products|item|items|sku|barcode|price|prices|grouped|group\s*pric\w*|uom|multi[- ]?unit\w*|pack\w*|carton\w*|dozen\w*|tier\w*|cost|costs|restock|reorder|low\s*stock|out\s*of\s*stock|expir|dead\s*stock|categor|shelf|count|threshold|markup|margin|missing|valu|worth|cover|coverage|history|wholesale|catalog|catalogue|health|serial\w*|imei\w*|archive\w*|deleted\s*product\w*|auto[- ]?fill|shadow)\b/.test(
       current,
     ) ||
-    /\b(stock|inventory|product|restock|cost\s*price|low\s*stock)\b/.test(combined);
+    /\b(stock|inventory|product|restock|cost\s*price|low\s*stock|grouped|uom|wholesale|pack\s*pric|carton\s*pric)\b/.test(combined);
 
   if (wantsInventory) {
     add(INVENTORY_STOCK_TOOLS);
@@ -228,7 +228,7 @@ export function selectActiveTools(
 
   // 7. Page UI / Navigation / Filter controls
   const refersToCurrentPage =
-    /\b(this\s+page|current\s+page|here|filter|range|switch|open|go\s+to|navigate|export|import|migrate|help|how\s+do\s+i)\b/.test(
+    /\b(this\s+page|current\s+page|here|filter|range|switch|open|go\s+to|navigate|export|import|migrate|shadow|help|how\s+do\s+i|how\s+to|where\s+is|where\s+do|setting|settings|toggle|enable|turn\s+on)\b/.test(
       current,
     );
   if (refersToCurrentPage) {

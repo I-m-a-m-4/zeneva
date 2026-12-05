@@ -110,6 +110,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, B
 import { PieChart as PieChartIcon } from 'lucide-react';
 import type { Expense, ExpenseCategory, ExpensePaymentMethod, ExpenseDeductionSource } from '@/types';
 import { Combobox } from '@/components/ui/combobox';
+import { AiSupplierFinder, type SuggestedSupplier } from '@/components/expenses/ai-supplier-finder';
 import {
   collection,
   query,
@@ -382,7 +383,9 @@ function ExpensesAndPurchasesContent() {
   const [deletingPurchase, setDeletingPurchase] = React.useState<SupplierPurchase | null>(null);
 
   // Supplier Dialogs
+  const [suppliersSubTab, setSuppliersSubTab] = React.useState<'directory' | 'discover'>('directory');
   const [isAddSupplierOpen, setIsAddSupplierOpen] = React.useState(false);
+  const [isAiSupplierModalOpen, setIsAiSupplierModalOpen] = React.useState(false);
   const [editingSupplier, setEditingSupplier] = React.useState<Supplier | null>(null);
   const [deletingSupplier, setDeletingSupplier] = React.useState<Supplier | null>(null);
 
@@ -1541,6 +1544,62 @@ function ExpensesAndPurchasesContent() {
       toast({ variant: 'destructive', title: 'Failed to Add Supplier', description: err?.message });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSaveSuggestedSupplier = async (suggested: SuggestedSupplier) => {
+    if (!firestore || !business?.id || !suggested.name.trim()) return;
+    if (isReadOnlyStore) {
+      toast({
+        title: 'Trial Expired (Read-Only Mode)',
+        description: 'Your 30-day trial or plan has expired. Adding suppliers is disabled in read-only mode.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const normalized = suggested.name.trim().toLowerCase();
+    const existing = suppliers.find((s) => s.name.trim().toLowerCase() === normalized);
+    if (existing) {
+      setOrderSupplierId(existing.id);
+      toast({ title: 'Already in Directory', description: `${existing.name} is already saved in your suppliers.` });
+      return;
+    }
+
+    try {
+      const noteParts = [
+        suggested.specialty ? `Specialty: ${suggested.specialty}` : null,
+        suggested.website ? `Website: ${suggested.website}` : null,
+        suggested.whyRelevant || null,
+      ].filter(Boolean);
+
+      const payload: Omit<Supplier, 'id'> = {
+        businessId: business.id,
+        name: suggested.name.trim(),
+        phone: suggested.phone?.trim() || undefined,
+        email: suggested.email?.trim() || undefined,
+        address: suggested.location?.trim() || undefined,
+        paymentTerms: 'Immediate',
+        notes: noteParts.length > 0 ? noteParts.join(' • ') : undefined,
+        totalPurchased: 0,
+        totalDebt: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const docRef = await addDoc(collection(firestore, 'suppliers'), payload);
+      setOrderSupplierId(docRef.id);
+      toast({
+        title: 'Supplier Saved',
+        description: `${payload.name} has been added to your supplier directory.`,
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Could Not Save Supplier',
+        description: err?.message || 'Please try again.',
+      });
+      throw err;
     }
   };
 
@@ -3356,116 +3415,173 @@ function ExpensesAndPurchasesContent() {
               </CardContent>
             </Card>
           </div>
-          {/* Top Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search vendor name, contact, phone..."
-                value={searchSuppliers}
-                onChange={(e) => setSearchSuppliers(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Button 
-              onClick={() => setIsAddSupplierOpen(true)} 
-              disabled={isReadOnlyStore}
-              title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-              className="group bg-primary text-white hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <PlusCircle className="h-4 w-4 me-2 text-white group-hover:text-white transition-colors" />
-              Add New Supplier
-            </Button>
-          </div>
+          {/* Inner Tabs: My Suppliers Directory vs AI Supplier Discovery */}
+          <Tabs
+            value={suppliersSubTab}
+            onValueChange={(v) => setSuppliersSubTab(v as 'directory' | 'discover')}
+            className="space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <TabsList className="grid w-full sm:w-[400px] grid-cols-2 h-auto p-1 bg-muted/60 rounded-xl">
+                <TabsTrigger
+                  value="directory"
+                  className="flex items-center justify-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg data-[state=active]:text-orange-600 dark:data-[state=active]:text-orange-400"
+                >
+                  <Building2 className="h-4 w-4 text-orange-500 dark:text-orange-400" />
+                  <span>My Suppliers</span>
+                  <Badge variant="secondary" className="ml-0.5 text-[10px] px-1.5 py-0 h-4 bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 font-mono">
+                    {suppliers.length}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger
+                  value="discover"
+                  className="flex items-center justify-center gap-2 py-2 px-3 text-xs sm:text-sm font-medium rounded-lg data-[state=active]:text-orange-600 dark:data-[state=active]:text-orange-400"
+                >
+                  <Sparkles className="h-4 w-4 text-orange-500 dark:text-orange-400" />
+                  <span>Find Suppliers</span>
+                  <Badge variant="secondary" className="ml-0.5 text-[10px] px-1.5 py-0 h-4 bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20">
+                    AI
+                  </Badge>
+                </TabsTrigger>
+              </TabsList>
 
-          {/* Suppliers Grid */}
-          {loadingSuppliers ? (
-            <div className="flex h-48 items-center justify-center">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            </div>
-          ) : filteredSuppliers.length === 0 ? (
-            <Card>
-              <CardContent className="text-center py-12 px-4 space-y-3">
-                <Building2 className="h-10 w-10 mx-auto text-muted-foreground/50" />
-                <h3 className="font-semibold text-lg">No suppliers found</h3>
-                <p className="text-sm text-muted-foreground max-w-sm mx-auto">
-                  Add wholesalers, distributors, and vendors you buy inventory from to track purchase histories and outstanding debt.
-                </p>
-                <Button 
-                  onClick={() => setIsAddSupplierOpen(true)} 
+              {suppliersSubTab === 'directory' && (
+                <Button
+                  onClick={() => setIsAddSupplierOpen(true)}
                   disabled={isReadOnlyStore}
                   title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-                  size="sm" 
                   className="group bg-primary text-white hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <PlusCircle className="h-4 w-4 me-2 text-white group-hover:text-white transition-colors" />
-                  Add First Supplier
+                  Add New Supplier
                 </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredSuppliers.map((supplier) => (
-                <Card key={supplier.id} className="hover:border-primary/40 transition-colors shadow-xs">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <CardTitle className="text-base font-bold text-foreground">
-                          {supplier.name}
-                        </CardTitle>
-                        {supplier.contactPerson && (
-                          <CardDescription className="text-xs">
-                            Contact: {supplier.contactPerson}
-                          </CardDescription>
-                        )}
-                      </div>
-                      <Badge variant="outline" className="text-xs">
-                        {supplier.paymentTerms || 'Immediate'}
-                      </Badge>
-                    </div>
-                  </CardHeader>
+              )}
+            </div>
 
-                  <CardContent className="space-y-3 text-xs">
-                    <div className="space-y-1 text-muted-foreground">
-                      {supplier.phone && (
-                        <div className="flex items-center gap-2">
-                          <Phone className="h-3.5 w-3.5" />
-                          <span>{supplier.phone}</span>
-                        </div>
-                      )}
-                      {supplier.email && (
-                        <div className="flex items-center gap-2">
-                          <Mail className="h-3.5 w-3.5" />
-                          <span>{supplier.email}</span>
-                        </div>
-                      )}
-                      {supplier.address && (
-                        <div className="flex items-center gap-2">
-                          <MapPin className="h-3.5 w-3.5" />
-                          <span className="line-clamp-1">{supplier.address}</span>
-                        </div>
-                      )}
-                    </div>
+            <TabsContent value="directory" className="space-y-4 mt-0">
+              {/* Search Bar */}
+              <div className="relative max-w-md">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search vendor name, contact, phone..."
+                  value={searchSuppliers}
+                  onChange={(e) => setSearchSuppliers(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
 
-                    <div className="border-t pt-3 grid grid-cols-2 gap-2 text-center bg-muted/20 p-2 rounded-md">
-                      <div>
-                        <span className="text-[10px] text-muted-foreground uppercase font-medium">Total Purchased</span>
-                        <p className="font-bold text-sm text-foreground">
-                          {currencySymbol}{(supplier.totalPurchased || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-muted-foreground uppercase font-medium">Balance Owed</span>
-                        <p className={cn("font-bold text-sm", (supplier.totalDebt || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground")}>
-                          {currencySymbol}{(supplier.totalDebt || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                        </p>
-                      </div>
+              {/* Suppliers Grid */}
+              {loadingSuppliers ? (
+                <div className="flex h-48 items-center justify-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                </div>
+              ) : filteredSuppliers.length === 0 ? (
+                <Card>
+                  <CardContent className="text-center py-12 px-4 space-y-3">
+                    <Building2 className="h-10 w-10 mx-auto text-muted-foreground/50" />
+                    <h3 className="font-semibold text-lg">No suppliers found</h3>
+                    <p className="text-sm text-muted-foreground max-w-sm mx-auto">
+                      Add wholesalers, distributors, and vendors you buy inventory from to track purchase histories and outstanding debt.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <Button
+                        onClick={() => setIsAddSupplierOpen(true)}
+                        disabled={isReadOnlyStore}
+                        title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
+                        size="sm"
+                        className="group bg-primary text-white hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <PlusCircle className="h-4 w-4 me-2 text-white group-hover:text-white transition-colors" />
+                        Add First Supplier
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSuppliersSubTab('discover')}
+                        className="gap-1.5"
+                      >
+                        <Sparkles className="h-4 w-4 text-orange-500" />
+                        Find Suppliers with AI
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>
-              ))}
-            </div>
-          )}
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredSuppliers.map((supplier) => (
+                    <Card key={supplier.id} className="hover:border-primary/40 transition-colors shadow-xs">
+                      <CardHeader className="pb-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <CardTitle className="text-base font-bold text-foreground">
+                              {supplier.name}
+                            </CardTitle>
+                            {supplier.contactPerson && (
+                              <CardDescription className="text-xs">
+                                Contact: {supplier.contactPerson}
+                              </CardDescription>
+                            )}
+                          </div>
+                          <Badge variant="outline" className="text-xs">
+                            {supplier.paymentTerms || 'Immediate'}
+                          </Badge>
+                        </div>
+                      </CardHeader>
+
+                      <CardContent className="space-y-3 text-xs">
+                        <div className="space-y-1 text-muted-foreground">
+                          {supplier.phone && (
+                            <div className="flex items-center gap-2">
+                              <Phone className="h-3.5 w-3.5" />
+                              <span>{supplier.phone}</span>
+                            </div>
+                          )}
+                          {supplier.email && (
+                            <div className="flex items-center gap-2">
+                              <Mail className="h-3.5 w-3.5" />
+                              <span>{supplier.email}</span>
+                            </div>
+                          )}
+                          {supplier.address && (
+                            <div className="flex items-center gap-2">
+                              <MapPin className="h-3.5 w-3.5" />
+                              <span className="line-clamp-1">{supplier.address}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="border-t pt-3 grid grid-cols-2 gap-2 text-center bg-muted/20 p-2 rounded-md">
+                          <div>
+                            <span className="text-[10px] text-muted-foreground uppercase font-medium">Total Purchased</span>
+                            <p className="font-bold text-sm text-foreground">
+                              {currencySymbol}{(supplier.totalPurchased || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-muted-foreground uppercase font-medium">Balance Owed</span>
+                            <p className={cn("font-bold text-sm", (supplier.totalDebt || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground")}>
+                              {currencySymbol}{(supplier.totalDebt || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                            </p>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="discover" className="mt-0">
+              <AiSupplierFinder
+                business={business}
+                products={products}
+                existingSupplierNames={suppliers.map((s) => s.name)}
+                isReadOnlyStore={isReadOnlyStore}
+                onSaveSupplier={handleSaveSuggestedSupplier}
+              />
+            </TabsContent>
+          </Tabs>
         </TabsContent>
       </Tabs>
 
@@ -3767,15 +3883,25 @@ function ExpensesAndPurchasesContent() {
             <div className="space-y-4 py-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <Label htmlFor="order-supplier">Supplier *</Label>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddSupplierOpen(true)}
-                      className="text-xs text-primary hover:underline"
-                    >
-                      + Add New
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsAiSupplierModalOpen(true)}
+                        className="text-xs text-orange-600 dark:text-orange-400 hover:underline inline-flex items-center gap-1 font-medium"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Find with AI
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddSupplierOpen(true)}
+                        className="text-xs text-primary hover:underline"
+                      >
+                        + Add New
+                      </button>
+                    </div>
                   </div>
                   <Select value={orderSupplierId} onValueChange={setOrderSupplierId}>
                     <SelectTrigger id="order-supplier">
@@ -4033,6 +4159,40 @@ function ExpensesAndPurchasesContent() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ======================== MODAL: KEENABLE AI SUPPLIER FINDER ======================== */}
+      <Dialog open={isAiSupplierModalOpen} onOpenChange={setIsAiSupplierModalOpen}>
+        <DialogContent className="max-w-3xl w-[95vw] max-h-[88vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-orange-500" />
+              Discover Wholesale Suppliers (Keenable AI)
+            </DialogTitle>
+            <DialogDescription>
+              Find verified distributors for your store&apos;s industry or line items. Saving a supplier automatically selects it for your purchase order.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-2 overflow-y-auto pr-1">
+            <AiSupplierFinder
+              compact
+              business={business}
+              products={products}
+              existingSupplierNames={suppliers.map((s) => s.name)}
+              isReadOnlyStore={isReadOnlyStore}
+              initialFocusProducts={orderItems.map((i) => i.productName).filter(Boolean)}
+              onSaveSupplier={async (sup) => {
+                await handleSaveSuggestedSupplier(sup);
+                setIsAiSupplierModalOpen(false);
+              }}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setIsAiSupplierModalOpen(false)}>
+              Close
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

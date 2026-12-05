@@ -89,6 +89,7 @@ import { safeToDate, smartSearchMatch } from '@/lib/utils';
 import { isSubscriptionActive as resolveSubscriptionActive, isCoreFeatureBlocked } from '@/lib/plan';
 import { trackFeature } from '@/lib/product-telemetry';
 import { useBranch } from './branch-context';
+import { recordBelongsToBranch } from '@/lib/branches';
 
 /*
  * ── Whose data is in the local cache? ──────────────────────────────────────
@@ -224,6 +225,10 @@ interface POSContextType {
    * `null` while the list is still coming, exactly as `customers` is.
    */
   allCustomersUnfiltered: Customer[] | null;
+  /** Unfiltered across branches — used by Branch Management stats & catalog cloning. */
+  allProductsUnfiltered: Product[] | null;
+  /** Unfiltered across branches — used by Branch Management per-branch revenue stats. */
+  allReceiptsUnfiltered: Receipt[] | null;
   /**
    * Ask the server whether this person is already on file, before creating them.
    *
@@ -447,7 +452,8 @@ const DELTA_OVERLAP_MS = 120_000;
 function rejectionTitle(actionType: string): string {
   switch (actionType) {
     case 'delete-product': return 'Product not deleted';
-    case 'add-product': return 'Product not saved';
+    case 'add-product':
+    case 'bulk-add-products': return 'Product not saved';
     case 'update-product':
     case 'adjust-stock':
     case 'bulk-update-products': return 'Changes not saved';
@@ -462,7 +468,8 @@ function rejectionTitle(actionType: string): string {
 function rejectionBody(actionType: string): string {
   switch (actionType) {
     case 'delete-product': return 'The server would not accept this deletion, so the product is still in your inventory.';
-    case 'add-product': return 'The server would not accept this product, so it has not been added.';
+    case 'add-product':
+    case 'bulk-add-products': return 'The server would not accept this product, so it has not been added.';
     case 'update-product':
     case 'adjust-stock':
     case 'bulk-update-products': return 'The server would not accept these changes, so the product is unchanged.';
@@ -594,6 +601,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [queueMirrorChecked, setQueueMirrorChecked] = useState(false);
   const [isQueueProcessing, setIsQueueProcessing] = useState(false);
   const isProcessingQueueRef = useRef(false);
+  const lastPresenceTouchRef = useRef<number>(0);
   const [syncedProducts, setSyncedProducts] = useState<Product[]>(() => bootCache<Product[]>('pos_synced_products') || []);
   const [syncedCustomers, setSyncedCustomers] = useState<Customer[]>(() => bootCache<Customer[]>('pos_synced_customers') || []);
   const [syncedReceipts, setSyncedReceipts] = useState<Receipt[]>(() => bootCache<Receipt[]>('pos_synced_receipts') || []);
@@ -2096,6 +2104,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
             if (a.type === 'add-product') return [a.payload?.id].filter(Boolean) as string[];
             if (a.type === 'update-product' || a.type === 'adjust-stock') return [a.payload?.productId].filter(Boolean) as string[];
             if (a.type === 'bulk-update-products' || a.type === 'delete-product') return (a.payload?.productIds || []) as string[];
+            if (a.type === 'bulk-add-products') return ((a.payload?.products || []) as any[]).map(p => p?.id).filter(Boolean) as string[];
             return [];
           })
         );
@@ -3113,6 +3122,38 @@ export function POSProvider({ children }: { children: ReactNode }) {
                   if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) syncProductToOffline(businessId, action.payload);
                 };
                 break;
+              case 'bulk-add-products': {
+                const items: any[] = Array.isArray(action.payload?.products) ? action.payload.products : [];
+                items.forEach((prod: any) => {
+                  if (!prod?.id) return;
+                  batch.set(doc(firestore, 'products', prod.id), {
+                    ...prod,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                });
+                if (items.length > 0) {
+                  batch.set(
+                    doc(firestore, 'businessInstances', businessId, 'stats', 'overall'),
+                    { totalProducts: increment(items.length) },
+                    { merge: true },
+                  );
+                }
+                applyLocal = () => {
+                  if (items.length === 0) return;
+                  setSyncedProducts(prev => {
+                    const byId = new Map(prev.map(p => [p.id, p]));
+                    items.forEach((prod: any) => {
+                      if (prod?.id) byId.set(prod.id, { ...(byId.get(prod.id) || {}), ...prod });
+                    });
+                    return Array.from(byId.values());
+                  });
+                  if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                    syncProductsToOffline(businessId, items);
+                  }
+                };
+                break;
+              }
               case 'delete-product':
                 action.payload.productIds.forEach((id: string) => batch.delete(doc(firestore, 'products', id)));
                 batch.set(doc(firestore, 'businessInstances', businessId, 'stats', 'overall'), { totalProducts: increment(-action.payload.productIds.length) }, { merge: true });
@@ -3539,6 +3580,19 @@ export function POSProvider({ children }: { children: ReactNode }) {
       // Synchronously filter queuedActionsRef.current so subsequent ticks see the committed items removed
       queuedActionsRef.current = queuedActionsRef.current.filter(a => !successes.has(a.id));
 
+      // Keep `users/{uid}.lastSeen` fresh whenever a real user successfully syncs
+      // queued actions (sales, product edits, stock adjustments), so offline or
+      // flaky-network activity still registers in admin Recent Activity.
+      if (successfullyCommitIds.length > 0 && user?.uid && !isImpersonating) {
+        const nowTs = Date.now();
+        if (nowTs - lastPresenceTouchRef.current > 60_000) {
+          lastPresenceTouchRef.current = nowTs;
+          updateDoc(doc(firestore, 'users', user.uid), {
+            lastSeen: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
+
       setQueuedActions(prev => {
         const failCount = pending.length - successfullyCommitIds.length;
 
@@ -3559,7 +3613,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       isProcessingQueueRef.current = false;
       setIsQueueProcessing(false);
     }
-  }, [isQueueProcessing, queuedActions, firestore, businessId, currentUserProfile, offlineProfile, products, syncedProducts, toast, isRealOnline]);
+  }, [isQueueProcessing, queuedActions, firestore, businessId, currentUserProfile, offlineProfile, products, syncedProducts, toast, isRealOnline, user, isImpersonating]);
 
 
   const addToQueue = useCallback((action: any, description: string) => {
@@ -3602,7 +3656,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       }
       
       // 2. Manage Inventory check
-      const inventoryActions = ['add-product', 'update-product', 'adjust-stock', 'delete-product', 'bulk-update-products'];
+      const inventoryActions = ['add-product', 'bulk-add-products', 'update-product', 'adjust-stock', 'delete-product', 'bulk-update-products'];
       if (inventoryActions.includes(action.type) && permissions.manage_inventory === false) {
         console.warn(`[POS RBAC] Blocked ${action.type} due to manage_inventory: false`);
         toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to manage inventory.' });
@@ -3632,6 +3686,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
       } else if (action.type === 'add-product') {
         if (!updatedPayload.branchId) {
           updatedPayload.branchId = activeBranchId;
+        }
+      } else if (action.type === 'bulk-add-products') {
+        if (Array.isArray(updatedPayload.products)) {
+          updatedPayload.products = updatedPayload.products.map((p: any) =>
+            p && !p.branchId ? { ...p, branchId: activeBranchId } : p,
+          );
         }
       } else if (action.type === 'add-customer') {
         if (!updatedPayload.branchId) {
@@ -3962,11 +4022,15 @@ export function POSProvider({ children }: { children: ReactNode }) {
     
     if (!user || !businessId || !firestore || !isOnline) return [];
     try {
-      const q = query(collection(firestore, 'products'), where('businessId', '==', businessId), where('lowercaseName', '>=', lower), where('lowercaseName', '<=', lower + '\uf8ff'), limit(30));
+      const q = query(collection(firestore, 'products'), where('businessId', '==', businessId), where('lowercaseName', '>=', lower), where('lowercaseName', '<=', lower + '\uf8ff'), limit(60));
       const snap = await getDocs(q);
-      return snap.docs.map(doc => ({ ...doc.data(), id: doc.id } as Product));
+      const docs = snap.docs.map(doc => ({ ...doc.data(), id: doc.id } as Product));
+      const scoped = branchScopesBusiness
+        ? docs.filter(p => recordBelongsToBranch(p.branchId, activeBranchId, activeBranchId === businessId))
+        : docs;
+      return scoped.slice(0, 30);
     } catch { return []; }
-  }, [businessId, firestore, products, isSyncing, isRealOnline]);
+  }, [businessId, firestore, products, isSyncing, isRealOnline, branchScopesBusiness, activeBranchId]);
 
   const searchProductsByField = useCallback(async (field: string, value: string) => {
     if (!value) return [];
@@ -3981,9 +4045,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
     try {
       const q = query(collection(firestore, 'products'), where('businessId', '==', businessId), where(field, '==', value), limit(100));
       const snap = await getDocs(q);
-      return snap.docs.map(d => ({ ...d.data(), id: d.id } as Product));
+      const docs = snap.docs.map(d => ({ ...d.data(), id: d.id } as Product));
+      return branchScopesBusiness
+        ? docs.filter(p => recordBelongsToBranch(p.branchId, activeBranchId, activeBranchId === businessId))
+        : docs;
     } catch { return []; }
-  }, [businessId, firestore, products, isRealOnline]);
+  }, [businessId, firestore, products, isRealOnline, branchScopesBusiness, activeBranchId]);
 
   const findProductBySku = useCallback(async (sku: string) => {
     if (!sku) return null;
@@ -3996,12 +4063,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
     
     if (!user || !businessId || !firestore || !isOnline) return null;
     try {
-      const q = query(collection(firestore, 'products'), where('businessId', '==', businessId), where('sku', '==', sku), limit(1));
+      // Fetch up to 20 so cloned catalogs sharing an SKU across branches still
+      // resolve cleanly to the active branch's own product document.
+      const q = query(collection(firestore, 'products'), where('businessId', '==', businessId), where('sku', '==', sku), limit(20));
       const snap = await getDocs(q);
       if (snap.empty) return null;
-      return { ...snap.docs[0].data(), id: snap.docs[0].id } as Product;
+      const docs = snap.docs.map(d => ({ ...d.data(), id: d.id } as Product));
+      const scoped = branchScopesBusiness
+        ? docs.filter(p => recordBelongsToBranch(p.branchId, activeBranchId, activeBranchId === businessId))
+        : docs;
+      return scoped[0] || null;
     } catch { return null; }
-  }, [businessId, firestore, products, isRealOnline]);
+  }, [businessId, firestore, products, isRealOnline, branchScopesBusiness, activeBranchId]);
 
   const fetchDetailedAnalytics = useCallback(async (from: Date, to: Date) => {
     if (!getAuth().currentUser || !businessId || !firestore) return { revenue: 0, count: 0, customers: 0 };
@@ -5393,7 +5466,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync,
 
     impersonatedUserId, impersonateUser, stopImpersonation, isImpersonating,
-    searchCustomers, searchCustomersByField, findExistingCustomer, allCustomersUnfiltered: allCustomers, refreshCustomers: fetchFullCustomers, searchReceipts: async () => [],
+    searchCustomers, searchCustomersByField, findExistingCustomer, allCustomersUnfiltered: allCustomers, allProductsUnfiltered: allProducts, allReceiptsUnfiltered: allReceipts, refreshCustomers: fetchFullCustomers, searchReceipts: async () => [],
     fetchReceiptsInRange, searchProducts, searchProductsByField, findProductBySku,
     fetchDetailedAnalytics, 
     fetchMonthlyAnalytics,
@@ -5406,7 +5479,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats, 
     isSubscriptionActive: resolveSubscriptionActive(business),
     isReadOnly: isCoreFeatureBlocked(business)
-  }), [business, products, receipts, customers, onlineOrders, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
 
   return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
 }

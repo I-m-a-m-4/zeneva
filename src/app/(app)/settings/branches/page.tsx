@@ -1,36 +1,132 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { v4 as uuidv4 } from 'uuid';
 import { useBranch } from '@/context/branch-context';
 import { usePOS } from '@/context/pos-context';
-import { hasBusinessFeatures } from '@/lib/plan';
+import { effectivePlan, hasBusinessFeatures } from '@/lib/plan';
+import {
+  branchLimit,
+  buildClonedBranchProductPayloads,
+  canCreateAdditionalBranch,
+  canManageBranches,
+  chunkBranchClonePayloads,
+  computeBranchStats,
+  hasMultiBranchAccess,
+  recordBelongsToBranch,
+} from '@/lib/branches';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { collection, addDoc, serverTimestamp, updateDoc, doc, deleteDoc, query, where, getDocs } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
-import { Store, MapPin, Plus, Trash2, Loader2, AlertTriangle, Users, Package, TrendingUp, CheckCircle2, X, Sparkles, Check } from 'lucide-react';
+import { Store, MapPin, Plus, Trash2, Pencil, Loader2, AlertTriangle, Users, Package, TrendingUp, CheckCircle2, X, Sparkles, Check, Copy } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import type { Branch } from '@/types';
 import { cn } from '@/lib/utils';
 
-
-
 export default function BranchesSettingsPage() {
   const router = useRouter();
-  const { branches, isMultiBranchEnabled, isLoadingBranches, activeBranchId, setActiveBranchId } = useBranch();
-  const { business, products, receipts, currencySymbol, currentUserProfile } = usePOS();
+  const {
+    branches,
+    isLoadingBranches,
+    activeBranchId,
+    setActiveBranchId,
+    addBranchOptimistic,
+    updateBranchOptimistic,
+    removeBranchOptimistic,
+  } = useBranch();
+  const {
+    business,
+    products,
+    receipts,
+    allProductsUnfiltered,
+    allReceiptsUnfiltered,
+    currencySymbol,
+    currentUserProfile,
+    addToQueue,
+    isReadOnly,
+  } = usePOS();
   const firestore = useFirestore();
   const { toast } = useToast();
 
-  const isOwnerOrAdmin = currentUserProfile && (
-    currentUserProfile.role === 'admin' ||
-    currentUserProfile.role === 'owner' ||
-    business?.ownerId === currentUserProfile.id
+  // All hooks MUST run unconditionally before any early return (Rules of Hooks).
+  const [mounted, setMounted] = useState(false);
+  const [usersList, setUsersList] = useState<any[]>([]);
+  const [isAdding, setIsAdding] = useState(false);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [newBranchAddress, setNewBranchAddress] = useState('');
+  const [copyCatalogFromPrimary, setCopyCatalogFromPrimary] = useState(false);
+
+  const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
+  const [editBranchName, setEditBranchName] = useState('');
+  const [editBranchAddress, setEditBranchAddress] = useState('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  const [isDeleting, setIsDeleting] = useState<string | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [branchToDelete, setBranchToDelete] = useState<{
+    id: string;
+    name: string;
+    productsCount: number;
+    usersCount: number;
+  } | null>(null);
+  const [confirmBranchName, setConfirmBranchName] = useState('');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!business?.id || !firestore) return;
+    let cancelled = false;
+    const fetchUsers = async () => {
+      try {
+        const q = query(collection(firestore, 'users'), where('businessId', '==', business.id));
+        const snap = await getDocs(q);
+        if (!cancelled) {
+          setUsersList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        }
+      } catch (err) {
+        console.error('Error fetching users for branch stats:', err);
+      }
+    };
+    fetchUsers();
+    return () => {
+      cancelled = true;
+    };
+  }, [business?.id, firestore]);
+
+  // Always compute per-branch stats against UNFILTERED tenant collections so
+  // switching `activeBranchId` never zeroes out sibling branch cards.
+  const unfilteredProducts = allProductsUnfiltered ?? products ?? [];
+  const unfilteredReceipts = allReceiptsUnfiltered ?? receipts ?? [];
+
+  const primaryBranch = useMemo(
+    () => branches.find((b) => b.isPrimary) || branches.find((b) => b.id === business?.id) || null,
+    [branches, business?.id],
   );
+
+  const primaryCatalogProducts = useMemo(() => {
+    if (!business?.id) return [];
+    const primaryId = primaryBranch?.id || business.id;
+    return unfilteredProducts.filter((p) => recordBelongsToBranch(p.branchId, primaryId, true));
+  }, [unfilteredProducts, primaryBranch?.id, business?.id]);
+
+  const isOwnerOrAdmin = canManageBranches(currentUserProfile, business);
+  const plan = effectivePlan(business);
+  const isBusinessPlan = hasBusinessFeatures(business);
+  const hasBranchAccess = hasMultiBranchAccess(business);
+  const maxBranches = branchLimit(business);
+  const canAddMoreBranches = canCreateAdditionalBranch(business, branches.length);
+
+  if (!mounted) return null;
 
   if (currentUserProfile && !isOwnerOrAdmin) {
     return (
@@ -46,102 +142,24 @@ export default function BranchesSettingsPage() {
     );
   }
 
-  // handleSelectBranch is defined after state hooks below
-
-  const [usersList, setUsersList] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (!business?.id || !firestore) return;
-    const fetchUsers = async () => {
-      try {
-        const q = query(collection(firestore, 'users'), where('businessId', '==', business.id));
-        const snap = await getDocs(q);
-        setUsersList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      } catch (err) {
-        console.error("Error fetching users for branch stats:", err);
-      }
-    };
-    fetchUsers();
-  }, [business?.id, firestore]);
-
-  const getBranchStats = (branchId: string, isPrimary: boolean) => {
-    const branchUsers = usersList.filter(u => {
-      if (u.branchId === branchId) return true;
-      if (isPrimary && (!u.branchId || u.branchId === 'all')) return true;
-      return false;
-    });
-
-    const activeUsersCount = branchUsers.filter(u => {
-      if (!u.lastSeen) return false;
-      const date = u.lastSeen.toDate ? u.lastSeen.toDate() : new Date(u.lastSeen);
-      return Math.abs(Date.now() - date.getTime()) < 15 * 60 * 1000;
-    }).length;
-
-    const branchProducts = (products || []).filter(p => {
-      if (p.branchId === branchId) return true;
-      if (isPrimary && (!p.branchId || p.branchId === 'all')) return true;
-      return false;
-    });
-
-    const lowStockCount = branchProducts.filter(p => p.stock <= (p.lowStockThreshold || 5)).length;
-
-    const branchReceipts = (receipts || []).filter(r => {
-      if (r.branchId === branchId) return true;
-      if (isPrimary && (!r.branchId || r.branchId === 'all')) return true;
-      return false;
-    });
-
-    const salesVolume = branchReceipts.reduce((sum, r) => sum + (r.total || 0), 0);
-
-    return {
-      usersCount: branchUsers.length,
-      activeUsersCount,
-      productsCount: branchProducts.length,
-      lowStockCount,
-      salesCount: branchReceipts.length,
-      salesVolume,
-    };
-  };
-
-  const isBusinessPlan = hasBusinessFeatures(business);
-  const hasBranchAccess = isBusinessPlan || business?.plan === 'pro';
-
-  const displayedBranches = branches;
-  const displayedActiveBranchId = activeBranchId;
-
-  const getBranchStatsOverride = (branchId: string, isPrimary: boolean) => {
-    return getBranchStats(branchId, isPrimary);
-  };
-
   const formatSales = (amount: number) => {
     const sym = currencySymbol || '₦';
-    if (amount >= 1_000_000) {
-      return `${sym}${(amount / 1_000_000).toFixed(1)}M`;
-    }
-    if (amount >= 1_000) {
-      return `${sym}${(amount / 1_000).toFixed(1)}K`;
-    }
+    if (amount >= 1_000_000) return `${sym}${(amount / 1_000_000).toFixed(1)}M`;
+    if (amount >= 1_000) return `${sym}${(amount / 1_000).toFixed(1)}K`;
     return `${sym}${amount.toLocaleString()}`;
   };
-  
-  const [mounted, setMounted] = useState(false);
-  
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-  
-  const [isAdding, setIsAdding] = useState(false);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
-  const [newBranchName, setNewBranchName] = useState('');
-  const [newBranchAddress, setNewBranchAddress] = useState('');
-  const [isDeleting, setIsDeleting] = useState<string | null>(null);
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [branchToDelete, setBranchToDelete] = useState<{ id: string; name: string } | null>(null);
-  const [confirmBranchName, setConfirmBranchName] = useState('');
 
   const handleAddNewBranchClick = () => {
-    if (isBusinessPlan || (business?.plan === 'pro' && branches.length < 3)) {
+    if (isReadOnly) {
+      toast({
+        title: 'Plan Expired (Read-Only Mode)',
+        description: 'Renew or upgrade your subscription to add new branches.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (canAddMoreBranches) {
+      setCopyCatalogFromPrimary(false);
       setIsDialogOpen(true);
     } else {
       setIsUpgradeOpen(true);
@@ -150,134 +168,274 @@ export default function BranchesSettingsPage() {
 
   const handleSelectBranch = (branchId: string) => {
     setActiveBranchId(branchId);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('zeneva_active_branch', branchId);
-    }
     toast({
-      title: "Branch Switched",
-      description: `You are now operating under the selected branch.`,
+      title: 'Branch Switched',
+      description: 'You are now operating under the selected branch.',
     });
   };
 
-  if (!mounted) return null;
-
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const isValidBusinessId = business?.id && 
-                              business.id !== 'undefined' && 
-                              business.id !== 'null' && 
-                              business.id !== 'none' && 
-                              business.id.trim() !== '';
-    if (!isValidBusinessId || !firestore || !newBranchName.trim()) return;
+    const isValidBusinessId = Boolean(
+      business?.id &&
+      business.id !== 'undefined' &&
+      business.id !== 'null' &&
+      business.id !== 'none' &&
+      business.id.trim() !== '',
+    );
+    const trimmedName = newBranchName.trim();
+    const trimmedAddress = newBranchAddress.trim();
+    if (!isValidBusinessId || !business?.id || !firestore || !trimmedName) return;
+
+    if (isReadOnly || !canCreateAdditionalBranch(business, branches.length)) {
+      setIsDialogOpen(false);
+      setIsUpgradeOpen(true);
+      return;
+    }
+
+    const duplicate = branches.some(
+      (b) => b.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+    );
+    if (duplicate) {
+      toast({
+        title: 'Branch name already exists',
+        description: `You already have a branch named "${trimmedName}". Please choose a distinct name.`,
+        variant: 'destructive',
+      });
+      return;
+    }
 
     try {
       setIsAdding(true);
-      
-      const newBranch = {
+
+      const newBranchPayload = {
         businessId: business.id,
-        name: newBranchName.trim(),
-        address: newBranchAddress.trim(),
-        isPrimary: branches.length === 0, // First branch is primary
+        name: trimmedName,
+        address: trimmedAddress,
+        isPrimary: branches.length === 0,
         isActive: true,
         createdAt: serverTimestamp(),
       };
 
-      const docRef = await addDoc(collection(firestore, 'branches'), newBranch);
-      
-      // If this is the first branch being created, enable multi-branch on the business instance
+      const docRef = await addDoc(collection(firestore, 'branches'), newBranchPayload);
+
       if (!business.settings?.multiBranchEnabled) {
         await updateDoc(doc(firestore, 'businessInstances', business.id), {
-          'settings.multiBranchEnabled': true
+          'settings.multiBranchEnabled': true,
         });
       }
 
+      // Immediately hydrate the new branch into BranchProvider BEFORE switching
+      // activeBranchId so `pos-context`'s `branchScopesBusiness` recognises it
+      // synchronously with zero page reload.
+      const createdBranch: Branch = {
+        id: docRef.id,
+        businessId: business.id,
+        name: trimmedName,
+        address: trimmedAddress,
+        isPrimary: newBranchPayload.isPrimary,
+        isActive: true,
+        createdAt: new Date(),
+      };
+      addBranchOptimistic(createdBranch);
+      setActiveBranchId(docRef.id);
+
+      let clonedCount = 0;
+      if (copyCatalogFromPrimary && primaryCatalogProducts.length > 0) {
+        const clonedPayloads = buildClonedBranchProductPayloads(
+          primaryCatalogProducts,
+          docRef.id,
+          business.id,
+          () => uuidv4(),
+        );
+        const chunks = chunkBranchClonePayloads(clonedPayloads, 400);
+        chunks.forEach((productsChunk, idx) => {
+          addToQueue(
+            {
+              type: 'bulk-add-products',
+              payload: {
+                businessId: business.id,
+                branchId: docRef.id,
+                products: productsChunk,
+              },
+            },
+            `Cloning ${productsChunk.length} products to ${trimmedName} (${idx + 1}/${chunks.length})`,
+          );
+        });
+        clonedCount = clonedPayloads.length;
+      }
+
       toast({
-        title: "Branch created",
-        description: `${newBranch.name} has been added to your business.`,
+        title: 'Branch created',
+        description:
+          clonedCount > 0
+            ? `${trimmedName} is ready — ${clonedCount} catalog items queued at 0 stock.`
+            : `${trimmedName} has been added to your business.`,
       });
-      
+
       setNewBranchName('');
       setNewBranchAddress('');
       setIsDialogOpen(false);
-      
-      // Switch active branch to the newly created branch
-      setActiveBranchId(docRef.id);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('zeneva_active_branch', docRef.id);
-      }
 
-      // Take the user straight to the dashboard which will display fresh stats for this new branch!
-      router.push('/');
-      
+      // Navigate to the authenticated dashboard (never public landing '/')
+      router.push('/dashboard');
     } catch (err: any) {
       console.error(err);
       toast({
-        title: "Error creating branch",
-        description: err.message || "Please check your permissions.",
-        variant: "destructive"
+        title: 'Error creating branch',
+        description: err.message || 'Please check your permissions.',
+        variant: 'destructive',
       });
     } finally {
       setIsAdding(false);
     }
   };
 
-  const handleDeleteTrigger = (branchId: string, branchName: string, isPrimary: boolean) => {
-    if (isPrimary) {
-       toast({ title: "Cannot delete primary branch", variant: "destructive" });
-       return;
+  const handleOpenEdit = (branch: Branch) => {
+    if (isReadOnly) {
+      toast({
+        title: 'Plan Expired (Read-Only Mode)',
+        description: 'Renew your plan to edit branch details.',
+        variant: 'destructive',
+      });
+      return;
     }
-    setBranchToDelete({ id: branchId, name: branchName });
+    setEditingBranch(branch);
+    setEditBranchName(branch.name || '');
+    setEditBranchAddress(branch.address || '');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBranch || !firestore || !business?.id) return;
+    const trimmedName = editBranchName.trim();
+    const trimmedAddress = editBranchAddress.trim();
+    if (!trimmedName) return;
+
+    const duplicate = branches.some(
+      (b) => b.id !== editingBranch.id && b.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+    );
+    if (duplicate) {
+      toast({
+        title: 'Branch name already exists',
+        description: `Another branch is already named "${trimmedName}".`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    try {
+      setIsSavingEdit(true);
+      await updateDoc(doc(firestore, 'branches', editingBranch.id), {
+        name: trimmedName,
+        address: trimmedAddress,
+      });
+      // Keep primary branch name/address synced with businessInstances so
+      // BranchProvider's primary-sync never reverts the edit on next load.
+      if (editingBranch.isPrimary || editingBranch.id === business.id) {
+        await updateDoc(doc(firestore, 'businessInstances', business.id), {
+          name: trimmedName,
+          address: trimmedAddress,
+        });
+      }
+      updateBranchOptimistic(editingBranch.id, {
+        name: trimmedName,
+        address: trimmedAddress,
+      });
+      toast({
+        title: 'Branch updated',
+        description: `${trimmedName} details have been saved.`,
+      });
+      setEditingBranch(null);
+    } catch (err: any) {
+      console.error(err);
+      toast({
+        title: 'Error updating branch',
+        description: err.message || 'Could not update branch details.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleDeleteTrigger = (
+    branchId: string,
+    branchName: string,
+    isPrimary: boolean,
+    productsCount: number,
+    usersCount: number,
+  ) => {
+    if (isPrimary) {
+      toast({ title: 'Cannot delete primary branch', variant: 'destructive' });
+      return;
+    }
+    if (isReadOnly) {
+      toast({ title: 'Plan Expired (Read-Only Mode)', variant: 'destructive' });
+      return;
+    }
+    setBranchToDelete({ id: branchId, name: branchName, productsCount, usersCount });
     setConfirmBranchName('');
     setDeleteConfirmOpen(true);
   };
 
   const handleConfirmDelete = async () => {
-    if (!branchToDelete) return;
+    if (!branchToDelete || !firestore) return;
     if (confirmBranchName.trim() !== branchToDelete.name.trim()) {
-      toast({ title: "Branch name mismatch", description: "Please type the exact name of the branch to confirm deletion.", variant: "destructive" });
+      toast({
+        title: 'Branch name mismatch',
+        description: 'Please type the exact name of the branch to confirm deletion.',
+        variant: 'destructive',
+      });
       return;
     }
 
     try {
-       setIsDeleting(branchToDelete.id);
-       setDeleteConfirmOpen(false);
-       await deleteDoc(doc(firestore, 'branches', branchToDelete.id));
-       toast({ title: "Branch deleted successfully" });
-       window.location.reload();
+      setIsDeleting(branchToDelete.id);
+      setDeleteConfirmOpen(false);
+      await deleteDoc(doc(firestore, 'branches', branchToDelete.id));
+      removeBranchOptimistic(branchToDelete.id);
+      toast({ title: 'Branch deleted successfully' });
     } catch (err: any) {
-       toast({ title: "Error deleting branch", description: err.message, variant: "destructive" });
+      toast({ title: 'Error deleting branch', description: err.message, variant: 'destructive' });
     } finally {
-       setIsDeleting(null);
-       setBranchToDelete(null);
+      setIsDeleting(null);
+      setBranchToDelete(null);
     }
   };
 
   const showUpgradeOverlay = !hasBranchAccess || isUpgradeOpen;
+  const upgradeTargetPlan = plan === 'pro' ? 'Business Plan' : 'Pro or Business Plan';
 
   return (
     <>
-      <div className={cn("space-y-6 w-full max-w-full transition-all duration-500", showUpgradeOverlay && "blur-[3px] pointer-events-none select-none opacity-40")}>
+      <div className={cn('space-y-6 w-full max-w-full transition-all duration-500', showUpgradeOverlay && 'blur-[3px] pointer-events-none select-none opacity-40')}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Branch Management</h1>
             <p className="text-muted-foreground mt-1">
               Create and manage multiple store locations for your business.
+              {Number.isFinite(maxBranches) && hasBranchAccess && (
+                <span className="ml-2 text-xs font-semibold text-primary">
+                  ({branches.length} / {maxBranches} locations used)
+                </span>
+              )}
             </p>
           </div>
 
-          <Button size="lg" className="shrink-0 gap-2" onClick={handleAddNewBranchClick}>
+          <Button size="lg" className="shrink-0 gap-2" onClick={handleAddNewBranchClick} disabled={isReadOnly}>
             <Plus className="h-4 w-4" />
             Add New Branch
           </Button>
         </div>
 
         <div className="flex flex-col gap-4 w-full">
-          {isLoadingBranches && isBusinessPlan ? (
+          {isLoadingBranches && hasBranchAccess ? (
             <div className="flex flex-col items-center justify-center h-64 text-center">
               <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
               <p className="text-sm text-muted-foreground">Loading branches...</p>
             </div>
-          ) : displayedBranches.length === 0 ? (
+          ) : branches.length === 0 ? (
             <Card className="border-dashed w-full">
               <CardContent className="flex flex-col items-center justify-center h-64 text-center">
                 <Store className="h-12 w-12 text-muted-foreground/30 mb-4" />
@@ -291,17 +449,21 @@ export default function BranchesSettingsPage() {
               </CardContent>
             </Card>
           ) : (
-            displayedBranches.map((branch) => {
-              const stats = getBranchStatsOverride(branch.id, branch.isPrimary);
-              const isCurrentlySelected = displayedActiveBranchId === branch.id;
+            branches.map((branch) => {
+              const stats = computeBranchStats(branch.id, Boolean(branch.isPrimary), {
+                users: usersList,
+                products: unfilteredProducts,
+                receipts: unfilteredReceipts,
+              });
+              const isCurrentlySelected = activeBranchId === branch.id;
               return (
                 <Card
                   key={branch.id}
                   onClick={() => { if (hasBranchAccess) handleSelectBranch(branch.id); }}
                   className={`relative overflow-hidden group border-2 border-dashed shadow-sm cursor-pointer transition-all duration-300 w-full ${
                     isCurrentlySelected
-                      ? "border-orange-500/40 bg-gradient-to-b from-orange-500/10 via-background to-background shadow-md border-2"
-                      : "border-border hover:border-orange-500/30 bg-gradient-to-b from-card to-card/95 hover:from-orange-500/5 hover:to-background"
+                      ? 'border-orange-500/40 bg-gradient-to-b from-orange-500/10 via-background to-background shadow-md border-2'
+                      : 'border-border hover:border-orange-500/30 bg-gradient-to-b from-card to-card/95 hover:from-orange-500/5 hover:to-background'
                   }`}
                 >
                   {branch.isPrimary && (
@@ -402,32 +564,46 @@ export default function BranchesSettingsPage() {
                         </Button>
                       )}
                     </div>
-                    {!branch.isPrimary && hasBranchAccess && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive h-8 w-8 rounded-full self-end sm:self-auto shrink-0"
-                        disabled={isDeleting === branch.id}
-                        onClick={(e) => { e.stopPropagation(); handleDeleteTrigger(branch.id, branch.name, branch.isPrimary); }}
-                        title="Delete branch"
-                      >
-                        {isDeleting === branch.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                      </Button>
-                    )}
+                    <div className="flex items-center gap-1 self-end sm:self-auto shrink-0">
+                      {hasBranchAccess && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-muted-foreground hover:bg-muted hover:text-foreground h-8 w-8 rounded-full"
+                          disabled={isReadOnly}
+                          onClick={(e) => { e.stopPropagation(); handleOpenEdit(branch); }}
+                          title="Edit branch details"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {!branch.isPrimary && hasBranchAccess && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive h-8 w-8 rounded-full"
+                          disabled={isDeleting === branch.id || isReadOnly}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteTrigger(branch.id, branch.name, Boolean(branch.isPrimary), stats.productsCount, stats.usersCount);
+                          }}
+                          title="Delete branch"
+                        >
+                          {isDeleting === branch.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                        </Button>
+                      )}
+                    </div>
                   </CardFooter>
                 </Card>
               );
             })
           )}
         </div>
-
-
-      </div>{/* end blur wrapper */}
+      </div>
 
       {showUpgradeOverlay && (
         <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-background/5 backdrop-blur-[2px] pointer-events-auto">
           <Card className="w-full max-w-lg border border-dashed border-orange-500/40 shadow-md bg-gradient-to-b from-orange-500/10 via-background to-background backdrop-blur-md overflow-hidden relative">
-            {/* Close button that redirects back to settings */}
             <Button
               variant="ghost"
               size="icon"
@@ -444,16 +620,12 @@ export default function BranchesSettingsPage() {
             </Button>
 
             <CardHeader className="text-center pt-10 pb-4">
-              {/* Premium LinkedIn-style Highlighted Icon with sparkles */}
               <div className="mx-auto mb-6 relative w-24 h-24 flex items-center justify-center">
-                {/* Background glow and sparkles */}
                 <div className="absolute inset-0 bg-amber-500/10 blur-xl rounded-full scale-150 animate-pulse" />
                 <Sparkles className="absolute -top-1 -right-1 h-5 w-5 text-amber-500 animate-bounce" />
                 <Sparkles className="absolute -bottom-2 -left-2 h-4 w-4 text-amber-400 opacity-75" />
                 <div className="absolute top-8 -left-4 h-2.5 w-2.5 rounded-full bg-amber-300 animate-ping" />
                 <div className="absolute bottom-8 -right-4 h-2 w-2 rounded-full bg-amber-400" />
-                
-                {/* Center branded logo card */}
                 <div className="relative z-10 w-20 h-20 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-pink-600 p-[3px] shadow-lg">
                   <div className="w-full h-full bg-background rounded-[13px] flex items-center justify-center">
                     <Store className="h-9 w-9 text-orange-500" />
@@ -462,10 +634,12 @@ export default function BranchesSettingsPage() {
               </div>
 
               <CardTitle className="text-2xl sm:text-3xl font-black tracking-tight text-foreground px-4">
-                Multi-Branch Management
+                {plan === 'pro' ? 'Branch Limit Reached (3/3)' : 'Multi-Branch Management'}
               </CardTitle>
               <CardDescription className="text-sm sm:text-base mt-2 px-6">
-                Scale your business across multiple locations. Assign staff, inventory, and track sales per branch — all from one dashboard.
+                {plan === 'pro'
+                  ? 'Your Pro plan includes up to 3 store locations. Upgrade to Business for unlimited branches.'
+                  : 'Scale your business across multiple locations. Pro supports up to 3 branches; Business unlocks unlimited locations.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="px-6 sm:px-8 pb-8 space-y-6">
@@ -473,25 +647,25 @@ export default function BranchesSettingsPage() {
                 <div className="flex items-start gap-3">
                   <Check className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
                   <p className="text-sm text-muted-foreground text-left">
-                    <strong className="text-foreground font-semibold">Unlimited Branches</strong>: Add as many store locations or warehouses as you need.
+                    <strong className="text-foreground font-semibold">{isBusinessPlan || plan === 'pro' ? 'Unlimited Branches' : 'Up to 3 Branches (Pro) or Unlimited (Business)'}</strong>: Add retail outlets or warehouses as you grow.
                   </p>
                 </div>
                 <div className="flex items-start gap-3">
                   <Check className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
                   <p className="text-sm text-muted-foreground text-left">
-                    <strong className="text-foreground font-semibold">Per-Branch Inventory</strong>: Manage separate stock levels for each location.
+                    <strong className="text-foreground font-semibold">Per-Branch Inventory</strong>: Manage separate stock levels for each location with 1-click catalog copy.
                   </p>
                 </div>
                 <div className="flex items-start gap-3">
                   <Check className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
                   <p className="text-sm text-muted-foreground text-left">
-                    <strong className="text-foreground font-semibold">Staff Assignment</strong>: Assign operators to specific branches for access control.
+                    <strong className="text-foreground font-semibold">Locked Staff Assignment</strong>: Cashiers assigned to a branch stay scoped to that location.
                   </p>
                 </div>
                 <div className="flex items-start gap-3">
                   <Check className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
                   <p className="text-sm text-muted-foreground text-left">
-                    <strong className="text-foreground font-semibold">Consolidated Reports</strong>: View cross-branch analytics in one place.
+                    <strong className="text-foreground font-semibold">Consolidated Reports</strong>: Switch between a single store or All Branches in one click.
                   </p>
                 </div>
               </div>
@@ -499,7 +673,7 @@ export default function BranchesSettingsPage() {
               <div className="pt-2">
                 <Button asChild className="w-full h-12 bg-orange-400 hover:bg-orange-500 text-white hover:text-white font-extrabold rounded-full shadow-md hover:scale-[1.01] active:scale-95 transition-all duration-300">
                   <a href="/billing">
-                    Upgrade to Business Plan
+                    Upgrade to {upgradeTargetPlan}
                   </a>
                 </Button>
               </div>
@@ -508,7 +682,7 @@ export default function BranchesSettingsPage() {
         </div>
       )}
 
-
+      {/* Create Branch Modal */}
       {isDialogOpen && (
         <div
           className="fixed inset-0 bg-black/60 z-40 pointer-events-auto animate-in fade-in duration-200"
@@ -543,6 +717,25 @@ export default function BranchesSettingsPage() {
                 onChange={(e) => setNewBranchAddress(e.target.value)}
               />
             </div>
+            {primaryCatalogProducts.length > 0 && (
+              <div className="flex items-start space-x-3 rounded-lg border border-dashed border-orange-500/30 bg-orange-500/5 p-3">
+                <Checkbox
+                  id="copyCatalogFromPrimary"
+                  checked={copyCatalogFromPrimary}
+                  onCheckedChange={(checked) => setCopyCatalogFromPrimary(checked === true)}
+                  className="mt-0.5"
+                />
+                <div className="space-y-1 leading-none">
+                  <Label htmlFor="copyCatalogFromPrimary" className="text-sm font-semibold flex items-center gap-1.5 cursor-pointer">
+                    <Copy className="h-3.5 w-3.5 text-orange-500" />
+                    Copy {primaryCatalogProducts.length} catalog items at 0 stock
+                  </Label>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Brings over your product names, SKUs, retail/wholesale prices &amp; pack units from {primaryBranch?.name || 'Primary'} with quantity set to 0 so you only enter physical stock counts.
+                  </p>
+                </div>
+              </div>
+            )}
             <DialogFooter className="pt-4">
               <Button variant="outline" type="button" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={isAdding || !newBranchName.trim()}>
@@ -554,6 +747,52 @@ export default function BranchesSettingsPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Edit Branch Modal */}
+      {editingBranch && (
+        <div
+          className="fixed inset-0 bg-black/60 z-40 pointer-events-auto animate-in fade-in duration-200"
+          onClick={() => setEditingBranch(null)}
+        />
+      )}
+      <Dialog open={!!editingBranch} onOpenChange={(open) => { if (!open) setEditingBranch(null); }} modal={false}>
+        <DialogContent className="sm:max-w-md z-50">
+          <DialogHeader>
+            <DialogTitle>Edit Branch Details</DialogTitle>
+            <DialogDescription>
+              Update the display name or physical address for this location.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveEdit} className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="editBranchName">Branch Name *</Label>
+              <Input
+                id="editBranchName"
+                value={editBranchName}
+                onChange={(e) => setEditBranchName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="editBranchAddress">Address (Optional)</Label>
+              <Input
+                id="editBranchAddress"
+                placeholder="e.g. 123 Main St, Lagos"
+                value={editBranchAddress}
+                onChange={(e) => setEditBranchAddress(e.target.value)}
+              />
+            </div>
+            <DialogFooter className="pt-4">
+              <Button variant="outline" type="button" onClick={() => setEditingBranch(null)}>Cancel</Button>
+              <Button type="submit" disabled={isSavingEdit || !editBranchName.trim()}>
+                {isSavingEdit && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Save Changes
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Branch Modal */}
       {deleteConfirmOpen && (
         <div
           className="fixed inset-0 bg-black/60 z-40 pointer-events-auto animate-in fade-in duration-200"
@@ -568,7 +807,14 @@ export default function BranchesSettingsPage() {
               Delete Branch
             </DialogTitle>
             <DialogDescription className="text-sm pt-2 text-muted-foreground">
-              This action is permanent and cannot be undone. It will permanently delete the branch <strong className="text-foreground">{branchToDelete?.name}</strong> and could orphan sales or inventory records connected to it.
+              This action is permanent and cannot be undone. It will permanently delete <strong className="text-foreground">{branchToDelete?.name}</strong>
+              {branchToDelete && (branchToDelete.productsCount > 0 || branchToDelete.usersCount > 0) ? (
+                <span>
+                  {' '}(currently holding <strong className="text-destructive">{branchToDelete.productsCount} product(s)</strong> and <strong className="text-destructive">{branchToDelete.usersCount} staff member(s)</strong>, which will remain visible only under All Branches until reassigned).
+                </span>
+              ) : (
+                '.'
+              )}
               <br /><br />
               To confirm, type the exact name of the branch: <strong className="text-foreground font-mono">{branchToDelete?.name}</strong>
             </DialogDescription>

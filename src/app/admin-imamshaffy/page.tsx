@@ -112,6 +112,7 @@ import {
     ArrowUpRight,
     CheckCheck,
     FileSpreadsheet,
+    Printer,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -218,13 +219,14 @@ import {
     formatDuration,
     toDate,
     userLanguage,
+    buildEffectiveUserActivityMap,
+    type EffectiveUserActivity,
 } from '@/components/admin/user-detail/user-primitives';
 import {
     UserUsageDetailDialog,
     type UsageSession,
 } from '@/components/admin/user-detail/usage-insights';
 import NotificationEngagement from '@/components/admin/usage/notification-engagement';
-import { PaymentReconciler } from './components/payment-reconciler';
 import { LeadGenerationStudio } from '@/components/admin/lead-generation-studio';
 
 const CustomTooltipContent = ({ active, payload, label }: any) => {
@@ -591,6 +593,192 @@ function ImportIntelligenceDialog({ open, onOpenChange, importAttempts = [], bus
     );
 }
 
+function PrintedReceiptsDetailDialog({
+    open,
+    onOpenChange,
+    summary,
+}: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    summary: {
+        totalReceiptsPrinted: number;
+        printedReceiptsCount: number;
+        merchantPrintedCount: number;
+        manualReprintsCount: number;
+        digitalReceiptsCount: number;
+        noReceiptSalesCount: number;
+        legacyUntrackedReceiptsCount: number;
+        trackedReceiptsCount: number;
+        printedRatePct: number;
+        telemetryPrintedCount: number;
+        printedByBusiness: Array<{
+            businessId: string;
+            businessName: string;
+            isInternal: boolean;
+            printed: number;
+            reprints: number;
+            digital: number;
+            none: number;
+            legacy: number;
+            totalSales: number;
+            trackedSales: number;
+            printRate: number;
+        }>;
+    };
+}) {
+    const [search, setSearch] = useState('');
+    const [hideInternal, setHideInternal] = useState(true);
+
+    const rows = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return summary.printedByBusiness.filter((row) => {
+            if (hideInternal && row.isInternal) return false;
+            if (!q) return true;
+            return row.businessName.toLowerCase().includes(q) || row.businessId.toLowerCase().includes(q);
+        });
+    }, [summary.printedByBusiness, search, hideInternal]);
+
+    const visiblePrintedTotal = useMemo(
+        () => rows.reduce((acc, r) => acc + r.printed + r.reprints, 0),
+        [rows]
+    );
+
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="max-w-4xl sm:max-w-5xl w-[95vw] max-h-[90vh] flex flex-col">
+                <DialogHeader className="shrink-0">
+                    <DialogTitle className="flex items-center gap-2">
+                        <Printer className="h-5 w-5 text-primary" />
+                        Real Receipts Printed Across Zeneva
+                    </DialogTitle>
+                    <DialogDescription>
+                        Exact count of sales where receipt printing was actually triggered (<code className="text-[11px]">receiptMethod === &apos;printed&apos;</code>) plus manual reprints from receipt details — separated from unprinted sales (<code className="text-[11px]">none</code>) and pre-tracking legacy records.
+                    </DialogDescription>
+                </DialogHeader>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 py-2 shrink-0">
+                    <Card className="border-primary/30 bg-primary/5">
+                        <CardHeader className="pb-1 pt-3 px-3">
+                            <CardDescription className="text-[11px] font-semibold text-primary">Total Printed</CardDescription>
+                            <CardTitle className="text-xl font-bold tabular-nums">{summary.totalReceiptsPrinted.toLocaleString()}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="px-3 pb-3">
+                            <p className="text-[10px] text-muted-foreground">{summary.merchantPrintedCount.toLocaleString()} excl. internal test</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-1 pt-3 px-3">
+                            <CardDescription className="text-[11px]">Checkout Prints</CardDescription>
+                            <CardTitle className="text-xl font-bold tabular-nums">{summary.printedReceiptsCount.toLocaleString()}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="px-3 pb-3">
+                            <p className="text-[10px] text-muted-foreground">{summary.printedRatePct.toFixed(1)}% of {summary.trackedReceiptsCount.toLocaleString()} tracked</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-1 pt-3 px-3">
+                            <CardDescription className="text-[11px]">Manual Reprints</CardDescription>
+                            <CardTitle className="text-xl font-bold tabular-nums">{summary.manualReprintsCount.toLocaleString()}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="px-3 pb-3">
+                            <p className="text-[10px] text-muted-foreground">Printed from receipt details</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-1 pt-3 px-3">
+                            <CardDescription className="text-[11px]">Not Printed (None)</CardDescription>
+                            <CardTitle className="text-xl font-bold tabular-nums">{summary.noReceiptSalesCount.toLocaleString()}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="px-3 pb-3">
+                            <p className="text-[10px] text-muted-foreground">Auto-print toggled off</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-1 pt-3 px-3">
+                            <CardDescription className="text-[11px]">Digital / Emailed</CardDescription>
+                            <CardTitle className="text-xl font-bold tabular-nums">{summary.digitalReceiptsCount.toLocaleString()}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="px-3 pb-3">
+                            <p className="text-[10px] text-muted-foreground">Sent digitally</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-1 pt-3 px-3">
+                            <CardDescription className="text-[11px]">Legacy Untracked</CardDescription>
+                            <CardTitle className="text-xl font-bold tabular-nums">{summary.legacyUntrackedReceiptsCount.toLocaleString()}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="px-3 pb-3">
+                            <p className="text-[10px] text-muted-foreground">Telemetry counter: {summary.telemetryPrintedCount.toLocaleString()}</p>
+                        </CardContent>
+                    </Card>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 py-1 shrink-0">
+                    <div className="relative flex-1 min-w-[200px]">
+                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                        <Input
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Search store name..."
+                            className="pl-8 h-9 text-sm"
+                        />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Switch id="hide-internal-prints" checked={hideInternal} onCheckedChange={setHideInternal} />
+                        <Label htmlFor="hide-internal-prints" className="text-xs cursor-pointer">
+                            Hide internal test stores ({visiblePrintedTotal.toLocaleString()} shown)
+                        </Label>
+                    </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-auto border rounded-md mt-1">
+                    <Table>
+                        <TableHeader className="sticky top-0 bg-background z-10">
+                            <TableRow>
+                                <TableHead>Business</TableHead>
+                                <TableHead className="text-right">Printed</TableHead>
+                                <TableHead className="text-right">Reprints</TableHead>
+                                <TableHead className="text-right">Not Printed</TableHead>
+                                <TableHead className="text-right">Digital</TableHead>
+                                <TableHead className="text-right">Legacy</TableHead>
+                                <TableHead className="text-right">Total Sales</TableHead>
+                                <TableHead className="text-right">Print Rate</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {rows.length > 0 ? rows.map((row) => (
+                                <TableRow key={row.businessId}>
+                                    <TableCell className="font-medium text-xs max-w-[220px] truncate" title={row.businessName}>
+                                        <span>{row.businessName}</span>
+                                        {row.isInternal && (
+                                            <Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0">Internal</Badge>
+                                        )}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono text-xs font-bold text-primary tabular-nums">{row.printed.toLocaleString()}</TableCell>
+                                    <TableCell className="text-right font-mono text-xs tabular-nums">{row.reprints.toLocaleString()}</TableCell>
+                                    <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">{row.none.toLocaleString()}</TableCell>
+                                    <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">{row.digital.toLocaleString()}</TableCell>
+                                    <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">{row.legacy.toLocaleString()}</TableCell>
+                                    <TableCell className="text-right font-mono text-xs tabular-nums">{row.totalSales.toLocaleString()}</TableCell>
+                                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                                        {row.trackedSales > 0 ? `${row.printRate.toFixed(1)}%` : '—'}
+                                    </TableCell>
+                                </TableRow>
+                            )) : (
+                                <TableRow>
+                                    <TableCell colSpan={8} className="text-center py-8 text-xs text-muted-foreground">
+                                        No matching stores found.
+                                    </TableCell>
+                                </TableRow>
+                            )}
+                        </TableBody>
+                    </Table>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 function SaaSMetricsDetailDialog({ open, onOpenChange, validPurchases, checkoutAttempts = [], totalSubscriptionRevenue, totalCreditPackRevenue = 0, payingBusinessesCount, businesses, mrr = 0, arr = 0, mrrDescription = '', arrDescription = '' }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -688,10 +876,6 @@ function SaaSMetricsDetailDialog({ open, onOpenChange, validPurchases, checkoutA
                     </Card>
                 </div>
 
-                <div className="mt-6 mb-2">
-                    <PaymentReconciler />
-                </div>
-                
                 <Tabs defaultValue="transactions" className="w-full mt-4">
                     <TabsList className="flex w-full justify-start overflow-x-auto overflow-y-hidden snap-x h-auto py-2 scrollbar-hide">
                         <TabsTrigger value="transactions" className="snap-start shrink-0">Active Transactions ({validPurchases.length})</TabsTrigger>
@@ -1290,7 +1474,21 @@ const RANGE_OPTIONS = [
     { days: 0, label: 'All time' },
 ] as const;
 
-function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; businesses: BusinessInstance[] }) {
+function UsageAnalyticsTab({
+    users,
+    businesses,
+    products = [],
+    receipts = [],
+    recentAuditLogs = [],
+    effectiveActivityByUserId,
+}: {
+    users: UserProfile[];
+    businesses: BusinessInstance[];
+    products?: any[];
+    receipts?: any[];
+    recentAuditLogs?: any[];
+    effectiveActivityByUserId?: Map<string, EffectiveUserActivity>;
+}) {
     const firestore = useFirestore();
     const [sortField, setSortField] = useState<'usage' | 'name' | 'lastSeen'>('usage');
     const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -1426,6 +1624,27 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
             if (!existing || started < existingStart) firstJourneyByUid.set(j.uid, j);
         }
 
+        // Pre-index real Firestore activity for signups that used a client without
+        // web page-route tracking (e.g. the native Expo Mobile App).
+        const productsCountByBiz = new Map<string, number>();
+        for (const p of products) {
+            if (p?.businessId) {
+                productsCountByBiz.set(p.businessId, (productsCountByBiz.get(p.businessId) || 0) + 1);
+            }
+        }
+        const salesCountByUid = new Map<string, number>();
+        for (const r of receipts) {
+            if (r?.createdBy) {
+                salesCountByUid.set(r.createdBy, (salesCountByUid.get(r.createdBy) || 0) + 1);
+            }
+        }
+        const auditCountByUid = new Map<string, number>();
+        for (const log of recentAuditLogs) {
+            if (log?.userId) {
+                auditCountByUid.set(log.userId, (auditCountByUid.get(log.userId) || 0) + 1);
+            }
+        }
+
         // Every signup in the window — no top-N cap; the list is filtered and
         // scrolled in the UI instead.
         const signupsInRange = users
@@ -1437,29 +1656,50 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                     .map(r => ({ label: pageLabel(r.path), at: r.at }))
                     // Collapse immediate repeats so a refresh doesn't read as a step.
                     .filter((s, i, arr) => i === 0 || s.label !== arr[i - 1].label);
+
+                const biz = businesses.find(b => b.id === u.businessId);
+                const isOwnerOrAdmin = u.role === 'admin' || (biz && biz.ownerId === u.id);
+                const productsAdded = isOwnerOrAdmin && u.businessId ? (productsCountByBiz.get(u.businessId) || 0) : 0;
+                const salesRecorded = salesCountByUid.get(u.id) || 0;
+                const auditActions = auditCountByUid.get(u.id) || 0;
+                const completedOnboarding = u.surveyCompleted === true;
+                const hasUntrackedActivity = steps.length === 0 && (
+                    completedOnboarding || productsAdded > 0 || salesRecorded > 0 || auditActions > 0
+                );
+                const untrackedSummaryParts: string[] = [];
+                if (completedOnboarding) untrackedSummaryParts.push('Completed onboarding');
+                if (productsAdded > 0) untrackedSummaryParts.push(`${productsAdded} product${productsAdded === 1 ? '' : 's'} added`);
+                if (salesRecorded > 0) untrackedSummaryParts.push(`${salesRecorded} sale${salesRecorded === 1 ? '' : 's'} recorded`);
+                if (auditActions > 0) untrackedSummaryParts.push(`${auditActions} audit action${auditActions === 1 ? '' : 's'}`);
+
                 return {
                     user: u,
                     steps,
                     startedAt: toDate(first?.startedAt),
                     signedUpAt: toDate(u.createdAt),
                     isFirstSession: first?.isFirstSession === true,
+                    hasUntrackedActivity,
+                    untrackedSummary: untrackedSummaryParts.join(' · '),
+                    lastActivityAt: effectiveActivityByUserId?.get(u.id)?.at ?? null,
                 };
             });
 
-        // Activation = signed up AND opened at least one tracked page.
-        const activated = signupsInRange.filter(s => s.steps.length > 0);
+        // Activation = signed up AND opened at least one tracked page OR performed
+        // verified onboarding/catalog/sales actions on a client without web journey logs.
+        const withTrackedSteps = signupsInRange.filter(s => s.steps.length > 0);
+        const activated = signupsInRange.filter(s => s.steps.length > 0 || s.hasUntrackedActivity);
         const activationRate = signupsInRange.length
             ? Math.round((activated.length / signupsInRange.length) * 100)
             : 0;
         // One page then gone — the clearest bounce signal we have.
-        const bounced = activated.filter(s => s.steps.length === 1).length;
-        const avgFirstRunDepth = activated.length
-            ? Math.round((activated.reduce((n, s) => n + s.steps.length, 0) / activated.length) * 10) / 10
+        const bounced = withTrackedSteps.filter(s => s.steps.length === 1).length;
+        const avgFirstRunDepth = withTrackedSteps.length
+            ? Math.round((withTrackedSteps.reduce((n, s) => n + s.steps.length, 0) / withTrackedSteps.length) * 10) / 10
             : 0;
 
         // Where new users land first, and where they go next.
         const entryCounts = new Map<string, number>();
-        for (const s of activated) {
+        for (const s of withTrackedSteps) {
             const entry = s.steps[0]?.label;
             if (entry) entryCounts.set(entry, (entryCounts.get(entry) || 0) + 1);
         }
@@ -1490,7 +1730,7 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
             activeUsers: activeUids.size,
             sessionsTracked: journeys.length,
         };
-    }, [journeys, users, rangeDays]);
+    }, [journeys, users, businesses, products, receipts, recentAuditLogs, effectiveActivityByUserId, rangeDays]);
 
     const rangeLabel = RANGE_OPTIONS.find(o => o.days === rangeDays)?.label ?? 'Last 30 days';
 
@@ -1498,8 +1738,9 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
     const visibleSignups = useMemo(() => {
         const q = signupSearch.trim().toLowerCase();
         return behavior.signupsInRange.filter(s => {
-            if (signupFilter === 'activated' && s.steps.length === 0) return false;
-            if (signupFilter === 'inactive' && s.steps.length > 0) return false;
+            const isActivated = s.steps.length > 0 || s.hasUntrackedActivity;
+            if (signupFilter === 'activated' && !isActivated) return false;
+            if (signupFilter === 'inactive' && isActivated) return false;
             if (!q) return true;
             return (
                 (s.user.name || '').toLowerCase().includes(q) ||
@@ -1516,14 +1757,16 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                 valA = a.totalUsageSeconds ?? 0;
                 valB = b.totalUsageSeconds ?? 0;
             } else if (sortField === 'lastSeen') {
-                valA = a.lastSeen?.toDate ? a.lastSeen.toDate().getTime() : 0;
-                valB = b.lastSeen?.toDate ? b.lastSeen.toDate().getTime() : 0;
+                valA = effectiveActivityByUserId?.get(a.id)?.at.getTime() ?? toDate(a.lastSeen)?.getTime() ?? 0;
+                valB = effectiveActivityByUserId?.get(b.id)?.at.getTime() ?? toDate(b.lastSeen)?.getTime() ?? 0;
             } else {
-                return sortDir === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+                const nameA = a.name || a.email || '';
+                const nameB = b.name || b.email || '';
+                return sortDir === 'asc' ? nameA.localeCompare(nameB) : nameB.localeCompare(nameA);
             }
             return sortDir === 'asc' ? valA - valB : valB - valA;
         });
-    }, [users, sortField, sortDir]);
+    }, [users, sortField, sortDir, effectiveActivityByUserId]);
 
     const toggleSort = (field: typeof sortField) => {
         if (sortField === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -1884,13 +2127,14 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                                         ? `No signups in ${rangeLabel.toLowerCase()}.`
                                         : 'No signups match this search or filter.'}
                                 </p>
-                            ) : visibleSignups.map(({ user: u, steps, startedAt, signedUpAt, isFirstSession }) => {
+                            ) : visibleSignups.map((signup) => {
+                                const { user: u, steps, startedAt, signedUpAt, isFirstSession, hasUntrackedActivity, untrackedSummary, lastActivityAt } = signup;
                                 const isExpanded = expandedSignupIds.has(u.id);
                                 const PREVIEW = 12;
                                 const visibleSteps = isExpanded ? steps : steps.slice(0, PREVIEW);
                                 const hiddenCount  = steps.length - PREVIEW;
                                 return (
-                                <div key={u.id} className="rounded-lg border p-3 cursor-pointer hover:border-primary/60 hover:bg-muted/30 transition-colors" onClick={() => setJourneyDetailUser({ user: u, steps, startedAt, signedUpAt, isFirstSession })}>
+                                <div key={u.id} className="rounded-lg border p-3 cursor-pointer hover:border-primary/60 hover:bg-muted/30 transition-colors" onClick={() => setJourneyDetailUser(signup)}>
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="min-w-0">
                                             <p className="truncate text-sm font-semibold">{u.name || u.email}</p>
@@ -1899,9 +2143,15 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                                         <div className="flex shrink-0 flex-col items-end gap-1">
                                             <div className="flex items-center gap-2">
                                                 {steps.length === 0 ? (
-                                                    <Badge variant="outline" className="border-destructive/40 text-[10px] text-destructive">
-                                                        Never opened
-                                                    </Badge>
+                                                    hasUntrackedActivity ? (
+                                                        <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/5 text-[10px] text-emerald-700 dark:text-emerald-400">
+                                                            Active (Mobile / No page log)
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="outline" className="border-destructive/40 text-[10px] text-destructive">
+                                                            Never opened
+                                                        </Badge>
+                                                    )
                                                 ) : steps.length === 1 ? (
                                                     <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-600">
                                                         Bounced
@@ -1918,18 +2168,28 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                                             <span className="text-[11px] text-muted-foreground">
                                                 {signedUpAt ? `Joined ${formatDistanceToNow(signedUpAt, { addSuffix: true })}` : 'Join date unknown'}
                                             </span>
-                                            {startedAt && (
+                                            {startedAt ? (
                                                 <span className="text-[11px] text-muted-foreground">
                                                     First seen {formatDistanceToNow(startedAt, { addSuffix: true })}
                                                 </span>
-                                            )}
+                                            ) : lastActivityAt && hasUntrackedActivity ? (
+                                                <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                                    Active {formatDistanceToNow(lastActivityAt, { addSuffix: true })}
+                                                </span>
+                                            ) : null}
                                         </div>
                                     </div>
 
                                     {steps.length === 0 ? (
-                                        <p className="mt-2 text-xs italic text-muted-foreground">
-                                            Signed up but has not opened a tracked page yet.
-                                        </p>
+                                        hasUntrackedActivity ? (
+                                            <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">
+                                                {untrackedSummary} — no web route log (used Mobile App or offline client).
+                                            </p>
+                                        ) : (
+                                            <p className="mt-2 text-xs italic text-muted-foreground">
+                                                Signed up but has not opened a tracked page yet.
+                                            </p>
+                                        )
                                     ) : (
                                         <>
                                             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -2015,7 +2275,8 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                                 const posTime = timePerPage.get('/sales/pos/select-products') || 0;
                                 const usedPOS = hitPOS && posTime > 5000;
 
-                                if (js.length === 0) observations.push({ icon: '👻', text: 'Never opened a page after signing up.', tone: 'text-destructive' });
+                                if (js.length === 0 && !journeyDetailUser.hasUntrackedActivity) observations.push({ icon: '👻', text: 'Never opened a page after signing up.', tone: 'text-destructive' });
+                                if (js.length === 0 && journeyDetailUser.hasUntrackedActivity) observations.push({ icon: '📱', text: `${journeyDetailUser.untrackedSummary} — client did not send web page logs (likely Expo Mobile App).`, tone: 'text-emerald-600' });
                                 if (js.length === 1) observations.push({ icon: '🚪', text: `Bounced on the first page (${js[0]?.label}).`, tone: 'text-destructive' });
                                 if (usedPOS && !onboardingCompleted) observations.push({ icon: '⚡', text: 'Skipped onboarding and went straight to the POS — likely has prior experience.', tone: 'text-emerald-600' });
                                 if (usedPOS && onboardingCompleted) observations.push({ icon: '✅', text: 'Completed onboarding and used the POS — strong activation.', tone: 'text-green-600' });
@@ -2198,7 +2459,8 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                             <TableBody>
                                 {sortedUsers.length > 0 ? sortedUsers.map(u => {
                                     const biz = businesses.find(b => b.id === u.businessId);
-                                    const lastSeenDate = u.lastSeen?.toDate ? u.lastSeen.toDate() : null;
+                                    const act = effectiveActivityByUserId?.get(u.id);
+                                    const lastSeenDate = act?.at ?? toDate(u.lastSeen);
                                     const isOnline = lastSeenDate && lastSeenDate > fiveMinAgo;
                                     const totalSec = u.totalUsageSeconds ?? 0;
                                     return (
@@ -2207,7 +2469,7 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                                             onClick={() => setDrillUser(u)}
                                             className="cursor-pointer"
                                         >
-                                            <TableCell className="font-medium">{u.name}</TableCell>
+                                            <TableCell className="font-medium">{u.name || u.email}</TableCell>
                                             <TableCell className="text-muted-foreground text-sm">{u.email}</TableCell>
                                             <TableCell className="text-sm">{biz?.name ?? '—'}</TableCell>
                                             <TableCell>
@@ -2219,7 +2481,10 @@ function UsageAnalyticsTab({ users, businesses }: { users: UserProfile[]; busine
                                                 </div>
                                             </TableCell>
                                             <TableCell className="text-sm text-muted-foreground">
-                                                {lastSeenDate ? formatDistanceToNow(lastSeenDate, { addSuffix: true }) : 'Never'}
+                                                <div>{lastSeenDate ? formatDistanceToNow(lastSeenDate, { addSuffix: true }) : 'Never'}</div>
+                                                {act?.fromAppActivity && (
+                                                    <div className="text-[10px] text-amber-600 dark:text-amber-400">{act.label}</div>
+                                                )}
                                             </TableCell>
                                             <TableCell>
                                                 {isOnline ? (
@@ -2727,7 +2992,7 @@ function BusinessIntelDialog({
 
 function AdminDashboardContent({
     users, businesses, products, receipts, purchases, applications, downloadClicks, grants, checkoutAttempts, branches,
-    storefrontShares = [], receiptShares = [], onlineOrders = [], importAttempts = [], referrals = [],
+    storefrontShares = [], receiptShares = [], receiptPrints = [], recentAuditLogs = [], onlineOrders = [], importAttempts = [], referrals = [],
     invoices = [], expenses = [], bills = [], estimates = [], recurringInvoices = [], paymentsReceived = [], creditNotes = [], vendors = [], services = []
 }: {
     users: any[];
@@ -2742,6 +3007,8 @@ function AdminDashboardContent({
     branches?: any[];
     storefrontShares?: any[];
     receiptShares?: any[];
+    receiptPrints?: any[];
+    recentAuditLogs?: any[];
     onlineOrders?: any[];
     importAttempts?: any[];
     referrals?: any[];
@@ -2888,6 +3155,7 @@ function AdminDashboardContent({
     const grantsTotal = useCollectionCount('grants');
     const storefrontSharesTotal = useCollectionCount('storefront_shares');
     const receiptSharesTotal = useCollectionCount('receipt_shares');
+    const receiptPrintsTotal = useCollectionCount('receipt_prints');
     const onlineOrdersTotal = useCollectionCount('onlineOrders', true);
 
     const normalizeTimestamp = (ts: any) => {
@@ -2998,6 +3266,7 @@ function AdminDashboardContent({
     const [isSaaSMetricsOpen, setIsSaaSMetricsOpen] = useState(false);
     const [isDownloadIntelOpen, setIsDownloadIntelOpen] = useState(false);
     const [isImportIntelOpen, setIsImportIntelOpen] = useState(false);
+    const [isPrintedReceiptsOpen, setIsPrintedReceiptsOpen] = useState(false);
     const [certificateModalState, setCertificateModalState] = useState<{ open: boolean; title: string; description: string; value: string; icon: any; } | null>(null);
     const cardRef = useRef<HTMLDivElement>(null);
     const [isDownloading, setIsDownloading] = useState(false);
@@ -3178,19 +3447,35 @@ function AdminDashboardContent({
         }
     };
 
+    const effectiveActivityByUserId = useMemo(
+        () => buildEffectiveUserActivityMap({
+            users,
+            businesses,
+            receipts: convertedReceipts,
+            products,
+            auditLogs: recentAuditLogs,
+        }),
+        [users, businesses, convertedReceipts, products, recentAuditLogs]
+    );
+
     const processedUsers = useMemo(() => {
         let baseUsers = users || [];
         
-        // Deduplicate users by email, merging their platform footprints
-        const userMap = new Map<string, typeof baseUsers[0]>();
+        // Deduplicate users by email, merging their platform footprints and latest real activity
+        const userMap = new Map<string, typeof baseUsers[0] & { _effectiveActivity?: EffectiveUserActivity }>();
         
         for (const u of baseUsers) {
             if (!u.email) continue;
             const key = u.email.toLowerCase();
             const existing = userMap.get(key);
+            const uActivity = effectiveActivityByUserId.get(u.id);
             
             if (!existing) {
-                userMap.set(key, { ...u, platformsUsed: [...(u.platformsUsed || (u.deviceType ? [u.deviceType] : []))] });
+                userMap.set(key, {
+                    ...u,
+                    platformsUsed: [...(u.platformsUsed || (u.deviceType ? [u.deviceType] : []))],
+                    _effectiveActivity: uActivity,
+                });
             } else {
                 // Merge platforms
                 const existingPlatforms = existing.platformsUsed || [];
@@ -3201,10 +3486,24 @@ function AdminDashboardContent({
                 if ((u as any).userAgent) {
                     (existing as any).userAgent = ((existing as any).userAgent || '') + ' ' + (u as any).userAgent;
                 }
+
+                // Keep the most recent lastSeen across duplicate documents
+                const existingSeenMs = toDate(existing.lastSeen)?.getTime() ?? 0;
+                const newSeenMs = toDate(u.lastSeen)?.getTime() ?? 0;
+                if (newSeenMs > existingSeenMs) {
+                    existing.lastSeen = u.lastSeen;
+                }
+
+                // Keep the most recent effective activity (presence, sales, audit logs, catalog edits)
+                const existingActMs = existing._effectiveActivity?.at.getTime() ?? 0;
+                const newActMs = uActivity?.at.getTime() ?? 0;
+                if (uActivity && newActMs > existingActMs) {
+                    existing._effectiveActivity = uActivity;
+                }
                 
-                // Keep the most recent lastLoginAt and businessId
-                const existingDate = safeToDate(existing.lastLoginAt)?.getTime() || 0;
-                const newDate = safeToDate(u.lastLoginAt)?.getTime() || 0;
+                // Keep the most recent lastLoginAt / activity tenant
+                const existingDate = safeToDate(existing.lastLoginAt)?.getTime() || existingSeenMs;
+                const newDate = safeToDate(u.lastLoginAt)?.getTime() || newSeenMs;
                 if (newDate > existingDate) {
                     existing.lastLoginAt = u.lastLoginAt;
                     existing.businessId = u.businessId; // Prefer the tenant of the most recent login
@@ -3224,8 +3523,9 @@ function AdminDashboardContent({
         if (searchQuery) {
             const lowerQuery = searchQuery.toLowerCase();
             result = result.filter(u =>
-                u.name.toLowerCase().includes(lowerQuery) ||
-                u.email.toLowerCase().includes(lowerQuery) ||
+                (u.name || '').toLowerCase().includes(lowerQuery) ||
+                (u.email || '').toLowerCase().includes(lowerQuery) ||
+                (u.businessName || '').toLowerCase().includes(lowerQuery) ||
                 (businesses?.find(b => b.id === u.businessId)?.name || '').toLowerCase().includes(lowerQuery)
             );
         }
@@ -3257,19 +3557,21 @@ function AdminDashboardContent({
 
         // 4. Sort
         return [...result].sort((a, b) => {
-            if (sortBy === 'active') { // Most recent first
-                const dateA = a.lastSeen?.toDate ? a.lastSeen.toDate() : new Date(0);
-                const dateB = b.lastSeen?.toDate ? b.lastSeen.toDate() : new Date(0);
-                return dateB.getTime() - dateA.getTime();
+            if (sortBy === 'active') { // Most recent real activity first (presence + sales + product edits + audit logs)
+                const msA = a._effectiveActivity?.at.getTime() ?? toDate(a.lastSeen)?.getTime() ?? 0;
+                const msB = b._effectiveActivity?.at.getTime() ?? toDate(b.lastSeen)?.getTime() ?? 0;
+                return msB - msA;
             } else if (sortBy === 'joined') { // Newest first
-                const dateA = a.createdAt?.toDate ? a.createdAt.toDate() : new Date(0);
-                const dateB = b.createdAt?.toDate ? b.createdAt.toDate() : new Date(0);
-                return dateB.getTime() - dateA.getTime();
+                const msA = toDate(a.createdAt)?.getTime() ?? 0;
+                const msB = toDate(b.createdAt)?.getTime() ?? 0;
+                return msB - msA;
             } else {
-                return a.name.localeCompare(b.name);
+                const nameA = a.name || a.email || '';
+                const nameB = b.name || b.email || '';
+                return nameA.localeCompare(nameB);
             }
         });
-    }, [users, businesses, searchQuery, filterPlan, filterPlatform, sortBy]);
+    }, [users, businesses, effectiveActivityByUserId, searchQuery, filterPlan, filterPlatform, sortBy]);
 
     const platformAnalytics = useMemo(() => {
         const activeBusinesses = businesses?.filter(b => b.status !== 'deleted') || [];
@@ -3555,8 +3857,75 @@ function AdminDashboardContent({
         let customerLinkedSalesCount = 0;
         let backdatedSalesCount = 0;
 
+        // Real receipt printing breakdown — distinguishes sales where receipt printing
+        // was actually triggered (`receiptMethod === 'printed'`) from unprinted sales
+        // (`none`), digital/emailed receipts (`digital`), and legacy pre-tracking sales.
+        const excludedUserIdsForPrints = internalOwnerIds(allUsers);
+        const businessById = new Map<string, BusinessInstance>();
+        (businesses || []).forEach(b => { if (b?.id) businessById.set(b.id, b); });
+        const internalBizIds = new Set<string>(
+            (businesses || [])
+                .filter(b => b?.ownerId && excludedUserIdsForPrints.has(b.ownerId))
+                .map(b => b.id)
+        );
+
+        let printedReceiptsCount = 0;
+        let merchantPrintedCount = 0;
+        let digitalReceiptsCount = 0;
+        let noReceiptSalesCount = 0;
+        let legacyUntrackedReceiptsCount = 0;
+        const printBreakdownByBiz = new Map<string, {
+            businessId: string;
+            businessName: string;
+            isInternal: boolean;
+            printed: number;
+            reprints: number;
+            digital: number;
+            none: number;
+            legacy: number;
+            totalSales: number;
+        }>();
+
+        const getPrintBizRow = (bizId: string) => {
+            const key = bizId || 'unknown';
+            let row = printBreakdownByBiz.get(key);
+            if (!row) {
+                const biz = businessById.get(key);
+                row = {
+                    businessId: key,
+                    businessName: biz?.name || 'Unknown Business',
+                    isInternal: internalBizIds.has(key),
+                    printed: 0,
+                    reprints: 0,
+                    digital: 0,
+                    none: 0,
+                    legacy: 0,
+                    totalSales: 0,
+                };
+                printBreakdownByBiz.set(key, row);
+            }
+            return row;
+        };
+
         for (const r of convertedReceipts || []) {
             const receiptTotal = Number(r.total) || 0;
+            const bRow = getPrintBizRow(r.businessId);
+            bRow.totalSales += 1;
+            if (r.receiptMethod === 'printed') {
+                printedReceiptsCount += 1;
+                bRow.printed += 1;
+                if (!bRow.isInternal) merchantPrintedCount += 1;
+            } else if (r.receiptMethod === 'digital') {
+                digitalReceiptsCount += 1;
+                bRow.digital += 1;
+            } else if (r.receiptMethod === 'none') {
+                noReceiptSalesCount += 1;
+                bRow.none += 1;
+            } else {
+                legacyUntrackedReceiptsCount += 1;
+                bRow.legacy += 1;
+            }
+
             if (r.isOffline) {
                 offlineSalesCount += 1;
                 offlineSalesGmv += receiptTotal;
@@ -3582,6 +3951,54 @@ function AdminDashboardContent({
                 customerLinkedSalesCount += 1;
             }
         }
+
+        // Count manual reprints from receipt_prints collection
+        for (const p of receiptPrints || []) {
+            if (!p?.businessId) continue;
+            const bRow = getPrintBizRow(p.businessId);
+            bRow.reprints += 1;
+            if (!bRow.isInternal) merchantPrintedCount += 1;
+        }
+
+        const telemetryPrintedCount = (allUsers || []).reduce(
+            (sum, u) => sum + (Number((u as any)?.featureUsage?.pos_receipt_printed) || 0),
+            0
+        );
+        const telemetryReprintedCount = (allUsers || []).reduce(
+            (sum, u) => sum + (Number((u as any)?.featureUsage?.pos_receipt_reprinted) || 0),
+            0
+        );
+        const manualReprintsCount = Math.max(
+            receiptPrintsTotal ?? (receiptPrints?.length || 0),
+            telemetryReprintedCount
+        );
+        const trackedReceiptsCount = printedReceiptsCount + digitalReceiptsCount + noReceiptSalesCount;
+        const printedRatePct = trackedReceiptsCount > 0 ? (printedReceiptsCount / trackedReceiptsCount) * 100 : 0;
+        const totalReceiptsPrinted = printedReceiptsCount + manualReprintsCount;
+        const printedByBusiness = Array.from(printBreakdownByBiz.values())
+            .map((row) => {
+                const trackedSales = row.printed + row.digital + row.none;
+                return {
+                    ...row,
+                    trackedSales,
+                    printRate: trackedSales > 0 ? (row.printed / trackedSales) * 100 : 0,
+                };
+            })
+            .sort((a, b) => (b.printed + b.reprints) - (a.printed + a.reprints) || b.totalSales - a.totalSales);
+
+        const receiptPrintSummary = {
+            totalReceiptsPrinted,
+            printedReceiptsCount,
+            merchantPrintedCount,
+            manualReprintsCount,
+            digitalReceiptsCount,
+            noReceiptSalesCount,
+            legacyUntrackedReceiptsCount,
+            trackedReceiptsCount,
+            printedRatePct,
+            telemetryPrintedCount,
+            printedByBusiness,
+        };
 
         const offlineBusinessesCount = offlineBusinessIds.size;
         const cashlessSalesCount = bankTransferSalesCount + cardSalesCount;
@@ -3946,7 +4363,7 @@ function AdminDashboardContent({
         });
 
         const onlineTodayUsers = (allUsers || []).filter(u => {
-            const seen = toDate(u.lastSeen);
+            const seen = effectiveActivityByUserId.get(u.id)?.at ?? toDate(u.lastSeen);
             return seen && seen >= startOfToday;
         });
 
@@ -3981,8 +4398,9 @@ function AdminDashboardContent({
             backdatedSalesCount,
             backdatedSalesPct,
             avgUnitsPerSale,
+            receiptPrintSummary,
         };
-    }, [users, businesses, products, convertedReceipts, purchases, downloadClicks, velocityFilter]);
+    }, [users, businesses, products, convertedReceipts, purchases, downloadClicks, velocityFilter, receiptPrints, receiptPrintsTotal, effectiveActivityByUserId]);
 
 
     const handleOpenDetailModal = (type: 'active' | 'activated' | 'atRisk' | 'paying' | 'totalBusinesses' | 'inventoryActive' | 'generatingSales' | 'totalUsers' | 'onlineUsers') => {
@@ -4857,6 +5275,7 @@ function AdminDashboardContent({
                         receipts={convertedReceipts || []}
                         storefrontShares={storefrontShares}
                         receiptShares={receiptShares}
+                        receiptPrints={receiptPrints}
                     />
 
                     {/* App & Device Platform Ecosystem (Microsoft App vs Mobile App vs Web) */}
@@ -4998,6 +5417,27 @@ function AdminDashboardContent({
                                     </p>
                                     <p className="text-sm text-muted-foreground mt-2">Total number of sales</p>
                                     <p className="text-xs text-blue-600/80 font-semibold mt-4 flex items-center"><Download className="h-3 w-3 mr-1" /> Click to download certified visual</p>
+                                </CardContent>
+                            </Card>
+
+                            <Card className="group cursor-pointer hover:shadow-lg transition-transform hover:-translate-y-1 overflow-hidden relative border-emerald-500/20" onClick={() => setIsPrintedReceiptsOpen(true)}>
+                                <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/10 to-transparent pointer-events-none" />
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="flex justify-between items-center text-lg">
+                                        Receipts Printed
+                                        <div className="p-2 bg-emerald-100 dark:bg-emerald-900/30 rounded-full group-hover:bg-emerald-200 transition-colors">
+                                            <Printer className="h-5 w-5 text-emerald-600 dark:text-emerald-500" />
+                                        </div>
+                                    </CardTitle>
+                                </CardHeader>
+                                <CardContent>
+                                    <p className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-emerald-600 to-teal-400">
+                                        {analyticsData.receiptPrintSummary.totalReceiptsPrinted.toLocaleString()}
+                                    </p>
+                                    <p className="text-sm text-muted-foreground mt-2">
+                                        {analyticsData.receiptPrintSummary.printedRatePct.toFixed(1)}% of tracked sales · {analyticsData.receiptPrintSummary.merchantPrintedCount.toLocaleString()} merchant prints
+                                    </p>
+                                    <p className="text-xs text-emerald-600/80 font-semibold mt-4 flex items-center"><Printer className="h-3 w-3 mr-1" /> Click to view real print breakdown</p>
                                 </CardContent>
                             </Card>
 
@@ -5927,7 +6367,15 @@ function AdminDashboardContent({
                                                                 })()}
                                                             </TableCell>
                                                             <TableCell>
-                                                                <UserPresence lastSeen={user.lastSeen} />
+                                                                <UserPresence lastSeen={user._effectiveActivity?.at ?? user.lastSeen} />
+                                                                {user._effectiveActivity?.fromAppActivity && (
+                                                                    <div
+                                                                        className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 truncate max-w-[150px]"
+                                                                        title="Derived from live Firestore activity (client did not send a presence heartbeat, e.g. Mobile App or offline sync)"
+                                                                    >
+                                                                        {user._effectiveActivity.label}
+                                                                    </div>
+                                                                )}
                                                             </TableCell>
                                                             <TableCell>
                                                                 <div className="flex items-center gap-1">
@@ -6559,7 +7007,14 @@ function AdminDashboardContent({
 
                 {/* ======================== USAGE ANALYTICS TAB ======================== */}
                 <TabsContent value="usage" className="space-y-6">
-                    <UsageAnalyticsTab users={users || []} businesses={businesses || []} />
+                    <UsageAnalyticsTab
+                        users={users || []}
+                        businesses={businesses || []}
+                        products={products || []}
+                        receipts={convertedReceipts || []}
+                        recentAuditLogs={recentAuditLogs || []}
+                        effectiveActivityByUserId={effectiveActivityByUserId}
+                    />
                 </TabsContent>
 
                 {/* ======================== STOREFRONT & ORDERS TAB ======================== */}
@@ -6858,6 +7313,12 @@ function AdminDashboardContent({
                 businesses={businesses}
             />
 
+            <PrintedReceiptsDetailDialog
+                open={isPrintedReceiptsOpen}
+                onOpenChange={setIsPrintedReceiptsOpen}
+                summary={analyticsData.receiptPrintSummary}
+            />
+
             <SaaSMetricsDetailDialog
                 open={isSaaSMetricsOpen}
                 onOpenChange={setIsSaaSMetricsOpen}
@@ -7042,6 +7503,8 @@ export default function AdminDashboardPage() {
     const importAttemptsQuery = useMemoFirebase(() => query(collection(firestore, 'import_attempts'), orderBy('timestamp', 'desc'), limit(ADMIN_LOG_LIMIT)), [firestore]);
     const storefrontSharesQuery = useMemoFirebase(() => query(collection(firestore, 'storefront_shares'), orderBy('timestamp', 'desc'), limit(ADMIN_LOG_LIMIT)), [firestore]);
     const receiptSharesQuery = useMemoFirebase(() => query(collection(firestore, 'receipt_shares'), orderBy('timestamp', 'desc'), limit(ADMIN_LOG_LIMIT)), [firestore]);
+    const receiptPrintsQuery = useMemoFirebase(() => query(collection(firestore, 'receipt_prints'), orderBy('timestamp', 'desc'), limit(ADMIN_LOG_LIMIT)), [firestore]);
+    const recentAuditLogsQuery = useMemoFirebase(() => query(collectionGroup(firestore, 'auditLogs'), orderBy('createdAt', 'desc'), limit(ADMIN_LOG_LIMIT)), [firestore]);
     const onlineOrdersQuery = useMemoFirebase(() => query(collectionGroup(firestore, 'onlineOrders'), orderBy('createdAt', 'desc'), limit(ADMIN_LOG_LIMIT)), [firestore]);
     const referralsQuery = useMemoFirebase(() => query(collection(firestore, 'referrals'), orderBy('createdAt', 'desc')), [firestore]);
 
@@ -7069,6 +7532,8 @@ export default function AdminDashboardPage() {
     const { data: importAttempts, isLoading: importAttemptsLoading } = useCollection<any>(importAttemptsQuery);
     const { data: storefrontShares, isLoading: storefrontSharesLoading } = useCollection<any>(storefrontSharesQuery);
     const { data: receiptShares, isLoading: receiptSharesLoading } = useCollection<any>(receiptSharesQuery);
+    const { data: receiptPrints } = useCollection<any>(receiptPrintsQuery);
+    const { data: recentAuditLogs } = useCollection<any>(recentAuditLogsQuery);
     const { data: onlineOrders, isLoading: onlineOrdersLoading } = useCollection<any>(onlineOrdersQuery);
     const { data: referrals, isLoading: referralsLoading } = useCollection<ReferralRecord>(referralsQuery);
 
@@ -7123,6 +7588,8 @@ export default function AdminDashboardPage() {
         importAttempts={importAttempts || []}
         storefrontShares={storefrontShares || []}
         receiptShares={receiptShares || []}
+        receiptPrints={receiptPrints || []}
+        recentAuditLogs={recentAuditLogs || []}
         onlineOrders={onlineOrders || []}
         referrals={referrals || []}
         invoices={invoices || []}

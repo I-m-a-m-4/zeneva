@@ -169,14 +169,22 @@ export function useSessionTracker(userId: string | null | undefined) {
       }
     };
 
+    const handleOnline = () => {
+      updateDoc(userDocRef, {
+        lastSeen: serverTimestamp(),
+      }).catch(() => {});
+    };
+
     initTracker();
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('online', handleOnline);
       endSession();
     };
   }, [userId]);

@@ -2,6 +2,7 @@ import { adminFirestore } from '@/firebase/admin';
 import {
   ZENGTM_CACHE_KEYS,
   ZENGTM_TTL,
+  currentUsageMonthKey,
   zengtmCacheGet,
   zengtmCacheInvalidate,
   zengtmCacheSet,
@@ -13,7 +14,9 @@ import {
 export type ApiProviderKey =
   | 'keenable'
   | 'exa'
+  | 'prospeo'
   | 'moltseats'
+  | 'zerobounce'
   | 'port25_socket'
   | 'cerebras'
   | 'groq'
@@ -452,12 +455,26 @@ export const API_PROVIDER_META: Record<
     monthlyQuota: 1_000,
     costLabel: 'API Credits',
   },
+  prospeo: {
+    label: 'Prospeo Decision-Maker',
+    role: 'Verified executive email discovery (90%+ Core ICP)',
+    quotaLabel: '100 / mo',
+    monthlyQuota: 100,
+    costLabel: '$0 Free Tier',
+  },
   moltseats: {
     label: 'Moltseats B2B',
     role: 'Surgical decision-maker enrichment (90%+ fit)',
     quotaLabel: 'Strategic Use',
     monthlyQuota: 500,
     costLabel: 'Credits',
+  },
+  zerobounce: {
+    label: 'ZeroBounce Verifier',
+    role: 'HTTPS mailbox verification fallback',
+    quotaLabel: '100 / mo',
+    monthlyQuota: 100,
+    costLabel: 'API Credits',
   },
   port25_socket: {
     label: 'Port 25 Socket Verifier',
@@ -750,6 +767,7 @@ export async function trackCampaignApiUsage(
 
 export async function getCampaignApiUsage(campaignId?: string): Promise<{
   campaignId: string;
+  month: string;
   providers: Array<{
     key: ApiProviderKey;
     label: string;
@@ -762,16 +780,19 @@ export async function getCampaignApiUsage(campaignId?: string): Promise<{
   }>;
   totalCalls: number;
 }> {
+  const month = currentUsageMonthKey();
   const safeId = campaignId ? campaignId.replace(/[^a-zA-Z0-9_-]/g, '_') : 'summary';
   const docId = campaignId && campaignId !== 'all' ? `campaign_${safeId}` : 'summary';
 
-  // Read telemetry straight from Upstash Redis / memory — ZERO Firestore reads!
-  const raw: Record<string, any> = await zengtmGetApiUsage(docId);
+  // Read monthly-scoped telemetry straight from Upstash Redis / memory — ZERO Firestore reads!
+  const raw: Record<string, any> = await zengtmGetApiUsage(docId, month);
 
   const keys: ApiProviderKey[] = [
     'keenable',
     'exa',
+    'prospeo',
     'moltseats',
+    'zerobounce',
     'port25_socket',
     'cerebras',
     'groq',
@@ -798,6 +819,7 @@ export async function getCampaignApiUsage(campaignId?: string): Promise<{
 
   return {
     campaignId: campaignId || 'all',
+    month,
     providers,
     totalCalls,
   };

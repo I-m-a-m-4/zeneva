@@ -161,6 +161,14 @@ export const FEATURE_EVENTS: FeatureEventDef[] = [
     opportunity: 'sellers',
   },
   {
+    key: 'pos_receipt_reprinted',
+    label: 'Receipt reprinted from details',
+    category: 'pos',
+    question: 'How often do cashiers manually print or reprint from receipt details?',
+    where: 'receipts/details',
+    opportunity: 'sellers',
+  },
+  {
     key: 'pos_receipt_emailed',
     label: 'Receipt emailed',
     category: 'pos',

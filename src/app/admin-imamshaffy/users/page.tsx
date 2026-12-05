@@ -63,7 +63,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
-import { collection, doc, query, where, deleteDoc, runTransaction } from 'firebase/firestore';
+import { collection, collectionGroup, doc, query, where, orderBy, limit, deleteDoc, runTransaction } from 'firebase/firestore';
 import type { UserProfile, Invitation, BusinessInstance } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
@@ -90,7 +90,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { downloadCsv } from '@/lib/csv';
-import { UserPresence, formatDuration, toDate } from '@/components/admin/user-detail/user-primitives';
+import { UserPresence, formatDuration, toDate, buildEffectiveUserActivityMap } from '@/components/admin/user-detail/user-primitives';
 import {
   businessIndex,
   planOf,
@@ -281,9 +281,38 @@ export default function UsersPage() {
   }, [currentUser?.businessId, firestore]);
   const { data: invitations, isLoading: areInvitationsLoading } = useCollection<Invitation>(invitationsQuery);
 
+  // Bounded live activity feeds (non-blocking) so users on clients without a
+  // web presence heartbeat (e.g. Expo Mobile App or offline syncs) still sort
+  // accurately under "Last active" whenever they record sales or edit stock.
+  const recentAuditLogsQuery = useMemoFirebase(() => {
+    if (!firestore || !canManageUsers) return null;
+    return query(collectionGroup(firestore, 'auditLogs'), orderBy('createdAt', 'desc'), limit(250));
+  }, [canManageUsers, firestore]);
+  const recentReceiptsQuery = useMemoFirebase(() => {
+    if (!firestore || !canManageUsers) return null;
+    return query(collection(firestore, 'receipts'), orderBy('createdAt', 'desc'), limit(250));
+  }, [canManageUsers, firestore]);
+  const recentProductsQuery = useMemoFirebase(() => {
+    if (!firestore || !canManageUsers) return null;
+    return query(collection(firestore, 'products'), orderBy('updatedAt', 'desc'), limit(250));
+  }, [canManageUsers, firestore]);
+  const { data: recentAuditLogs } = useCollection<any>(recentAuditLogsQuery);
+  const { data: recentReceipts } = useCollection<any>(recentReceiptsQuery);
+  const { data: recentProducts } = useCollection<any>(recentProductsQuery);
+
   const isLoading = isProfileLoading || areUsersLoading || areBusinessesLoading || areInvitationsLoading;
 
   const bizIndex = React.useMemo(() => businessIndex(businesses), [businesses]);
+  const effectiveActivityByUserId = React.useMemo(
+    () => buildEffectiveUserActivityMap({
+      users: users ?? [],
+      businesses: businesses ?? [],
+      receipts: recentReceipts ?? [],
+      products: recentProducts ?? [],
+      auditLogs: recentAuditLogs ?? [],
+    }),
+    [users, businesses, recentReceipts, recentProducts, recentAuditLogs]
+  );
 
   const [accountTypeFilter, setAccountTypeFilter] = React.useState<'all' | 'registered' | 'incomplete'>('all');
 
@@ -398,10 +427,14 @@ export default function UsersPage() {
     return filtered.sort((a, b) => {
       if (sortBy === 'usage') return (b.totalUsageSeconds ?? 0) - (a.totalUsageSeconds ?? 0);
       if (sortBy === 'name') return (a.name || 'Incomplete Signup').localeCompare(b.name || 'Incomplete Signup');
-      const key = sortBy === 'joined' ? 'createdAt' : 'lastSeen';
-      return (toDate((b as any)[key])?.getTime() ?? 0) - (toDate((a as any)[key])?.getTime() ?? 0);
+      if (sortBy === 'joined') {
+        return (toDate((b as any).createdAt)?.getTime() ?? 0) - (toDate((a as any).createdAt)?.getTime() ?? 0);
+      }
+      const msA = effectiveActivityByUserId.get(a.id)?.at.getTime() ?? toDate(a.lastSeen)?.getTime() ?? 0;
+      const msB = effectiveActivityByUserId.get(b.id)?.at.getTime() ?? toDate(b.lastSeen)?.getTime() ?? 0;
+      return msB - msA;
     });
-  }, [users, accountTypeFilter, bizIndex, search, roleFilter, statusFilter, planFilter, segmentFilter, platformFilter, sortBy]);
+  }, [users, accountTypeFilter, bizIndex, effectiveActivityByUserId, search, roleFilter, statusFilter, planFilter, segmentFilter, platformFilter, sortBy]);
 
   const handleExport = () => {
     const rows = [
@@ -630,6 +663,8 @@ export default function UsersPage() {
                     {shouldRenderRows ? (
                       visibleUsers.map((user) => {
                       const business = user.businessId ? bizIndex.get(user.businessId) : undefined;
+                      const activity = effectiveActivityByUserId.get(user.id);
+                      const effectiveSeen = activity?.at ?? toDate(user.lastSeen);
                       const segment = segmentOf(user);
                       const outdated = !!user.appVersion && user.appVersion !== AppConfig.version;
                       return (
@@ -669,8 +704,8 @@ export default function UsersPage() {
                               <span> · {formatDuration(user.totalUsageSeconds ?? 0)}</span>
                               <span className="sm:hidden">
                                 {' · '}
-                                {toDate(user.lastSeen)
-                                  ? formatDistanceToNow(toDate(user.lastSeen)!, { addSuffix: true })
+                                {effectiveSeen
+                                  ? formatDistanceToNow(effectiveSeen, { addSuffix: true })
                                   : 'Never'}
                               </span>
                             </div>
@@ -690,7 +725,15 @@ export default function UsersPage() {
                             {formatDuration(user.totalUsageSeconds ?? 0)}
                           </TableCell>
                           <TableCell className="hidden sm:table-cell">
-                            <UserPresence lastSeen={user.lastSeen} />
+                            <UserPresence lastSeen={effectiveSeen ?? user.lastSeen} />
+                            {activity?.fromAppActivity && (
+                              <div
+                                className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 truncate max-w-[140px]"
+                                title="Derived from live Firestore activity (client did not send a presence heartbeat, e.g. Mobile App or offline sync)"
+                              >
+                                {activity.label}
+                              </div>
+                            )}
                           </TableCell>
                           <TableCell className="hidden lg:table-cell">
                             <Badge variant="outline" className={`whitespace-nowrap text-[10px] ${SEGMENT_BADGE_CLASS[segment]}`}>
