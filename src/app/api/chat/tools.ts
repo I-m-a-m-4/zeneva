@@ -18,6 +18,19 @@ import {
   resolveProductAlternativesFromWeb,
   scanNafdacSafetyAlertsFromWeb,
 } from '@/lib/server/web-intelligence';
+import {
+  buildRefundPlan,
+  isReceiptRefundedOrPartial,
+  isRevenueReceipt,
+  receiptNetLineQty,
+  receiptNetProfit,
+  receiptNetTotal,
+  receiptRefundedAmount,
+  receiptRefundStatus,
+  REFUND_METHODS,
+} from '@/lib/refunds';
+import { normalizeMultiplier, resolveCatalogUnitPrice } from '@/lib/uom';
+import type { PricingTier, RefundMethod } from '@/types';
 
 /**
  * Zen AI's toolkit.
@@ -124,7 +137,7 @@ function bucketByDay(
   let counted = 0, undated = 0, future = 0, older = 0, brokenRevenue = 0;
 
   for (const r of receipts) {
-    const amount = r.total ?? 0;
+    const amount = receiptNetTotal(r);
     const ms = toMillis(r.createdAt);
 
     if (!ms) { undated++; brokenRevenue += amount; continue; }
@@ -155,9 +168,10 @@ function unplacedNote(b: ReturnType<typeof bucketByDay>, currency: string): stri
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-/** Only 'paid' receipts count as revenue. Legacy docs have no status — treat
- *  those as paid, which is how the rest of the app reads them. */
-const isPaid = (r: any) => (r.status ?? 'paid') === 'paid';
+/** Only settled receipts with net positive revenue count (paid + partially_refunded).
+ *  Legacy docs have no status — treat those as paid. Unpaid/pending invoices and fully
+ *  refunded sales are excluded. */
+const isPaid = (r: any) => isRevenueReceipt(r);
 
 /**
  * A service has no stock to run out of.
@@ -650,12 +664,17 @@ const WORKFLOWS: Record<string, { title: string; intro: string; steps: string[];
     hrefLabel: 'Manage branches',
   },
   refund: {
-    title: 'Refund or return a sale',
-    intro: 'Refunds start from the original receipt, so stock goes back correctly.',
+    title: 'Process a full or partial sale refund',
+    intro: 'Refunds keep the original receipt intact with a full audit trail, optional restocking (for sellable vs. damaged goods), and automatic net-revenue reconciliation.',
     steps: [
-      'Open Receipts and find the sale.',
-      'Open it and choose the refund, return, or void option (Admin PIN required if void approval is enabled in Settings → Personalization).',
-      'Pick which items are coming back and confirm. Stock is returned and the action is written to the audit log.',
+      'Open Receipts (/receipts) and find the sale by receipt number, customer, item, or amount.',
+      'Open the receipt preview drawer (or click the ⋯ menu / Open Full Page) and tap Process Refund.',
+      'Choose Full Refund or Partial / Item Return (pick exact returned quantities per item).',
+      'Toggle "Restock returned items to inventory" ON for sellable returns (respects pack/carton UoM multipliers) or OFF for damaged/expired items.',
+      'Pick Refund Method (Cash, Bank Transfer, Card, or Store Credit), select a Reason, and confirm. You can also ask me right here — e.g. "refund receipt #rec-1234" — and I will prepare an approval card.',
+    ],
+    tips: [
+      'Use Process Refund for genuine customer returns so you keep a permanent audit trail; use Void Sale only to completely erase a cashier mistake.',
     ],
     href: '/receipts',
     hrefLabel: 'Open Receipts',
@@ -1523,30 +1542,37 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             paidBetween(start, end),
             expensesBetween(start, end),
           ]);
-          const revenue = round2(receipts.reduce((s, r) => s + (r.total ?? 0), 0));
-          const grossProfit = round2(receipts.reduce((s, r) => s + (r.profit ?? 0), 0));
+          const allPeriodReceipts = (await receiptsSince(PERIOD_DAYS[period] ?? 31)).filter((r) => {
+            const t = toMillis(r.createdAt);
+            return t >= start.getTime() && t < end.getTime();
+          });
+          const refundedTotal = round2(allPeriodReceipts.reduce((s, r) => s + receiptRefundedAmount(r), 0));
+          const revenue = round2(receipts.reduce((s, r) => s + receiptNetTotal(r), 0));
+          const grossProfit = round2(receipts.reduce((s, r) => s + receiptNetProfit(r), 0));
           const operatingExpenses = round2(periodExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0));
           const netProfit = round2(grossProfit - operatingExpenses);
 
           const byMethod: Record<string, number> = {};
           for (const r of receipts) {
             const m = r.paymentMethod ?? 'Unknown';
-            byMethod[m] = round2((byMethod[m] ?? 0) + (r.total ?? 0));
+            byMethod[m] = round2((byMethod[m] ?? 0) + receiptNetTotal(r));
           }
           return {
             type: 'METRICS',
             title: `Sales & Profit — ${label}`,
             period: label,
             revenue,
+            refundedTotal,
             grossProfit,
             operatingExpenses,
             netProfit,
             expenseCount: periodExpenses.length,
             tiles: [
-              money('Revenue', revenue),
+              money('Revenue', revenue, refundedTotal > 0 ? `Net after ${currency}${refundedTotal.toLocaleString()} refunded` : undefined),
               money('Gross Profit', grossProfit, 'Revenue − Cost of Goods'),
               money('Expenses', operatingExpenses, `${periodExpenses.length} logged expense${periodExpenses.length === 1 ? '' : 's'}`),
               money('Net Profit', netProfit, 'Gross Profit − Operating Expenses'),
+              ...(refundedTotal > 0 ? [money('Refunded', refundedTotal)] : []),
               count('Transactions', receipts.length),
               money('Avg order', receipts.length ? round2(revenue / receipts.length) : 0),
               percent('Net Margin', revenue > 0 ? round2((netProfit / revenue) * 100) : 0),
@@ -1573,32 +1599,36 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           const day = date || new Date().toISOString().slice(0, 10);
           const start = new Date(`${day}T00:00:00`);
           const end = new Date(start.getTime() + DAY_MS);
-          const receipts = (await receiptsSince(90)).filter((r) => {
+          const allDayReceipts = (await receiptsSince(90)).filter((r) => {
             const t = toMillis(r.createdAt);
             return t >= start.getTime() && t < end.getTime();
           });
+          const receipts = allDayReceipts.filter(isPaid);
+          const refundedTotal = round2(allDayReceipts.reduce((s, r) => s + receiptRefundedAmount(r), 0));
 
-          const revenue = round2(receipts.reduce((s, r) => s + (r.total ?? 0), 0));
-          const profit = round2(receipts.reduce((s, r) => s + (r.profit ?? 0), 0));
+          const revenue = round2(receipts.reduce((s, r) => s + receiptNetTotal(r), 0));
+          const profit = round2(receipts.reduce((s, r) => s + receiptNetProfit(r), 0));
           const transactions = receipts.length;
           const units = receipts.reduce(
-            (s, r) => s + (r.items ?? []).reduce((a: number, i: any) => a + (i.quantity ?? 0), 0), 0,
+            (s, r) => s + (r.items ?? []).reduce((a: number, _i: any, idx: number) => a + receiptNetLineQty(r, idx), 0), 0,
           );
           const byMethod: Record<string, number> = {};
           const byProduct = new Map<string, { name: string; units: number; revenue: number }>();
           for (const r of receipts) {
             const m = r.paymentMethod ?? 'Unknown';
-            byMethod[m] = round2((byMethod[m] ?? 0) + (r.total ?? 0));
-            for (const item of r.items ?? []) {
-              if (!item?.productId) continue;
+            byMethod[m] = round2((byMethod[m] ?? 0) + receiptNetTotal(r));
+            (r.items ?? []).forEach((item: any, idx: number) => {
+              if (!item?.productId) return;
+              const qty = receiptNetLineQty(r, idx);
+              if (qty <= 0) return;
               const row = byProduct.get(item.productId) ?? { name: item.name ?? 'Unknown', units: 0, revenue: 0 };
-              row.units += item.quantity ?? 0;
-              row.revenue = round2(row.revenue + ((item.price ?? 0) * (item.quantity ?? 0)));
+              row.units += qty;
+              row.revenue = round2(row.revenue + ((item.price ?? 0) * qty));
               byProduct.set(item.productId, row);
-            }
+            });
           }
           const topItems = [...byProduct.values()].sort((a, b) => b.units - a.units).slice(0, 3);
-          const debt = round2(receipts.filter((r) => r.paymentMethod === 'Invoice' && (r.status === 'unpaid' || r.status === 'pending')).reduce((s, r) => s + (r.total ?? 0), 0));
+          const debt = round2(allDayReceipts.filter((r) => r.paymentMethod === 'Invoice' && (r.status === 'unpaid' || r.status === 'pending')).reduce((s, r) => s + (r.total ?? 0), 0));
 
           const methodRows = Object.entries(byMethod)
             .sort((a, b) => b[1] - a[1])
@@ -1611,15 +1641,18 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           return {
             type: 'CHART', chartKind: 'bar',
             title: `Daily report — ${day}`,
-            subtitle: `${transactions} transaction${transactions === 1 ? '' : 's'}, ${units} units`,
+            subtitle: `${transactions} transaction${transactions === 1 ? '' : 's'}, ${units} units${refundedTotal > 0 ? ` · ${currency}${refundedTotal.toLocaleString()} refunded` : ''}`,
             xKey: 'Method',
             series: [{ key: 'Taken', label: 'Taken', format: 'currency', color: '#ea580c' }],
             highlights: [
               { label: 'Takings', value: revenue, format: 'currency' },
               { label: 'Profit', value: profit, format: 'currency' },
               { label: 'Transactions', value: transactions, format: 'number' },
-              { label: 'Debt owed', value: debt, format: 'currency' },
+              ...(refundedTotal > 0
+                ? [{ label: 'Refunded', value: refundedTotal, format: 'currency' as const }]
+                : [{ label: 'Debt owed', value: debt, format: 'currency' as const }]),
             ],
+            refundedTotal,
             note: topItems.length
               ? `Top sellers: ${topItems.map((t) => `${t.name} (${t.units})`).join(', ')}.`
               : undefined,
@@ -1931,10 +1964,11 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             paidBetween(start, end),
             paidBetween(prevStart, start),
           ]);
-          const sum = (rows: any[], key: string) => rows.reduce((s, r) => s + (r[key] ?? 0), 0);
+          const sumRev = (rows: any[]) => rows.reduce((s, r) => s + receiptNetTotal(r), 0);
+          const sumProfit = (rows: any[]) => rows.reduce((s, r) => s + receiptNetProfit(r), 0);
           const growth = (a: number, b: number) => (b > 0 ? round2(((a - b) / b) * 100) : a > 0 ? 100 : 0);
-          const curRev = sum(current, 'total'), prevRev = sum(previous, 'total');
-          const curProfit = sum(current, 'profit'), prevProfit = sum(previous, 'profit');
+          const curRev = sumRev(current), prevRev = sumRev(previous);
+          const curProfit = sumProfit(current), prevProfit = sumProfit(previous);
           return {
             type: 'METRICS',
             title: `${label} vs previous`,
@@ -1963,13 +1997,15 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           const receipts = await paidBetween(start, end);
           const totals = new Map<string, { name: string; quantity: number; revenue: number }>();
           for (const r of receipts) {
-            for (const item of r.items ?? []) {
-              if (!item?.productId) continue;
+            (r.items ?? []).forEach((item: any, idx: number) => {
+              if (!item?.productId) return;
+              const qty = receiptNetLineQty(r, idx);
+              if (qty <= 0) return;
               const row = totals.get(item.productId) ?? { name: item.name ?? 'Unknown', quantity: 0, revenue: 0 };
-              row.quantity += item.quantity ?? 0;
-              row.revenue += (item.price ?? 0) * (item.quantity ?? 0);
+              row.quantity += qty;
+              row.revenue += (item.price ?? 0) * qty;
               totals.set(item.productId, row);
-            }
+            });
           }
           const ranked = [...totals.entries()]
             .sort(([, a], [, b]) => (rankBy === 'quantity' ? b.quantity - a.quantity : b.revenue - a.revenue))
@@ -2010,13 +2046,15 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           const receipts = await paidBetween(start, end);
           const totals = new Map<string, { name: string; quantity: number; revenue: number }>();
           for (const r of receipts) {
-            for (const item of r.items ?? []) {
-              if (!item?.productId) continue;
+            (r.items ?? []).forEach((item: any, idx: number) => {
+              if (!item?.productId) return;
+              const qty = receiptNetLineQty(r, idx);
+              if (qty <= 0) return;
               const row = totals.get(item.productId) ?? { name: item.name ?? 'Unknown', quantity: 0, revenue: 0 };
-              row.quantity += item.quantity ?? 0;
-              row.revenue += (item.price ?? 0) * (item.quantity ?? 0);
+              row.quantity += qty;
+              row.revenue += (item.price ?? 0) * qty;
               totals.set(item.productId, row);
-            }
+            });
           }
           // `.entries()`, not `.values()` — the productId is what joins these
           // receipt-derived rows back to the catalogue for the card view.
@@ -2071,10 +2109,11 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           const dow = Array.from({ length: 7 }, () => ({ revenue: 0, transactions: 0 }));
           for (const r of receipts) {
             const d = new Date(toMillis(r.createdAt));
+            const net = receiptNetTotal(r);
             const h = hours[d.getHours()];
-            h.revenue = round2(h.revenue + (r.total ?? 0)); h.transactions++;
+            h.revenue = round2(h.revenue + net); h.transactions++;
             const w = dow[d.getDay()];
-            w.revenue = round2(w.revenue + (r.total ?? 0)); w.transactions++;
+            w.revenue = round2(w.revenue + net); w.transactions++;
           }
           const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
           const busiestHour = hours.reduce((best, h, i) => (h.revenue > hours[best].revenue ? i : best), 0);
@@ -2118,12 +2157,111 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
               When: new Date(toMillis(r.createdAt)).toISOString(),
               Receipt: r.receiptNumber ?? r.id.slice(0, 8),
               Items: (r.items ?? []).length,
-              Total: round2(r.total ?? 0),
+              Total: round2(receiptNetTotal(r)),
               Method: r.paymentMethod ?? '—',
-              Status: r.status ?? 'paid',
+              Status: receiptRefundStatus(r) !== 'none' ? receiptRefundStatus(r) : (r.status ?? 'paid'),
             })),
           };
         } catch (e: any) { return fail('Failed to load transactions', e); }
+      },
+    }),
+
+    getRefundSummary: tool({
+      description:
+        'Summarize refunded and partially refunded sales over a period: total refunded, refund count, refund rate %, top returned items, and breakdown by method & reason.',
+      inputSchema: z.object({
+        period: z.enum(['today', 'yesterday', 'last7days', 'last30days', 'last90days', 'thisMonth', 'lastMonth']).default('last30days'),
+      }),
+      execute: async ({ period }) => {
+        try {
+          const { start, end, label } = periodRange(period);
+          const allRows = (await receiptsSince(PERIOD_DAYS[period] ?? 30)).filter((r) => {
+            const t = toMillis(r.createdAt);
+            return t >= start.getTime() && t < end.getTime();
+          });
+
+          const refundedReceipts = allRows.filter((r) => isReceiptRefundedOrPartial(r) || receiptRefundedAmount(r) > 0);
+          const grossSales = round2(allRows.reduce((s, r) => s + (Number(r.total) || 0), 0));
+          const totalRefunded = round2(refundedReceipts.reduce((s, r) => s + receiptRefundedAmount(r), 0));
+          const refundRatePct = grossSales > 0 ? round2((totalRefunded / grossSales) * 100) : 0;
+
+          let fullCount = 0;
+          let partialCount = 0;
+          const byMethod: Record<string, number> = {};
+          const byReason: Record<string, { count: number; amount: number }> = {};
+          const returnedItems = new Map<string, { name: string; qty: number; amount: number }>();
+
+          for (const r of refundedReceipts) {
+            const st = receiptRefundStatus(r);
+            if (st === 'refunded') fullCount++;
+            else partialCount++;
+
+            const entries = Array.isArray(r.refunds) ? r.refunds : [];
+            if (entries.length === 0) {
+              const amt = receiptRefundedAmount(r);
+              byMethod[r.paymentMethod ?? 'Cash'] = round2((byMethod[r.paymentMethod ?? 'Cash'] ?? 0) + amt);
+              const reasonRow = byReason['Refunded'] ?? { count: 0, amount: 0 };
+              reasonRow.count++;
+              reasonRow.amount = round2(reasonRow.amount + amt);
+              byReason['Refunded'] = reasonRow;
+              continue;
+            }
+
+            for (const entry of entries) {
+              const amt = Number(entry?.amount) || 0;
+              const m = entry?.method || 'Cash';
+              byMethod[m] = round2((byMethod[m] ?? 0) + amt);
+              const rsn = String(entry?.reason || 'Unspecified').trim() || 'Unspecified';
+              const reasonRow = byReason[rsn] ?? { count: 0, amount: 0 };
+              reasonRow.count++;
+              reasonRow.amount = round2(reasonRow.amount + amt);
+              byReason[rsn] = reasonRow;
+
+              for (const it of entry?.items ?? []) {
+                const key = it?.productId || it?.name || 'unknown';
+                const row = returnedItems.get(key) ?? { name: it?.name || 'Unknown', qty: 0, amount: 0 };
+                row.qty = round2(row.qty + (Number(it?.quantity) || 0));
+                row.amount = round2(row.amount + (Number(it?.refundAmount) || 0));
+                returnedItems.set(key, row);
+              }
+            }
+          }
+
+          const topReturned = [...returnedItems.values()]
+            .sort((a, b) => b.amount - a.amount)
+            .slice(0, 8);
+
+          return {
+            type: 'METRICS',
+            title: `Refunds & Returns — ${label}`,
+            period: label,
+            currency,
+            totalRefunded,
+            refundedReceiptCount: refundedReceipts.length,
+            fullRefundCount: fullCount,
+            partialRefundCount: partialCount,
+            refundRatePct,
+            tiles: [
+              money('Total Refunded', totalRefunded),
+              count('Refunded Sales', refundedReceipts.length, `${fullCount} full · ${partialCount} partial`),
+              percent('Refund Rate', refundRatePct, 'Share of gross sales'),
+              money('Net Retained Sales', round2(Math.max(0, grossSales - totalRefunded))),
+            ],
+            byMethod,
+            byReason,
+            topReturnedItems: topReturned,
+            recentRefunds: refundedReceipts
+              .sort((a, b) => toMillis(b.lastRefundedAt || b.createdAt) - toMillis(a.lastRefundedAt || a.createdAt))
+              .slice(0, 10)
+              .map((r) => ({
+                receipt: r.receiptNumber ?? r.id.slice(0, 8),
+                customer: r.customer?.name ?? 'Walk-in',
+                refunded: receiptRefundedAmount(r),
+                status: receiptRefundStatus(r),
+              })),
+            links: [{ label: 'Open Receipts', href: '/receipts' }],
+          };
+        } catch (e: any) { return fail('Failed to summarize refunds', e); }
       },
     }),
 
@@ -2320,7 +2458,7 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           for (const r of receipts) {
             const key = r.branchId ?? 'unassigned';
             const row = totals.get(key) ?? { revenue: 0, transactions: 0 };
-            row.revenue = round2(row.revenue + (r.total ?? 0)); row.transactions++;
+            row.revenue = round2(row.revenue + receiptNetTotal(r)); row.transactions++;
             totals.set(key, row);
           }
           return {
@@ -2355,7 +2493,7 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           for (const r of receipts) {
             const key = r.createdBy ?? 'unknown';
             const row = totals.get(key) ?? { revenue: 0, transactions: 0 };
-            row.revenue = round2(row.revenue + (r.total ?? 0)); row.transactions++;
+            row.revenue = round2(row.revenue + receiptNetTotal(r)); row.transactions++;
             totals.set(key, row);
           }
           return {
@@ -2432,7 +2570,8 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             paidBetween(month.start, month.end),
             allProducts(),
           ]);
-          const sum = (rows: any[], k: string) => rows.reduce((s, r) => s + (r[k] ?? 0), 0);
+          const sumRev = (rows: any[]) => rows.reduce((s, r) => s + receiptNetTotal(r), 0);
+          const sumProfit = (rows: any[]) => rows.reduce((s, r) => s + receiptNetProfit(r), 0);
           const retail = products.reduce((s, p) => s + Math.max(0, p.stock ?? 0) * (p.price ?? 0), 0);
           // Stock counts exclude services: they sit in the same collection and
           // carry stock 0 because the field is shared, so counting them makes
@@ -2444,10 +2583,10 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             type: 'METRICS',
             title: 'Business snapshot',
             tiles: [
-              money('Revenue today', sum(todayRows, 'total')),
+              money('Revenue today', sumRev(todayRows)),
               count('Sales today', todayRows.length),
-              money('Revenue this month', sum(monthRows, 'total')),
-              money('Profit this month', sum(monthRows, 'profit')),
+              money('Revenue this month', sumRev(monthRows)),
+              money('Profit this month', sumProfit(monthRows)),
               money('Unsold stock value', retail),
               count('Low stock items', low),
             ],
@@ -2750,26 +2889,42 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
     }),
 
     proposePriceChange: tool({
-      description: 'Propose a selling price change. Streams an approval card. Does NOT write to the database.',
+      description:
+        'Propose a retail or wholesale selling price change for a product. Streams an approval card. Does NOT write to the database.',
       inputSchema: z.object({
-        productId: z.string(), productName: z.string(),
-        currentPrice: z.number(), newPrice: z.number().min(0.01),
+        productId: z.string(),
+        productName: z.string(),
+        currentPrice: z.number().min(0),
+        newPrice: z.number().min(0.01),
+        priceType: z.enum(['retail', 'wholesale']).default('retail').describe('Whether updating the retail selling price or wholesalePrice.'),
         reason: z.string(),
       }),
       execute: async (p) => {
+        const priceType = p.priceType ?? 'retail';
         if (p.newPrice <= 0) return { error: 'Price must be a positive number.' };
-        if (p.currentPrice <= 0) return { error: 'Current price is zero or missing, so the change cannot be validated.' };
-        const changePercent = round2(((p.newPrice - p.currentPrice) / p.currentPrice) * 100);
-        if (Math.abs(changePercent) > 200) {
-          return { error: `Blocked: a ${changePercent}% price change is unusually large. Verify the figure and propose a smaller adjustment.` };
+        if (priceType === 'retail' && p.currentPrice <= 0) {
+          return { error: 'Current retail price is zero or missing, so the change cannot be validated.' };
+        }
+        const changePercent =
+          p.currentPrice > 0 ? round2(((p.newPrice - p.currentPrice) / p.currentPrice) * 100) : null;
+        if (changePercent !== null && Math.abs(changePercent) > 200) {
+          return {
+            error: `Blocked: a ${changePercent}% price change is unusually large. Verify the figure and propose a smaller adjustment.`,
+          };
         }
         return {
-          type: 'PROPOSAL', action: 'PRICE_CHANGE',
-          proposalId: `prop_price_${p.productId}_${p.newPrice}`,
-          productId: p.productId, productName: p.productName,
-          currentValue: p.currentPrice, newValue: p.newPrice,
-          changePercent, reason: p.reason,
-          status: 'PENDING_APPROVAL', currency,
+          type: 'PROPOSAL',
+          action: 'PRICE_CHANGE',
+          proposalId: `prop_price_${priceType}_${p.productId}_${p.newPrice}`,
+          productId: p.productId,
+          productName: p.productName,
+          priceType,
+          currentValue: p.currentPrice,
+          newValue: p.newPrice,
+          changePercent,
+          reason: p.reason,
+          status: 'PENDING_APPROVAL',
+          currency,
         };
       },
     }),
@@ -2853,15 +3008,17 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
      */
     proposeSale: tool({
       description:
-        'Propose recording a sale, producing an approval card. Does NOT write to the database. ' +
+        'Propose recording a retail or wholesale sale (including UoM packs/cartons), producing an approval card. Does NOT write to the database. ' +
         'Only call after the owner has confirmed the exact products, quantities and payment method. ' +
         'Never guess a quantity or a payment method — ask first.',
       inputSchema: z.object({
         items: z.array(z.object({
           productId: z.string().describe('Exact product id from a lookup tool, never a guess.'),
           quantity: z.number().int().min(1),
+          unitName: z.string().optional().describe('Optional UoM unit name (e.g. "Pack", "Carton", "Card") matching the product uomConversions.'),
         })).min(1).max(50),
         paymentMethod: z.enum(['Cash', 'Card', 'Bank Transfer', 'Invoice']),
+        priceTier: z.enum(['retail', 'wholesale']).default('retail').describe('Use wholesale only when requested or for a wholesale buyer.'),
         customerId: z.string().optional().describe('Only if the owner named a customer.'),
         discount: z.number().min(0).optional().describe('Absolute amount off, not a percentage.'),
         confirmedByOwner: z.boolean().describe('True only if the owner explicitly confirmed these exact lines.'),
@@ -2873,8 +3030,9 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           }
 
           const catalogue = await allProducts();
+          const tier: PricingTier = p.priceTier === 'wholesale' ? 'wholesale' : 'retail';
           const lines: any[] = [];
-          const wanted = new Map<string, number>();
+          const wantedBaseUnits = new Map<string, number>();
           let subtotal = 0;
 
           for (const line of p.items) {
@@ -2882,14 +3040,40 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             if (!product) {
               return { error: `No product with id "${line.productId}". Look it up again before proposing the sale.` };
             }
-            const price = Number(product.price) || 0;
+
+            let resolvedUnit: string | null = product.baseUnit || null;
+            let multiplier = 1;
+            if (line.unitName && line.unitName.trim()) {
+              const wantedUnit = line.unitName.trim().toLowerCase();
+              const baseLower = String(product.baseUnit || '').trim().toLowerCase();
+              const matchedUom = (product.uomConversions || []).find(
+                (u: any) => String(u?.unitName || '').trim().toLowerCase() === wantedUnit,
+              );
+              if (matchedUom) {
+                resolvedUnit = matchedUom.unitName;
+                multiplier = normalizeMultiplier(matchedUom.multiplier);
+              } else if (baseLower && wantedUnit === baseLower) {
+                resolvedUnit = product.baseUnit;
+                multiplier = 1;
+              } else {
+                const availableUnits = [
+                  product.baseUnit || 'Unit',
+                  ...((product.uomConversions || []).map((u: any) => u?.unitName).filter(Boolean)),
+                ];
+                return {
+                  error: `${product.name} does not have a "${line.unitName}" selling unit. Configured units: ${availableUnits.join(', ')}.`,
+                };
+              }
+            }
+
+            const price = resolveCatalogUnitPrice(product, resolvedUnit, multiplier, tier);
             if (price <= 0) {
               return { error: `${product.name} has no price set, so it cannot be sold. Set a price first.` };
             }
 
-            // Same product listed twice — total the ask before comparing stock.
-            const running = (wanted.get(product.id) ?? 0) + line.quantity;
-            wanted.set(product.id, running);
+            const baseUnitsForLine = line.quantity * multiplier;
+            const running = (wantedBaseUnits.get(product.id) ?? 0) + baseUnitsForLine;
+            wantedBaseUnits.set(product.id, running);
 
             const isService = product.categoryType === 'service' || product.type === 'service';
             const onHand = Number(product.stock) || 0;
@@ -2899,6 +3083,9 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
               productId: product.id,
               name: product.name,
               quantity: line.quantity,
+              unit: resolvedUnit,
+              multiplier,
+              priceTier: tier,
               price,
               lineTotal: round2(price * line.quantity),
               stockAfter: isService ? null : onHand - running,
@@ -2914,33 +3101,289 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           if (p.customerId) {
             const snap = await db.collection('customers').doc(p.customerId).get();
             if (!snap.exists) return { error: 'That customer id does not exist. Look the customer up again.' };
-            // The Admin SDK bypasses firestore.rules, so the tenant check has to
-            // happen here. Same wording as the not-found case on purpose: a
-            // different message would confirm the id exists in another tenant.
             if ((snap.data() as any)?.businessId !== businessId) {
               return { error: 'That customer id does not exist. Look the customer up again.' };
             }
             customerName = (snap.data() as any)?.name ?? null;
           }
 
-          // Tax is recomputed on the client from business settings; shown here
-          // so the approval card can state the figure the owner will commit to.
           const settingsSnap = await db.collection('businessInstances').doc(businessId).get();
           const taxRate = Number((settingsSnap.data() as any)?.settings?.defaultTaxRate) || 0;
           const tax = round2((subtotal * taxRate) / 100);
           const total = round2(subtotal + tax - discount);
 
           return {
-            type: 'PROPOSAL', action: 'RECORD_SALE',
-            proposalId: `prop_sale_${lines.map((l) => `${l.productId}x${l.quantity}`).join('_')}_${total}`,
+            type: 'PROPOSAL',
+            action: 'RECORD_SALE',
+            proposalId: `prop_sale_${tier}_${lines.map((l) => `${l.productId}x${l.quantity}m${l.multiplier}`).join('_')}_${total}`,
             items: lines,
             paymentMethod: p.paymentMethod,
-            customerId: p.customerId ?? null, customerName,
-            subtotal: round2(subtotal), tax, taxRate, discount, total,
-            reason: `${lines.length} line${lines.length === 1 ? '' : 's'}, paid by ${p.paymentMethod}`,
-            status: 'PENDING_APPROVAL', currency,
+            priceTier: tier,
+            customerId: p.customerId ?? null,
+            customerName,
+            subtotal: round2(subtotal),
+            tax,
+            taxRate,
+            discount,
+            total,
+            reason: `${lines.length} line${lines.length === 1 ? '' : 's'}${tier === 'wholesale' ? ' (Wholesale)' : ''}, paid by ${p.paymentMethod}`,
+            status: 'PENDING_APPROVAL',
+            currency,
           };
         } catch (e: any) { return fail('Failed to build the sale', e); }
+      },
+    }),
+
+    proposeRefund: tool({
+      description:
+        'Propose a full or partial refund for a recorded sale, streaming an approval card. Does NOT write to the database. ' +
+        'Confirm receipt, full vs. specific items, restock preference (true for sellable returns, false for damaged/expired), and refund method first.',
+      inputSchema: z.object({
+        receiptQuery: z.string().describe('Receipt number (e.g. "rec-1234"), receipt ID, or customer name to locate the sale.'),
+        items: z.array(z.object({
+          productId: z.string().optional(),
+          productName: z.string().optional(),
+          quantity: z.number().positive(),
+        })).optional().describe('Specific items & quantities to refund. Omit for a FULL refund of all remaining items.'),
+        refundMethod: z.enum(['Cash', 'Card', 'Bank Transfer', 'Store Credit']).optional(),
+        restock: z.boolean().default(true).describe('True to add returned units back to inventory; false for damaged/opened/expired goods.'),
+        reason: z.string().default('Customer returned item'),
+        confirmedByOwner: z.boolean().describe('True only if the owner confirmed refunding this sale.'),
+      }),
+      execute: async (p) => {
+        try {
+          if (!p.confirmedByOwner) {
+            return { error: 'Ask the owner to confirm which receipt, whether it is a full or partial refund, whether to restock items, and the refund method first.' };
+          }
+
+          const qRaw = p.receiptQuery.trim();
+          const qLower = qRaw.toLowerCase().replace(/^#/, '');
+
+          // 1. Direct document ID lookup (tenant-verified!)
+          let matchedReceipt: any = null;
+          if (qRaw.length >= 6 && !qRaw.includes(' ')) {
+            const directSnap = await db.collection('receipts').doc(qRaw).get();
+            if (directSnap.exists && (directSnap.data() as any)?.businessId === businessId) {
+              matchedReceipt = { id: directSnap.id, ...(directSnap.data() as any) };
+            }
+          }
+
+          // 2. Search recent 365 days by receiptNumber, ID prefix, or customer name
+          if (!matchedReceipt) {
+            const recent = (await receiptsSince(365)).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            const exactNumber = recent.find((r) => {
+              const rn = String(r.receiptNumber || '').toLowerCase().replace(/^#/, '');
+              return rn === qLower || r.id.toLowerCase() === qLower || r.id.toLowerCase().startsWith(qLower);
+            });
+            if (exactNumber) {
+              matchedReceipt = exactNumber;
+            } else {
+              const customerMatches = recent.filter((r) => {
+                const cname = String(r.customer?.name || r.customerName || '').toLowerCase();
+                return cname && cname.includes(qLower) && receiptNetTotal(r) > 0 && r.status !== 'unpaid' && r.status !== 'pending';
+              });
+              if (customerMatches.length === 1) {
+                matchedReceipt = customerMatches[0];
+              } else if (customerMatches.length > 1) {
+                return {
+                  type: 'TABLE',
+                  title: `Multiple refundable receipts for "${p.receiptQuery}" — pick one`,
+                  currency,
+                  columns: ['Receipt', 'When', 'Customer', 'Refundable'],
+                  rows: customerMatches.slice(0, 8).map((r) => ({
+                    Receipt: r.receiptNumber ?? r.id.slice(0, 8),
+                    When: new Date(toMillis(r.createdAt)).toISOString().slice(0, 16).replace('T', ' '),
+                    Customer: r.customer?.name ?? r.customerName ?? 'Walk-in',
+                    Refundable: receiptNetTotal(r),
+                  })),
+                  note: 'Ask the owner which exact Receipt # they want to refund.',
+                };
+              }
+            }
+          }
+
+          if (!matchedReceipt) {
+            return { error: `No receipt matching "${p.receiptQuery}" was found in the last 12 months. Ask the owner for the exact receipt number or check Recent Transactions.` };
+          }
+
+          const method: RefundMethod =
+            p.refundMethod && REFUND_METHODS.includes(p.refundMethod)
+              ? p.refundMethod
+              : matchedReceipt.paymentMethod === 'Bank Transfer'
+                ? 'Bank Transfer'
+                : matchedReceipt.paymentMethod === 'Card'
+                  ? 'Card'
+                  : 'Cash';
+
+          // Map requested partial items to receipt lineIndex
+          let lineRequests: { lineIndex: number; quantity: number }[] | 'full' = 'full';
+          if (Array.isArray(p.items) && p.items.length > 0) {
+            const receiptItems = Array.isArray(matchedReceipt.items) ? matchedReceipt.items : [];
+            const mapped: { lineIndex: number; quantity: number }[] = [];
+            for (const req of p.items) {
+              const targetIdx = receiptItems.findIndex((it: any) => {
+                if (req.productId && it?.productId === req.productId) return true;
+                if (req.productName) {
+                  const want = req.productName.trim().toLowerCase();
+                  const name = String(it?.name || '').trim().toLowerCase();
+                  return name === want || name.includes(want) || want.includes(name);
+                }
+                return false;
+              });
+              if (targetIdx === -1) {
+                return {
+                  error: `Item "${req.productName || req.productId}" is not on receipt ${matchedReceipt.receiptNumber || matchedReceipt.id.slice(0, 8)}.`,
+                };
+              }
+              mapped.push({ lineIndex: targetIdx, quantity: req.quantity });
+            }
+            lineRequests = mapped;
+          }
+
+          const [products, settings] = await Promise.all([allProducts(), loadBusinessSettings()]);
+          const plan = buildRefundPlan({
+            receipt: matchedReceipt,
+            items: lineRequests,
+            method,
+            reason: p.reason || 'Customer returned item',
+            restock: p.restock,
+            refundId: `zen_${Date.now().toString(36)}`,
+            business: { settings } as any,
+            products: products as any,
+            via: 'zen-ai',
+          });
+
+          if (!plan.ok) return { error: plan.reason };
+
+          const rNum = matchedReceipt.receiptNumber || matchedReceipt.id.slice(0, 8);
+          return {
+            type: 'PROPOSAL',
+            action: 'REFUND_SALE',
+            proposalId: `prop_refund_${matchedReceipt.id}_${plan.refundRecord.amount}_${plan.refundRecord.items.length}`,
+            receiptId: matchedReceipt.id,
+            receiptNumber: rNum,
+            customerName: matchedReceipt.customer?.name || matchedReceipt.customerName || 'Walk-in',
+            isFullRefund: plan.isFullRefund,
+            items: plan.refundRecord.items,
+            refundAmount: plan.refundRecord.amount,
+            remainingAfter: plan.remainingAfter,
+            refundMethod: plan.refundRecord.method,
+            restock: plan.refundRecord.restock,
+            restockUnits: plan.restockByProduct.reduce((s, x) => s + x.baseUnits, 0),
+            reason: plan.refundRecord.reason,
+            status: 'PENDING_APPROVAL',
+            currency,
+          };
+        } catch (e: any) { return fail('Failed to prepare refund proposal', e); }
+      },
+    }),
+
+    proposeMarkInvoicePaid: tool({
+      description:
+        'Propose marking an unpaid or pending customer invoice as Paid. Streams an approval card. Does NOT write to the database.',
+      inputSchema: z.object({
+        receiptQuery: z.string().describe('Invoice/receipt number, receipt ID, or customer name.'),
+        confirmedByOwner: z.boolean().describe('True only if the owner confirmed payment was received.'),
+      }),
+      execute: async (p) => {
+        try {
+          if (!p.confirmedByOwner) {
+            return { error: 'Confirm with the owner that full payment has been received before proposing to mark the invoice paid.' };
+          }
+          const qLower = p.receiptQuery.trim().toLowerCase().replace(/^#/, '');
+          const unpaid = (await receiptsSince(365))
+            .filter((r) => r.status === 'unpaid' || r.status === 'pending')
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+
+          let match = unpaid.find((r) => {
+            const rn = String(r.receiptNumber || '').toLowerCase().replace(/^#/, '');
+            return rn === qLower || r.id.toLowerCase() === qLower || r.id.toLowerCase().startsWith(qLower);
+          });
+
+          if (!match) {
+            const byCustomer = unpaid.filter((r) =>
+              String(r.customer?.name || r.customerName || '').toLowerCase().includes(qLower),
+            );
+            if (byCustomer.length === 1) {
+              match = byCustomer[0];
+            } else if (byCustomer.length > 1) {
+              return {
+                type: 'TABLE',
+                title: `Multiple unpaid invoices for "${p.receiptQuery}"`,
+                currency,
+                columns: ['Receipt', 'Customer', 'Amount', 'Status'],
+                rows: byCustomer.slice(0, 8).map((r) => ({
+                  Receipt: r.receiptNumber ?? r.id.slice(0, 8),
+                  Customer: r.customer?.name ?? r.customerName ?? 'Walk-in',
+                  Amount: round2(r.total ?? 0),
+                  Status: r.status,
+                })),
+                note: 'Ask the owner which exact invoice number they want to mark paid.',
+              };
+            }
+          }
+
+          if (!match) {
+            return { error: `No unpaid invoice matching "${p.receiptQuery}" was found.` };
+          }
+
+          const rNum = match.receiptNumber || match.id.slice(0, 8);
+          return {
+            type: 'PROPOSAL',
+            action: 'MARK_INVOICE_PAID',
+            proposalId: `prop_paid_${match.id}`,
+            receiptId: match.id,
+            receiptNumber: rNum,
+            customerName: match.customer?.name || match.customerName || 'Walk-in',
+            amount: round2(match.total ?? 0),
+            createdAt: new Date(toMillis(match.createdAt)).toISOString(),
+            reason: `Mark invoice #${rNum} as Paid`,
+            status: 'PENDING_APPROVAL',
+            currency,
+          };
+        } catch (e: any) { return fail('Failed to prepare invoice settlement', e); }
+      },
+    }),
+
+    proposeRecordExpense: tool({
+      description:
+        'Propose logging a store operating expense (e.g. fuel, logistics, utilities, rent, petty cash). Streams an approval card. Does NOT write to the database.',
+      inputSchema: z.object({
+        amount: z.number().positive(),
+        category: z.enum([
+          'rent', 'utilities', 'salaries', 'logistics', 'marketing', 'maintenance',
+          'packaging', 'inventory_freight', 'supplier_payment', 'petty_cash', 'taxes', 'miscellaneous',
+        ]).default('miscellaneous'),
+        description: z.string().min(2),
+        paymentMethod: z.enum(['cash', 'bank_transfer', 'pos_card', 'personal_funds', 'other']).default('cash'),
+        deductionSource: z.enum(['revenue', 'net_profit', 'excluded']).default('revenue'),
+        deductFromCashDrawer: z.boolean().optional(),
+        recipient: z.string().optional(),
+        confirmedByOwner: z.boolean().describe('True only if the owner confirmed the expense amount and details.'),
+      }),
+      execute: async (p) => {
+        if (!p.confirmedByOwner) {
+          return { error: 'Confirm the expense amount, description, and payment method with the owner first.' };
+        }
+        if (!Number.isFinite(p.amount) || p.amount <= 0) {
+          return { error: 'Expense amount must be greater than zero.' };
+        }
+        const deductDrawer = p.deductFromCashDrawer ?? p.paymentMethod === 'cash';
+        return {
+          type: 'PROPOSAL',
+          action: 'RECORD_EXPENSE',
+          proposalId: `prop_exp_${p.category}_${round2(p.amount)}_${Date.now().toString(36)}`,
+          amount: round2(p.amount),
+          category: p.category,
+          description: p.description.trim(),
+          paymentMethod: p.paymentMethod,
+          deductionSource: p.deductionSource,
+          deductFromCashDrawer: deductDrawer,
+          recipient: p.recipient?.trim() || null,
+          reason: `${p.description.trim()} (${p.category.replace(/_/g, ' ')})`,
+          status: 'PENDING_APPROVAL',
+          currency,
+        };
       },
     }),
 
@@ -3054,8 +3497,9 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
           let prior = 0;
           for (const r of rows) {
             const t = toMillis(r.createdAt);
-            if (t >= cutoff) recent = round2(recent + (r.total ?? 0));
-            else prior = round2(prior + (r.total ?? 0));
+            const net = receiptNetTotal(r);
+            if (t >= cutoff) recent = round2(recent + net);
+            else prior = round2(prior + net);
           }
 
           if (prior === 0) {

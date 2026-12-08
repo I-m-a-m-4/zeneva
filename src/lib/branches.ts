@@ -1,5 +1,5 @@
 import type { Branch, Product, Receipt } from '@/types';
-import { effectivePlan, isCoreFeatureBlocked, type PlanId } from '@/lib/plan';
+import { featurePlan, isCoreFeatureBlocked, type PlanId } from '@/lib/plan';
 
 /**
  * Maximum number of store locations per plan (including the primary branch).
@@ -29,18 +29,18 @@ type UserLike = {
   branchId?: string | null;
 } | null | undefined;
 
-/** Maximum branch count allowed for the business's current effective plan. */
+/** Maximum branch count allowed for the business's current feature tier (3 during active 30-day Pro trial). */
 export function branchLimit(business: BusinessLike): number {
-  return BRANCH_LIMITS[effectivePlan(business)];
+  return BRANCH_LIMITS[featurePlan(business)];
 }
 
 /**
- * True when the business has an active (non-read-only) Pro or Business plan
- * that unlocks multi-branch management.
+ * True when the business has an active (non-read-only) 30-day Pro trial,
+ * paid Pro, or Business plan that unlocks multi-branch management.
  */
 export function hasMultiBranchAccess(business: BusinessLike): boolean {
   if (!business || isCoreFeatureBlocked(business)) return false;
-  const plan = effectivePlan(business);
+  const plan = featurePlan(business);
   return plan === 'pro' || plan === 'business';
 }
 

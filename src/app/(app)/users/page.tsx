@@ -67,7 +67,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import PageTitle from '@/components/shared/page-title';
 import { usePOS } from '@/context/pos-context';
-import { staffLimit } from '@/lib/plan';
+import { effectivePlan, hasProFeatures, isCoreFeatureBlocked, isTrialActive, staffLimit } from '@/lib/plan';
 import { useBranch } from '@/context/branch-context';
 
 
@@ -315,6 +315,9 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
     const totalUsers = (users?.length || 0) + (invitations?.length || 0);
     const planLimit = staffLimit(businessInstance);
     const isLimitReached = totalUsers >= planLimit;
+    const canInviteStaff = hasProFeatures(businessInstance);
+    const isReadOnly = isCoreFeatureBlocked(businessInstance);
+    const onProTrial = isTrialActive(businessInstance);
 
     const handleRevokeInvitation = async () => {
         if (!invitationToRevoke || !firestore) return;
@@ -463,28 +466,30 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                 {businessInstance && (
                                     <div className="hidden lg:flex flex-col items-end text-sm">
                                         <span className="font-medium">
-                                            {totalUsers} / {planLimit === Infinity ? '∞' : planLimit} Users
+                                            {totalUsers} / {planLimit >= 1000000 ? '∞' : planLimit} Users
                                         </span>
-                                        <span className="text-[10px] text-muted-foreground uppercase tracking-tight">Plan: {businessInstance.plan || 'starter'}</span>
+                                        <span className="text-[10px] text-muted-foreground uppercase tracking-tight">
+                                            {onProTrial ? '30-Day Pro Trial' : `Plan: ${effectivePlan(businessInstance)}`}
+                                        </span>
                                     </div>
                                 )}
                                 <Button 
                                     size="lg" 
                                     className="h-9 gap-1" 
                                     onClick={() => {
-                                        if (!businessInstance?.plan || businessInstance?.plan === 'starter') {
+                                        if (!canInviteStaff) {
                                             setShowProModal(true);
                                         } else {
                                             setIsAddUserDialogOpen(true);
                                         }
                                     }} 
-                                    disabled={businessInstance?.plan && businessInstance?.plan !== 'starter' && isLimitReached}
+                                    disabled={isReadOnly || (canInviteStaff && isLimitReached)}
                                 >
-                                    {(!businessInstance?.plan || businessInstance?.plan === 'starter') ? <Lock className="h-3.5 w-3.5" /> : <PlusCircle className="h-3.5 w-3.5" />}
+                                    {!canInviteStaff ? <Lock className="h-3.5 w-3.5" /> : <PlusCircle className="h-3.5 w-3.5" />}
                                     <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">
                                         Invite User
                                     </span>
-                                    {(!businessInstance?.plan || businessInstance?.plan === 'starter') && (
+                                    {!canInviteStaff && (
                                         <div className="ml-1 flex items-center gap-1 bg-primary/20 text-primary text-[9px] uppercase px-1.5 py-0.5 rounded-sm font-bold">
                                             Pro
                                         </div>
@@ -492,12 +497,14 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                 </Button>
                             </div>
                         </div>
-                        {isLimitReached && businessInstance?.plan !== 'starter' && (
+                        {isLimitReached && canInviteStaff && (
                             <Alert variant="warning" className="mt-4">
                                 <AlertCircle className="h-4 w-4" />
                                 <AlertTitle>Plan Limit Reached</AlertTitle>
                                 <AlertDescription>
-                                    You have reached the maximum number of users for your current plan. Please upgrade to invite more team members.
+                                    {onProTrial
+                                        ? `Your 30-day Pro trial includes up to ${planLimit} team members. Upgrade to Business to invite unlimited staff.`
+                                        : `You have reached the maximum number of users for your current plan. Please upgrade to invite more team members.`}
                                 </AlertDescription>
                             </Alert>
                         )}

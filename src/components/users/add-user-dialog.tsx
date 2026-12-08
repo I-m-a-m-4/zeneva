@@ -18,6 +18,7 @@ import { sendInvitationEmail } from '@/lib/email';
 import { v4 as uuidv4 } from 'uuid';
 import { usePOS } from '@/context/pos-context';
 import { useBranch } from '@/context/branch-context';
+import { effectivePlan, isCoreFeatureBlocked, isTrialActive, staffLimit } from '@/lib/plan';
 
 interface AddUserDialogProps {
     isOpen: boolean;
@@ -40,12 +41,6 @@ const inviteUserSchema = z.object({
 
 type InviteUserFormValues = z.infer<typeof inviteUserSchema>;
 
-const PLAN_USER_LIMITS: Record<string, number> = {
-    'starter': 1,
-    'pro': 5,
-    'business': 1000000, // Effectively unlimited
-};
-
 export default function AddUserDialog({ isOpen, onOpenChange, businessId, businessName, inviterName, onSuccess, currentUserCount, pendingInvitationCount }: AddUserDialogProps) {
     const { toast } = useToast();
     const firestore = useFirestore();
@@ -53,8 +48,10 @@ export default function AddUserDialog({ isOpen, onOpenChange, businessId, busine
     const { activeBranchId } = useBranch();
     const [isSubmitting, setIsSubmitting] = React.useState(false);
 
-    const plan = business?.plan || 'starter';
-    const limit = PLAN_USER_LIMITS[plan] || 1;
+    const onProTrial = isTrialActive(business);
+    const planLabel = onProTrial ? '30-day Pro trial' : `${effectivePlan(business)} plan`;
+    const limit = staffLimit(business);
+    const isReadOnly = isCoreFeatureBlocked(business);
     const totalCurrentSlots = currentUserCount + pendingInvitationCount;
     const isLimitReached = totalCurrentSlots >= limit;
 
@@ -70,11 +67,20 @@ export default function AddUserDialog({ isOpen, onOpenChange, businessId, busine
     const handleInvite = async (values: InviteUserFormValues) => {
         if (!firestore) return;
 
+        if (isReadOnly) {
+            toast({
+                variant: 'destructive',
+                title: 'Read-Only Mode',
+                description: 'Your trial or subscription has expired. Please upgrade your plan to invite team members.',
+            });
+            return;
+        }
+
         if (isLimitReached) {
             toast({
                 variant: 'destructive',
                 title: 'Limit Reached',
-                description: `Your ${plan} plan is limited to ${limit} user${limit === 1 ? '' : 's'}. Please upgrade your subscription to add more staff.`,
+                description: `Your ${planLabel} is limited to ${limit} user${limit === 1 ? '' : 's'}. Please upgrade your subscription to add more staff.`,
             });
             return;
         }

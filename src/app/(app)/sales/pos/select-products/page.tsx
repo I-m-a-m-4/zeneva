@@ -40,6 +40,7 @@ import { VisualProductScanner } from "@/components/pos/visual-product-scanner";
 import { ImageDialog } from "@/components/shared/image-dialog";
 import { CatalogUnavailable } from "@/components/shared/catalog-unavailable";
 import HeldSalesDrawer from "@/components/pos/held-sales-drawer";
+import { PosCategoryBar } from "@/components/pos/pos-category-bar";
 import { useI18n } from "@/context/i18n-context";
 import { Label } from "@/components/ui/label";
 import { useUser } from "@/firebase";
@@ -88,6 +89,19 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
 }) => {
     const { t } = useI18n();
     const hasVariants = variants && variants.length > 0;
+    const isService =
+        product.categoryType === 'service' ||
+        product.category?.toLowerCase() === 'service' ||
+        product.category?.toLowerCase() === 'services';
+    const displayStock = hasVariants
+        ? variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
+        : (Number(product.stock) || 0);
+    const lowThreshold = Number(product.lowStockThreshold) || 0;
+    const isLowStock = displayStock > 0 && lowThreshold > 0 && displayStock <= lowThreshold;
+    const stockUnitLabel = product.baseUnit?.trim() || t('pos.pcs');
+    const stockBreakdown = !isService && !hasVariants && product.uomConversions?.length
+        ? formatStockBreakdown(displayStock, product.baseUnit, product.uomConversions)
+        : '';
     const isWholesale = isWholesaleEnabled && pricingTier === 'wholesale';
     const activeBasePrice = resolveCatalogUnitPrice(product, undefined, 1, isWholesale ? 'wholesale' : 'retail');
     const hasDedicatedWholesale = isWholesale && hasWholesalePrice(product);
@@ -98,6 +112,21 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
                 className="relative aspect-[4/3] w-full cursor-pointer bg-muted/30 p-2 flex items-center justify-center group overflow-hidden shrink-0"
                 onClick={() => product.imageUrl && onPreview(product.imageUrl, product.name)}
             >
+                {!isService && (
+                    <span
+                        title={stockBreakdown ? `${displayStock.toLocaleString()} ${stockUnitLabel} (${stockBreakdown})` : `${displayStock.toLocaleString()} ${stockUnitLabel}`}
+                        className={cn(
+                            "absolute top-2 start-2 z-[1] max-w-[calc(100%-1rem)] truncate rounded-md border px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums backdrop-blur-sm shadow-2xs pointer-events-none",
+                            displayStock <= 0
+                                ? "bg-rose-50/95 dark:bg-rose-950/85 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-500/30"
+                                : isLowStock
+                                    ? "bg-amber-50/95 dark:bg-amber-950/85 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-500/30"
+                                    : "bg-background/90 dark:bg-card/90 text-foreground/80 border-border/70"
+                        )}
+                    >
+                        {displayStock.toLocaleString()} {stockUnitLabel}
+                    </span>
+                )}
                 {product.imageUrl ? (
                     <div className="relative w-full h-full flex items-center justify-center p-1">
                         <CachedImage
@@ -122,10 +151,10 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
                     >
                         {product.name}
                     </Link>
-                    {(product.categoryType === 'service' || product.category?.toLowerCase() === 'service' || product.category?.toLowerCase() === 'services') ? (
+                    {isService ? (
                         <Badge variant="outline" className="text-[10px] h-4 bg-blue-500/10 text-blue-500 border-blue-500/20 px-1 py-0">{t('pos.serviceBadge')}</Badge>
                     ) : (
-                        (product.stock || 0) <= 0 && !hasVariants && <Badge variant="destructive" className="text-[10px] h-4 px-1 py-0 bg-red-500/10 text-red-500 border-red-500/20">{t('pos.outOfStock')}</Badge>
+                        displayStock <= 0 && !hasVariants && <Badge variant="destructive" className="text-[10px] h-4 px-1 py-0 bg-red-500/10 text-red-500 border-red-500/20">{t('pos.outOfStock')}</Badge>
                     )}
                 </CardTitle>
             </CardHeader>
@@ -679,7 +708,29 @@ export default function SelectProductsPage() {
     const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
     const [searchTerm, setSearchTerm] = React.useState('');
     const [categoryFilter, setCategoryFilter] = React.useState('all');
+    const [categorySearch, setCategorySearch] = React.useState('');
     const [columns, setColumns] = React.useState<'auto' | '3' | '4' | '5' | '6'>('4');
+
+    const availableCategories = React.useMemo(() => {
+        const seen = new Map<string, string>();
+        const add = (raw?: string | null) => {
+            const trimmed = (raw || '').trim();
+            if (!trimmed) return;
+            const key = trimmed.toLowerCase();
+            if (!seen.has(key)) seen.set(key, trimmed);
+        };
+        (business?.settings?.productCategories || []).forEach(add);
+        (products || []).forEach((p) => {
+            if (p && !p.parentId && !p.isArchived) add(p.category);
+        });
+        return Array.from(seen.values());
+    }, [business?.settings?.productCategories, products]);
+
+    const filteredDropdownCategories = React.useMemo(() => {
+        const q = categorySearch.trim().toLowerCase();
+        if (!q) return availableCategories;
+        return availableCategories.filter((cat) => cat.toLowerCase().includes(q));
+    }, [availableCategories, categorySearch]);
     
     const gridClassName = React.useMemo(() => {
         switch (columns) {
@@ -850,7 +901,8 @@ export default function SelectProductsPage() {
         }
 
         if (categoryFilter !== 'all') {
-            base = base.filter(p => p.category === categoryFilter);
+            const target = categoryFilter.trim().toLowerCase();
+            base = base.filter(p => (p.category || '').trim().toLowerCase() === target);
         }
 
         return base;
@@ -1082,7 +1134,7 @@ export default function SelectProductsPage() {
                         >
                             <Sparkles className="h-5 w-5" />
                         </Button>
-                        <DropdownMenu modal={false}>
+                        <DropdownMenu modal={false} onOpenChange={(open) => { if (!open) setCategorySearch(''); }}>
                             <DropdownMenuTrigger asChild>
                                 <Button variant="outline" size="sm" className="h-11 gap-1.5 min-w-[44px]">
                                     <ListFilter className="h-4 w-4" />
@@ -1090,15 +1142,40 @@ export default function SelectProductsPage() {
                                     {categoryFilter !== 'all' && <Badge variant="secondary" className="rounded-full h-5 w-5 p-0 flex items-center justify-center ms-1">1</Badge>}
                                 </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                                <DropdownMenuLabel>{t('pos.filterByCategory')}</DropdownMenuLabel>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
-                                    <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
-                                    {business?.settings?.productCategories?.map(cat => (
-                                        <DropdownMenuRadioItem key={cat} value={cat}>{cat}</DropdownMenuRadioItem>
-                                    ))}
-                                </DropdownMenuRadioGroup>
+                            <DropdownMenuContent align="end" className="w-64 p-0 overflow-hidden">
+                                <div className="p-2 pb-1.5 border-b">
+                                    <DropdownMenuLabel className="px-1.5 py-1">{t('pos.filterByCategory')}</DropdownMenuLabel>
+                                    {availableCategories.length > 6 && (
+                                        <div className="relative mt-1.5">
+                                            <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                                            <Input
+                                                value={categorySearch}
+                                                onChange={(e) => setCategorySearch(e.target.value)}
+                                                onKeyDown={(e) => e.stopPropagation()}
+                                                placeholder={t('pos.searchCategories')}
+                                                className="h-8 ps-8 text-xs"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="max-h-72 overflow-y-auto p-1">
+                                    <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
+                                        {!categorySearch.trim() && (
+                                            <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
+                                        )}
+                                        {filteredDropdownCategories.length > 0 ? (
+                                            filteredDropdownCategories.map(cat => (
+                                                <DropdownMenuRadioItem key={cat} value={cat} className="truncate">
+                                                    {cat}
+                                                </DropdownMenuRadioItem>
+                                            ))
+                                        ) : (
+                                            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                                                {t('common.noResults')}
+                                            </p>
+                                        )}
+                                    </DropdownMenuRadioGroup>
+                                </div>
                             </DropdownMenuContent>
                         </DropdownMenu>
                         <DropdownMenu modal={false}>
@@ -1122,6 +1199,12 @@ export default function SelectProductsPage() {
                             </DropdownMenuContent>
                         </DropdownMenu>
                     </div>
+                    <PosCategoryBar
+                        categories={availableCategories}
+                        selectedCategory={categoryFilter}
+                        onSelectCategory={setCategoryFilter}
+                        allItemsLabel={t('pos.allItems')}
+                    />
                     {isWholesaleEnabled && pricingTier === 'wholesale' && (
                         <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-500/30 text-slate-800 dark:text-orange-200 text-xs">
                             <span className="flex items-center gap-1.5 font-medium">

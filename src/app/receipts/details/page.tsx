@@ -3,7 +3,9 @@ import ReceiptDetails from "@/components/receipts/receipt-details";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useSearchParams, notFound, useRouter } from "next/navigation";
-import { ArrowLeft, Download, Printer, Share2, Loader2, PlusCircle, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Printer, RotateCcw, Share2, Loader2, PlusCircle, Trash2 } from "lucide-react";
+import { ProcessRefundDialog } from "@/components/receipts/process-refund-dialog";
+import { isReceiptFullyRefunded } from "@/lib/refunds";
 import * as React from "react";
 import { useRef, Suspense } from "react";
 import {
@@ -63,6 +65,7 @@ function ReceiptContent() {
   const receiptScrollerRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = React.useState(false);
   const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
+  const [isRefundDialogOpen, setIsRefundDialogOpen] = React.useState(false);
   const [isVoiding, setIsVoiding] = React.useState(false);
   const [hasVoided, setHasVoided] = React.useState(false);
   const [isDownloading, setIsDownloading] = React.useState(false);
@@ -371,12 +374,28 @@ function ReceiptContent() {
         <Button onClick={handleShare} variant="outline">
           <Share2 className="mr-2 h-4 w-4" /> Share
         </Button>
+        {canVoid && !isReceiptFullyRefunded(receipt) && receipt.status !== 'unpaid' && receipt.status !== 'pending' && (
+          <Button
+            onClick={() => setIsRefundDialogOpen(true)}
+            variant="outline"
+            className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
+            disabled={isVoiding}
+          >
+            <RotateCcw className="mr-2 h-4 w-4" /> Process Refund
+          </Button>
+        )}
         {canVoid && (
           <Button onClick={() => setIsVoidDialogOpen(true)} variant="destructive" disabled={isVoiding}>
             <Trash2 className="mr-2 h-4 w-4" /> Void Sale
           </Button>
         )}
       </div>
+
+      <ProcessRefundDialog
+        receipt={receipt}
+        open={isRefundDialogOpen}
+        onOpenChange={setIsRefundDialogOpen}
+      />
 
       <Dialog open={isVoidDialogOpen} onOpenChange={(open) => !open && !isVoiding && setIsVoidDialogOpen(false)}>
         <DialogContent>

@@ -3,9 +3,20 @@ import {
   isPaidPlanExpired,
   getTrialDaysRemaining,
   isTrialExpired,
+  isTrialActive,
   isCoreFeatureBlocked,
   isAccountReadOnly,
-  effectivePlan
+  effectivePlan,
+  featurePlan,
+  hasProFeatures,
+  hasBusinessFeatures,
+  staffLimit,
+  aiMonthlyLimit,
+  PLAN_MONTHLY_PRICE,
+  FOUNDING_PRO_MONTHLY_NGN,
+  isFoundingMerchantEmail,
+  isFoundingMerchant,
+  proMonthlyPriceNgn,
 } from '../src/lib/plan';
 
 let passed = 0;
@@ -69,12 +80,58 @@ assert('expired pro subscriber IS BLOCKED (Read-Only)', isCoreFeatureBlocked({ p
 assert('expired business subscriber IS BLOCKED (Read-Only)', isCoreFeatureBlocked({ plan: 'business', trialExpiresAt: new Date(now - 5 * oneDayMs) }), true);
 assert('isAccountReadOnly is identical to isCoreFeatureBlocked', isAccountReadOnly({ plan: 'starter', createdAt: new Date(now - 40 * oneDayMs) }), true);
 
-// 6. effectivePlan
+// 6. effectivePlan (true billing tier — trials MUST remain 'starter' for MRR)
 assert('active pro is pro', effectivePlan({ plan: 'pro', trialExpiresAt: new Date(now + 5 * oneDayMs) }), 'pro');
 assert('lapsed pro falls back to starter', effectivePlan({ plan: 'pro', trialExpiresAt: new Date(now - 5 * oneDayMs) }), 'starter');
 assert('active business is business', effectivePlan({ plan: 'business', trialExpiresAt: new Date(now + 5 * oneDayMs) }), 'business');
 assert('lifetime is business', effectivePlan({ accessLevel: 'lifetime' }), 'business');
 assert('starter is starter', effectivePlan({ plan: 'starter' }), 'starter');
+assert('active 30-day trial effectivePlan stays starter for billing/MRR', effectivePlan({ plan: 'starter', createdAt: new Date(now - 5 * oneDayMs) }), 'starter');
+assert('active 30-day trial bills 0 MRR', PLAN_MONTHLY_PRICE[effectivePlan({ plan: 'starter', createdAt: new Date(now - 5 * oneDayMs) })].NGN, 0);
+
+// 7. isTrialActive & 30-day Pro trial feature entitlements
+const activeTrialBiz = { plan: 'starter', createdAt: new Date(now - 5 * oneDayMs) };
+const expiredTrialBiz = { plan: 'starter', createdAt: new Date(now - 35 * oneDayMs) };
+const blockedTrialBiz = { plan: 'starter', status: 'blocked', createdAt: new Date(now - 5 * oneDayMs) };
+const lapsedProBiz = { plan: 'pro', trialExpiresAt: new Date(now - 5 * oneDayMs) };
+const activeProBiz = { plan: 'pro', trialExpiresAt: new Date(now + 15 * oneDayMs) };
+const lifetimeBiz = { plan: 'starter', accessLevel: 'lifetime' };
+
+assert('fresh trial is active', isTrialActive(activeTrialBiz), true);
+assert('expired trial is NOT active', isTrialActive(expiredTrialBiz), false);
+assert('blocked trial is NOT active', isTrialActive(blockedTrialBiz), false);
+assert('starter without createdAt is NOT active trial', isTrialActive({ plan: 'starter' }), false);
+assert('lapsed pro does NOT get free trial', isTrialActive(lapsedProBiz), false);
+assert('paid pro is NOT a trial', isTrialActive(activeProBiz), false);
+assert('lifetime is NOT a trial', isTrialActive(lifetimeBiz), false);
+
+assert('active trial featurePlan is pro', featurePlan(activeTrialBiz), 'pro');
+assert('active trial unlocks Pro features', hasProFeatures(activeTrialBiz), true);
+assert('active trial does NOT unlock Business-only features', hasBusinessFeatures(activeTrialBiz), false);
+assert('active trial gets Pro 5 staff limit', staffLimit(activeTrialBiz), 5);
+assert('active trial keeps Starter AI credit cost guard', aiMonthlyLimit(activeTrialBiz), 3);
+
+assert('expired trial featurePlan drops to starter', featurePlan(expiredTrialBiz), 'starter');
+assert('expired trial loses Pro features', hasProFeatures(expiredTrialBiz), false);
+assert('expired trial staff limit drops to 1', staffLimit(expiredTrialBiz), 1);
+
+assert('lapsed pro featurePlan drops to starter', featurePlan(lapsedProBiz), 'starter');
+assert('lapsed pro loses Pro features', hasProFeatures(lapsedProBiz), false);
+assert('lapsed pro staff limit drops to 1', staffLimit(lapsedProBiz), 1);
+
+assert('paid pro gets Pro features & 5 staff', hasProFeatures(activeProBiz) && staffLimit(activeProBiz) === 5, true);
+assert('lifetime gets Business features & unlimited staff', hasBusinessFeatures(lifetimeBiz) && staffLimit(lifetimeBiz) >= 1000000, true);
+
+// 8. Pro ₦13,000 Pricing & Founding Merchant ₦10,000 Lock
+assert('standard Pro NGN is 13,000', PLAN_MONTHLY_PRICE.pro.NGN, 13_000);
+assert('standard Pro USD stays 10', PLAN_MONTHLY_PRICE.pro.USD, 10);
+assert('Founding Pro NGN lock is 10,000', FOUNDING_PRO_MONTHLY_NGN, 10_000);
+assert('UV Electric email is Founding Merchant', isFoundingMerchantEmail('umahivictor2100@gmail.com'), true);
+assert('Founding email match is case-insensitive', isFoundingMerchantEmail('Urahi?nope@x.com'), false);
+assert('Founding email uppercase matches', isFoundingMerchantEmail('UMAHIVICTOR2100@GMAIL.COM'), true);
+assert('Founding business flag unlocks price lock', isFoundingMerchant({ business: { isFoundingMerchant: true } }), true);
+assert('Founding Merchant pays locked 10,000 NGN for Pro', proMonthlyPriceNgn({ email: 'umahivictor2100@gmail.com' }), 10_000);
+assert('Standard merchant pays 13,000 NGN for Pro', proMonthlyPriceNgn({ email: 'newmerchant@shop.ng' }), 13_000);
 
 console.log(`\nResults: ${passed} passed, ${failed} failed.`);
 if (failed > 0) process.exit(1);

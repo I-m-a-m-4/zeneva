@@ -173,14 +173,23 @@ function BillingPageContent() {
                         <TableBody>
                             {subscriptionHistory && subscriptionHistory.length > 0 ? (
                                 subscriptionHistory
-                                  .filter(item => !(item.amount === 0 && !item.action.includes('Admin Grant')))
-                                  .map(item => (
-                                    <TableRow key={item.id}>
-                                        <TableCell className="font-medium">{item.action}</TableCell>
-                                        <TableCell>{item.currency === 'USD' ? '$' : '₦'}{item.amount.toLocaleString()}</TableCell>
-                                        <TableCell className="text-right text-muted-foreground">{item.timestamp ? format(safeToDate(item.timestamp), 'PPp') : t('inventory.notAvailable')}</TableCell>
-                                    </TableRow>
-                                ))
+                                  .filter((item) => {
+                                    const amt = Number(item?.amount ?? 0);
+                                    const act = String(item?.action ?? '');
+                                    return !(amt === 0 && !act.includes('Admin Grant'));
+                                  })
+                                  .map((item) => {
+                                    const ts = item?.timestamp ? safeToDate(item.timestamp) : null;
+                                    const validTs = ts && !Number.isNaN(ts.getTime()) && ts.getTime() > 0 ? ts : null;
+                                    const amt = Number(item?.amount ?? 0);
+                                    return (
+                                      <TableRow key={item.id}>
+                                          <TableCell className="font-medium">{item?.action || 'Subscription Update'}</TableCell>
+                                          <TableCell>{item?.currency === 'USD' ? '$' : '₦'}{amt.toLocaleString()}</TableCell>
+                                          <TableCell className="text-right text-muted-foreground">{validTs ? format(validTs, 'PPp') : t('inventory.notAvailable')}</TableCell>
+                                      </TableRow>
+                                    );
+                                  })
                             ) : (
                                 <TableRow>
                                     <TableCell colSpan={3} className="text-center text-muted-foreground py-8">

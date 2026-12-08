@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link'; // Import Link
 import { usePOS } from '@/context/pos-context';
-import { hasBusinessFeatures } from '@/lib/plan';
+import { featurePlan, hasBusinessFeatures } from '@/lib/plan';
 import { useBranch } from '@/context/branch-context';
 import { collection, query, orderBy, limit, startAfter, onSnapshot, getDocs } from 'firebase/firestore';
 import { useCollection, useFirestore, useUser, useMemoFirebase } from '@/firebase';
@@ -537,7 +537,7 @@ export default function AuditLogPage() {
             <PageTitle title="Audit Log" subtitle="Track important actions taken in your business." />
             <FeatureGate
                 requiredPlan="business"
-                currentPlan={business?.plan}
+                currentPlan={featurePlan(business)}
                 hasLifetimeAccess={business?.accessLevel === 'lifetime'}
                 featureName="Audit Log"
                 featureDescription="Keep a detailed, secure record of all critical system events to enhance security and accountability."

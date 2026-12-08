@@ -1,6 +1,7 @@
 import { adminFirestore, adminAuth } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { notifyAdminsOfSubscription } from './notifications';
+import { FOUNDING_PRO_MONTHLY_NGN, PLAN_MONTHLY_PRICE } from '@/lib/plan';
 
 export type SubscriptionVerificationParams = {
   reference: string;
@@ -18,8 +19,26 @@ export type SubscriptionVerificationResult =
   | { ok: false; error: string; needsAdminIntervention?: boolean; retryable?: boolean };
 
 const PRICES: Record<string, { ngn: number; usd: number }> = {
-  pro: { ngn: 10000, usd: 10 },
-  business: { ngn: 30000, usd: 30 },
+  pro: { ngn: PLAN_MONTHLY_PRICE.pro.NGN, usd: PLAN_MONTHLY_PRICE.pro.USD },
+  business: { ngn: PLAN_MONTHLY_PRICE.business.NGN, usd: PLAN_MONTHLY_PRICE.business.USD },
+};
+
+/**
+ * Valid monthly rates per plan/currency accepted by Paystack verification.
+ *
+ * Pro NGN accepts both the current standard rate (₦13,000) and the locked
+ * Founding Merchant / legacy Desktop v3.5.10–v3.5.17 rate (₦10,000) so
+ * Founding Merchants (e.g. UV Electric) and merchants paying from older
+ * installed desktop builds never have real payments rejected.
+ *
+ * All 12 discounted cycle totals are mutually disjoint:
+ *   Pro ₦13k: 13,000 | 37,050 | 70,200 | 132,600
+ *   Pro ₦10k: 10,000 | 28,500 | 54,000 | 102,000
+ *   Biz ₦30k: 30,000 | 85,500 | 162,000 | 306,000
+ */
+const ACCEPTED_MONTHLY_PRICES: Record<string, { ngn: number[]; usd: number[] }> = {
+  pro: { ngn: [PLAN_MONTHLY_PRICE.pro.NGN, FOUNDING_PRO_MONTHLY_NGN], usd: [PLAN_MONTHLY_PRICE.pro.USD] },
+  business: { ngn: [PLAN_MONTHLY_PRICE.business.NGN], usd: [PLAN_MONTHLY_PRICE.business.USD] },
 };
 
 const CYCLES: Record<string, { months: number; discount: number }> = {
@@ -211,9 +230,26 @@ export async function verifyAndApplySubscription(
   }
 
   // 4. Resolve Target Plan
+  const currencyKey = currency === 'USD' ? 'usd' : 'ngn';
   let targetPlan = (params.planId || metaPlan || '').toLowerCase();
   if (targetPlan !== 'pro' && targetPlan !== 'business') {
-    if (amountInUnits >= 25000) {
+    // First match exact cycle totals across Pro (13k & 10k) and Business (30k)
+    // so multi-month Pro payments (e.g. ₦37,050 / ₦70,200 / ₦132,600) are never
+    // misclassified as Business when webhook metadata omits `planId`.
+    const cycleValues = Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>;
+    const matchesPlanAmount = (planKey: 'pro' | 'business') =>
+      ACCEPTED_MONTHLY_PRICES[planKey][currencyKey].some((rate) =>
+        cycleValues.some((cycle) => {
+          const expected = Math.round(rate * cycle.months * (1 - cycle.discount / 100));
+          return expected > 0 && Math.abs(amountInUnits - expected) <= 1;
+        }),
+      );
+
+    if (matchesPlanAmount('pro')) {
+      targetPlan = 'pro';
+    } else if (matchesPlanAmount('business')) {
+      targetPlan = 'business';
+    } else if (amountInUnits >= 25000) {
       targetPlan = 'business';
     } else {
       targetPlan = 'pro';
@@ -221,7 +257,7 @@ export async function verifyAndApplySubscription(
   }
 
   // 5. Resolve Duration / Cycle
-  const currencyKey = currency === 'USD' ? 'usd' : 'ngn';
+  const acceptedRates = ACCEPTED_MONTHLY_PRICES[targetPlan]?.[currencyKey] ?? [];
   const monthlyPrice = PRICES[targetPlan]?.[currencyKey] ?? 0;
   let months = 1;
   let matchedCycle: (typeof CYCLES)[keyof typeof CYCLES] | null = null;
@@ -231,15 +267,14 @@ export async function verifyAndApplySubscription(
     matchedCycle = CYCLES[params.cycleId];
   } else {
     // Deduce the cycle from the amount actually paid, matched against the
-    // exact discounted price of each cycle. The old threshold table
-    // overlapped between plans: a Business 3-month payment is ₦85,500,
-    // which the >= 80000 threshold read as a full year, and the
-    // `>= 70000 && business` 3-month branch beneath it was unreachable.
-    const candidates = (Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>)
-      .map((cycle) => ({
-        cycle,
-        price: Math.round(monthlyPrice * cycle.months * (1 - cycle.discount / 100)),
-      }))
+    // exact discounted price of each cycle across all accepted rates for the plan.
+    const candidates = acceptedRates
+      .flatMap((rate) =>
+        (Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>).map((cycle) => ({
+          cycle,
+          price: Math.round(rate * cycle.months * (1 - cycle.discount / 100)),
+        })),
+      )
       .filter((c) => c.price > 0 && Math.abs(amountInUnits - c.price) <= 1)
       .sort((a, b) => b.cycle.months - a.cycle.months);
 
@@ -253,14 +288,21 @@ export async function verifyAndApplySubscription(
   // Paystack, so a modded build could pay ₦100 and claim a year by passing
   // cycleId '12m' — the old code never compared the paid amount to the
   // plan's price. The paid amount is the one fact only Paystack holds, so
-  // the grant is refused unless it matches the resolved plan and cycle
-  // (±1 unit for floating-point rounding). The Dodo path gets this
-  // guarantee for free because its prices live in Dodo's product catalog.
+  // the grant is refused unless it matches one of the accepted plan rates
+  // for the resolved cycle (±1 unit for floating-point rounding).
   if (monthlyPrice > 0) {
-    const expected = Math.round(monthlyPrice * months * (1 - (matchedCycle?.discount ?? 0) / 100));
-    if (Math.abs(amountInUnits - expected) > 1) {
+    const discountPct = matchedCycle?.discount ?? 0;
+    const expectedAmounts = acceptedRates.map((rate) =>
+      Math.round(rate * months * (1 - discountPct / 100)),
+    );
+    const amountMatches = expectedAmounts.some(
+      (expected) => expected > 0 && Math.abs(amountInUnits - expected) <= 1,
+    );
+    const primaryExpected = expectedAmounts[0] ?? Math.round(monthlyPrice * months * (1 - discountPct / 100));
+
+    if (!amountMatches) {
       console.error(
-        `[subscription-service] Amount mismatch for ref ${reference}: paid ${currency} ${amountInUnits}, expected ${expected} for ${targetPlan}/${months}mo`
+        `[subscription-service] Amount mismatch for ref ${reference}: paid ${currency} ${amountInUnits}, expected ${expectedAmounts.join(' or ')} for ${targetPlan}/${months}mo`
       );
       try {
         await adminFirestore.collection('unmatched_payments').doc(reference).set({
@@ -270,7 +312,7 @@ export async function verifyAndApplySubscription(
           customerEmail,
           metadata,
           businessId: targetBusinessId,
-          reason: `amount_mismatch: paid ${amountInUnits}, expected ${expected} (${targetPlan}, ${months}mo)`,
+          reason: `amount_mismatch: paid ${amountInUnits}, expected ${primaryExpected} (${targetPlan}, ${months}mo)`,
           txData: {
             id: txData.id,
             paidAt: txData.paid_at,

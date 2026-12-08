@@ -180,6 +180,15 @@ export default function CustomersPage() {
   const [tagFilter, setTagFilter] = React.useState<string>('all');
   const [page, setPage] = React.useState(0);
 
+  // Sync optional `?segment=` query parameter (e.g., `/customers?segment=owing`)
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const seg = new URLSearchParams(window.location.search).get('segment') as SegmentKey | null;
+    if (seg && FILTERABLE_SEGMENTS.includes(seg)) {
+      setSegmentFilter(seg);
+    }
+  }, []);
+
   /**
    * The clock, held in state and re-armed at local midnight.
    *

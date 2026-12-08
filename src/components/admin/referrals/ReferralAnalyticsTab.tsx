@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { PLAN_MONTHLY_PRICE } from '@/lib/plan';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -149,8 +150,8 @@ export function ReferralAnalyticsTab({
 
     // Total reward days granted (30 days to referee + 30 days to referrer = 60 days per completed referral)
     const totalRewardDaysGranted = completedCount * 60;
-    // Estimated monetary value: Pro plan is ₦10,000/mo ($10/mo). Each 30-day block = ₦10,000 promotional investment
-    const estimatedPromoValue = (totalRewardDaysGranted / 30) * 10000;
+    // Estimated monetary value: Pro plan monthly NGN price. Each 30-day block = 1 month promotional value
+    const estimatedPromoValue = (totalRewardDaysGranted / 30) * PLAN_MONTHLY_PRICE.pro.NGN;
 
     // Unique referrers
     const uniqueReferrers = new Set(unifiedReferrals.map((r) => r.referrerBusinessId).filter(Boolean));

@@ -17,9 +17,11 @@ interface DateRangePickerProps extends React.HTMLAttributes<HTMLDivElement> {
   date: DateRange | undefined;
   onDateChange?: (date: DateRange | undefined) => void;
   setDate?: (date: DateRange | undefined) => void;
+  /** When true, an unset range represents "All Time" (unbounded) rather than a placeholder prompt. */
+  defaultAllTime?: boolean;
 }
 
-export function DateRangePicker({ className, date, onDateChange, setDate }: DateRangePickerProps) {
+export function DateRangePicker({ className, date, onDateChange, setDate, defaultAllTime = false }: DateRangePickerProps) {
     const [isOpen, setIsOpen] = React.useState(false);
     const { business } = usePOS();
     const { t } = useI18n();
@@ -30,19 +32,24 @@ export function DateRangePicker({ className, date, onDateChange, setDate }: Date
     }, [onDateChange, setDate]);
 
     const presets = React.useMemo(() => {
-        const basePresets = [
+        const basePresets: Array<{ label: string; range: DateRange | undefined }> = [
+            ...(defaultAllTime ? [{ label: t('reports.drAllTime'), range: undefined }] : []),
             { label: t('reports.drToday'), range: { from: startOfDay(new Date()), to: endOfDay(new Date()) } },
             { label: t('reports.drYesterday'), range: { from: startOfDay(subDays(new Date(), 1)), to: endOfDay(subDays(new Date(), 1)) } },
             { label: t('reports.drLast7'), range: { from: startOfDay(subDays(new Date(), 6)), to: endOfDay(new Date()) } },
         ];
 
-        // Add "All Time" if business start date is available
-        const businessStart = business?.settings?.inventoryStartDate || business?.createdAt;
-        if (businessStart) {
-            const startDate = safeToDate(businessStart);
-            basePresets.push({ label: t('reports.drAllTime'), range: { from: startOfDay(startDate), to: endOfDay(new Date()) } });
+        // Add "All Time" if business start date is available (unless already added as unbounded All Time)
+        if (!defaultAllTime) {
+            const businessStart = business?.settings?.inventoryStartDate || business?.createdAt;
+            if (businessStart) {
+                const startDate = safeToDate(businessStart);
+                basePresets.push({ label: t('reports.drAllTime'), range: { from: startOfDay(startDate), to: endOfDay(new Date()) } });
+            } else {
+                // Fallback if no business date is found
+                basePresets.push({ label: t('reports.drLast30'), range: { from: startOfDay(subDays(new Date(), 29)), to: endOfDay(new Date()) } });
+            }
         } else {
-            // Fallback if no business date is found
             basePresets.push({ label: t('reports.drLast30'), range: { from: startOfDay(subDays(new Date(), 29)), to: endOfDay(new Date()) } });
         }
 
@@ -52,24 +59,24 @@ export function DateRangePicker({ className, date, onDateChange, setDate }: Date
         );
 
         return basePresets;
-    }, [business, t]);
+    }, [business, t, defaultAllTime]);
 
     const getDisplayString = () => {
-        if (!date?.from) return "Pick a date range";
+        if (!date?.from) return defaultAllTime ? t('reports.drAllTime') : "Pick a date range";
 
         const from = safeToDate(date.from);
         const to = date.to ? safeToDate(date.to) : null;
         
         if (to && isSameDay(from, to)) {
-            if (isSameDay(from, new Date())) return "Today";
-            if (isSameDay(from, subDays(new Date(), 1))) return "Yesterday";
+            if (isSameDay(from, new Date())) return t('reports.drToday');
+            if (isSameDay(from, subDays(new Date(), 1))) return t('reports.drYesterday');
             return format(from, 'LLL dd, y');
         }
 
         return `${format(from, 'LLL dd, y')} - ${to ? format(to, 'LLL dd, y') : '...'}`;
     };
 
-    const handlePresetClick = (range: DateRange) => {
+    const handlePresetClick = (range: DateRange | undefined) => {
         triggerDateChange(range);
         setIsOpen(false);
     };
@@ -83,7 +90,7 @@ export function DateRangePicker({ className, date, onDateChange, setDate }: Date
                         variant={'outline'}
                         className={cn(
                         'w-full sm:w-[300px] justify-start text-left font-normal',
-                        !date && 'text-muted-foreground'
+                        !date && !defaultAllTime && 'text-muted-foreground'
                         )}
                     >
                         <CalendarIcon className="mr-2 h-4 w-4" />

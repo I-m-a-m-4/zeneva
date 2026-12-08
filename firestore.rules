@@ -518,16 +518,19 @@ service cloud.firestore {
                         hasPermission('record_sales') &&
                         isSubscriptionActive(request.resource.data.get('businessId', null)));
         allow update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() &&
-                                isRequestingUserManager() &&
-                                hasPermission('record_sales') &&
                                 isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
-                                // Only the invoice "mark as paid" flow updates a
-                                // receipt. Sales are immutable once written: a
-                                // replay that re-sends the same receipt must not
-                                // be able to rewrite it while the batch also
-                                // re-applies the stock decrement.
-                                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
-                                isSubscriptionActive(resource.data.get('businessId', null)));
+                                isSubscriptionActive(resource.data.get('businessId', null)) &&
+                                (
+                                  // 1. Invoice "mark as paid" flow (managers with record_sales).
+                                  (isRequestingUserManager() &&
+                                   hasPermission('record_sales') &&
+                                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])) ||
+                                  // 2. Sale refund flow (staff with void_sales). Original items, total,
+                                  //    businessId, and createdAt remain strictly immutable.
+                                  (isRequestingUserStaff() &&
+                                   hasPermission('void_sales') &&
+                                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'refundedAmount', 'refunds', 'lastRefundedAt', 'updatedAt']))
+                                ));
         allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
                                 isRequestingUserStaff() &&
                                 hasPermission('void_sales') &&

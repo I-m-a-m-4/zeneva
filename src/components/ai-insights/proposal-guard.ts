@@ -21,6 +21,9 @@
  */
 
 import { describeBulkOp, groupWrites, previewBulkOp } from '@/lib/import/bulk-ops';
+import { buildRefundPlan, REFUND_METHODS } from '@/lib/refunds';
+import { normalizeMultiplier, resolveCatalogUnitPrice } from '@/lib/uom';
+import type { ExpenseCategory, ExpenseDeductionSource, ExpensePaymentMethod, PricingTier, RefundMethod } from '@/types';
 
 /** Absolute ceilings. Anything past these is a data-entry or model error. */
 const MAX_STOCK = 1_000_000;
@@ -77,7 +80,7 @@ function isFiniteNumber(v: any): v is number {
  */
 export function validateProposal(
   action: any,
-  { products, customers }: { products?: any[] | null; customers?: any[] | null },
+  { products, customers, receipts }: { products?: any[] | null; customers?: any[] | null; receipts?: any[] | null },
 ): GuardResult {
   if (!action || typeof action !== 'object') return fail('The proposal is malformed.');
   if (action.type !== 'PROPOSAL') return fail('That is not an approvable proposal.');
@@ -117,10 +120,11 @@ export function validateProposal(
       if (action.newValue <= 0) return fail('Price must be greater than zero.');
       if (action.newValue > MAX_PRICE) return fail('That price is beyond the allowed ceiling.');
 
-      const live = product.price ?? 0;
+      const priceType = action.priceType === 'wholesale' ? 'wholesale' : 'retail';
+      const live = priceType === 'wholesale' ? (product.wholesalePrice ?? 0) : (product.price ?? 0);
       if (isFiniteNumber(action.currentValue) && Math.abs(live - action.currentValue) > 0.005) {
         return fail(
-          `The price changed since Zen AI checked — it is now ${live}, not ${action.currentValue}. Ask again.`,
+          `The ${priceType} price changed since Zen AI checked — it is now ${live}, not ${action.currentValue}. Ask again.`,
         );
       }
       // Selling below cost is legitimate (clearance), but it should be a
@@ -128,7 +132,7 @@ export function validateProposal(
       const cost = product.costPrice ?? 0;
       if (cost > 0 && action.newValue < cost) {
         return fail(
-          `That price (${action.newValue}) is below the cost price (${cost}), so every sale would lose money. ` +
+          `That ${priceType} price (${action.newValue}) is below the cost price (${cost}), so every sale would lose money. ` +
           'Change it from the Inventory page if that is intended.',
         );
       }
@@ -242,6 +246,54 @@ export function validateProposal(
       return { ok: true, writes, count: preview.changes.length };
     }
 
+    case 'REFUND_SALE': {
+      if (!action.receiptId || typeof action.receiptId !== 'string') {
+        return fail('This refund proposal is missing its receipt ID.');
+      }
+      if (!Array.isArray(action.items) || action.items.length === 0) {
+        return fail('No refundable items were included on this proposal.');
+      }
+      if (!isFiniteNumber(action.refundAmount) || action.refundAmount <= 0) {
+        return fail('The refund amount must be greater than zero.');
+      }
+      if (Array.isArray(receipts)) {
+        const live = receipts.find((r) => r?.id === action.receiptId);
+        if (live && live.status === 'refunded') {
+          return fail('This receipt has already been fully refunded.');
+        }
+        if (live && (live.status === 'unpaid' || live.status === 'pending')) {
+          return fail('This invoice is unpaid — void or cancel it instead of refunding.');
+        }
+      }
+      return { ok: true };
+    }
+
+    case 'MARK_INVOICE_PAID': {
+      if (!action.receiptId || typeof action.receiptId !== 'string') {
+        return fail('This invoice settlement proposal is missing its receipt ID.');
+      }
+      if (Array.isArray(receipts)) {
+        const live = receipts.find((r) => r?.id === action.receiptId);
+        if (live && live.status !== 'unpaid' && live.status !== 'pending') {
+          return fail(`Invoice #${action.receiptNumber || live.id.slice(0, 8)} is already marked ${live.status || 'paid'}.`);
+        }
+      }
+      return { ok: true };
+    }
+
+    case 'RECORD_EXPENSE': {
+      if (!isFiniteNumber(action.amount) || action.amount <= 0) {
+        return fail('Expense amount must be greater than zero.');
+      }
+      if (action.amount > MAX_SALE_TOTAL) {
+        return fail('That expense amount is beyond the allowed ceiling — record it from the Expenses page.');
+      }
+      if (!action.description || String(action.description).trim().length < 2) {
+        return fail('An expense requires a brief description.');
+      }
+      return { ok: true };
+    }
+
     default:
       return fail(`"${action.action}" is not an action Zen AI is allowed to apply.`);
   }
@@ -324,17 +376,8 @@ export function buildSaleFromProposal(
   let totalCost = 0;
   const items: any[] = [];
   const stockByProduct = new Map<string, number>();
-  /*
-   * Units sold per product, carried alongside the absolute figure above.
-   *
-   * The queue writes stock as `increment(-quantitySold)` so a concurrent till's
-   * sale is added to rather than overwritten. Without this the sale falls back to
-   * the legacy absolute write and takes the lost-update bug with it — the POS
-   * review page carries the same field for the same reason. `stockByProduct` is
-   * still needed: it is what the running availability check above reads, and what
-   * the optimistic local update uses.
-   */
   const soldByProduct = new Map<string, number>();
+  const priceTier: PricingTier = action.priceTier === 'wholesale' ? 'wholesale' : 'retail';
 
   for (const line of action.items) {
     const product = products?.find(p => p.id === line.productId);
@@ -345,37 +388,62 @@ export function buildSaleFromProposal(
     if (!Number.isInteger(qty)) return fail(`${product.name}: quantity must be a whole number.`);
     if (qty > MAX_LINE_QTY) return fail(`${product.name}: ${qty} units is beyond the per-line limit.`);
 
+    // Resolve UoM unit & multiplier against master product (never trust raw model multiplier blindly).
+    let resolvedUnit: string | null = product.baseUnit || null;
+    let multiplier = 1;
+    if (line.unit && String(line.unit).trim()) {
+      const wantUnit = String(line.unit).trim().toLowerCase();
+      const baseLower = String(product.baseUnit || '').trim().toLowerCase();
+      const matchedUom = (product.uomConversions || []).find(
+        (u: any) => String(u?.unitName || '').trim().toLowerCase() === wantUnit,
+      );
+      if (matchedUom) {
+        resolvedUnit = matchedUom.unitName;
+        multiplier = normalizeMultiplier(matchedUom.multiplier);
+      } else if (baseLower && wantUnit === baseLower) {
+        resolvedUnit = product.baseUnit;
+        multiplier = 1;
+      } else {
+        return fail(`${product.name} no longer has a "${line.unit}" unit configured. Ask Zen AI again.`);
+      }
+    }
+
     // Price comes from the master record, never from the model.
-    const price = product.price ?? 0;
+    const lineTier: PricingTier = line.priceTier === 'wholesale' ? 'wholesale' : priceTier;
+    const price = resolveCatalogUnitPrice(product, resolvedUnit, multiplier, lineTier);
     if (!isFiniteNumber(price) || price <= 0) {
       return fail(`${product.name} has no valid price set, so it cannot be sold from here.`);
     }
-    const costPrice = product.costPrice ?? 0;
+    const baseCostPrice = Number(product.costPrice) || 0;
+    const lineUnitCost = baseCostPrice * multiplier;
+    const baseUnitsNeeded = qty * multiplier;
 
     // Services do not carry stock.
     const isService = product.categoryType === 'service' || product.type === 'service';
     if (!isService) {
       const already = stockByProduct.get(product.id) ?? (product.stock ?? 0);
-      if (already - qty < 0) {
+      if (already - baseUnitsNeeded < 0) {
         return fail(
-          `Not enough stock for ${product.name} — ${already} on hand, ${qty} requested. ` +
+          `Not enough stock for ${product.name} — ${already} base units on hand, ${baseUnitsNeeded} needed. ` +
           'Record the delivery first, or reduce the quantity.',
         );
       }
-      stockByProduct.set(product.id, already - qty);
-      soldByProduct.set(product.id, (soldByProduct.get(product.id) ?? 0) + qty);
+      stockByProduct.set(product.id, already - baseUnitsNeeded);
+      soldByProduct.set(product.id, (soldByProduct.get(product.id) ?? 0) + baseUnitsNeeded);
     }
 
     subtotal += price * qty;
-    totalCost += costPrice * qty;
+    totalCost += lineUnitCost * qty;
     items.push({
       productId: product.id,
       name: product.name,
       quantity: qty,
-      unit: null,
-      multiplier: 1,
+      unit: resolvedUnit,
+      multiplier,
+      priceTier: lineTier,
       price,
-      costPrice,
+      costPrice: lineUnitCost,
+      unitCostIncludesMultiplier: true,
     });
   }
 
@@ -437,6 +505,7 @@ export function buildSaleFromProposal(
     totalCost,
     profit: total - totalCost,
     paymentMethod,
+    priceTier,
     status,
     createdAt: new Date(),
     isBackdated: false,
@@ -467,4 +536,155 @@ export function buildSaleFromProposal(
     : null;
 
   return { ok: true, receiptNumber, payload: { receiptData, productUpdates, customerUpdate } };
+}
+
+type RefundBuildOk = {
+  ok: true;
+  receiptNumber: string;
+  payload: {
+    businessId: string;
+    receiptId: string;
+    receiptNumber: string;
+    refundRecord: any;
+    restockByProduct: any[];
+    loyaltyPointsDelta: number;
+  };
+};
+export type RefundBuildResult = RefundBuildOk | GuardFail;
+
+/**
+ * Re-validate an approved `REFUND_SALE` proposal against the live receipt in POS context
+ * before queuing `refund-receipt`. Prevents stale/double refunds if another till already
+ * refunded or voided the receipt while the proposal card sat open.
+ */
+export function buildRefundFromProposal(
+  action: any,
+  {
+    receipts,
+    products,
+    business,
+    businessId,
+    userId,
+    userName,
+  }: {
+    receipts?: any[] | null;
+    products?: any[] | null;
+    business?: any;
+    businessId?: string | null;
+    userId?: string | null;
+    userName?: string | null;
+  },
+): RefundBuildResult {
+  if (!userId) return fail('You are signed out. Sign in again to process a refund.');
+  if (!businessId) return fail('Your business is still loading. Try again in a moment.');
+  if (!action?.receiptId) return fail('Refund proposal is missing its receipt ID.');
+
+  const liveReceipt = receipts?.find((r) => r?.id === action.receiptId);
+  if (!liveReceipt) {
+    return fail('That receipt is not loaded in your local ledger (or was voided). Open Receipts to process the refund directly.');
+  }
+
+  const lineRequests = action.isFullRefund
+    ? ('full' as const)
+    : (action.items || []).map((it: any) => ({
+        lineIndex: Number(it.lineIndex),
+        quantity: Number(it.quantity),
+      }));
+
+  const method: RefundMethod = REFUND_METHODS.includes(action.refundMethod)
+    ? action.refundMethod
+    : 'Cash';
+
+  const refundId = `ref_${(globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`).slice(0, 12)}`;
+  const plan = buildRefundPlan({
+    receipt: liveReceipt,
+    items: lineRequests,
+    method,
+    reason: String(action.reason || 'Customer returned item'),
+    restock: action.restock !== false,
+    refundId,
+    actor: { id: userId, name: userName || 'Staff' },
+    business,
+    products,
+    via: 'zen-ai',
+  });
+
+  if (!plan.ok) return fail(plan.reason);
+
+  if (isFiniteNumber(action.refundAmount) && Math.abs(plan.refundRecord.amount - action.refundAmount) > 0.05) {
+    return fail(
+      `This receipt changed since Zen AI drew the card — refundable amount is now ${plan.refundRecord.amount.toFixed(2)}, not ${Number(action.refundAmount).toFixed(2)}. Ask again.`,
+    );
+  }
+
+  const receiptNumber = liveReceipt.receiptNumber || liveReceipt.id.slice(0, 8);
+  return {
+    ok: true,
+    receiptNumber,
+    payload: {
+      businessId,
+      receiptId: liveReceipt.id,
+      receiptNumber,
+      refundRecord: plan.refundRecord,
+      restockByProduct: plan.restockByProduct,
+      loyaltyPointsDelta: plan.loyaltyPointsDelta,
+    },
+  };
+}
+
+type ExpenseBuildOk = { ok: true; payload: Record<string, any> };
+export type ExpenseBuildResult = ExpenseBuildOk | GuardFail;
+
+const ALLOWED_EXPENSE_METHODS: ExpensePaymentMethod[] = [
+  'cash', 'bank_transfer', 'pos_card', 'personal_funds', 'other',
+];
+const ALLOWED_DEDUCTION_SOURCES: ExpenseDeductionSource[] = ['revenue', 'net_profit', 'excluded'];
+
+/** Build a validated `add-expense` queue payload from an approved `RECORD_EXPENSE` proposal. */
+export function buildExpenseFromProposal(
+  action: any,
+  { businessId, userId, userName }: { businessId?: string | null; userId?: string | null; userName?: string | null },
+): ExpenseBuildResult {
+  if (!userId) return fail('You are signed out. Sign in again to record an expense.');
+  if (!businessId) return fail('Your business is still loading. Try again in a moment.');
+  const amount = Number(action?.amount);
+  if (!isFiniteNumber(amount) || amount <= 0 || amount > MAX_SALE_TOTAL) {
+    return fail('Invalid expense amount.');
+  }
+  const description = String(action?.description || '').trim();
+  if (description.length < 2) return fail('Expense description is required.');
+
+  const paymentMethod: ExpensePaymentMethod = ALLOWED_EXPENSE_METHODS.includes(action?.paymentMethod)
+    ? action.paymentMethod
+    : 'cash';
+  const deductionSource: ExpenseDeductionSource = ALLOWED_DEDUCTION_SOURCES.includes(action?.deductionSource)
+    ? action.deductionSource
+    : 'revenue';
+  const deductFromCashDrawer =
+    typeof action?.deductFromCashDrawer === 'boolean'
+      ? action.deductFromCashDrawer
+      : paymentMethod === 'cash';
+
+  const id = `exp_${(globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`).slice(0, 12)}`;
+  return {
+    ok: true,
+    payload: {
+      id,
+      businessId,
+      amount: Math.round(amount * 100) / 100,
+      category: (String(action?.category || 'miscellaneous') as ExpenseCategory),
+      paymentMethod,
+      description,
+      title: description,
+      recipient: action?.recipient ? String(action.recipient).trim() : '',
+      deductionSource,
+      deductFromCashDrawer,
+      isPaidFromDrawer: deductFromCashDrawer,
+      status: 'paid',
+      date: new Date().toISOString(),
+      paidBy: userName || userId,
+      createdByName: userName || 'Staff',
+      recordedVia: 'zen-ai',
+    },
+  };
 }

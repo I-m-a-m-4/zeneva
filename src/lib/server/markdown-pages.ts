@@ -13,7 +13,7 @@ const PRICING_SUMMARY = [
   '| Plan | Monthly (NGN / USD) | Yearly (NGN / USD) | Staff Accounts | Zen AI Credits | Key Inclusions |',
   '| :--- | :--- | :--- | :--- | :--- | :--- |',
   '| **Starter** | ₦0 / $0 | ₦0 / $0 | 1 | — | Unlimited products, unlimited offline sales & receipts, basic analytics, no card required |',
-  '| **Pro** | ₦10,000 / $10 | ₦100,000 / $100 | Up to 5 | 150 / month | Everything in Starter + RBAC permissions, barcode POS, debt & invoice ledger, WhatsApp receipts |',
+  '| **Pro** | ₦13,000 / $10 | ₦132,600 / $100 | Up to 5 | 150 / month | Everything in Starter + RBAC permissions, barcode POS, debt & invoice ledger, WhatsApp receipts |',
   '| **Business** | ₦30,000 / $30 | ₦300,000 / $300 | Unlimited | 600 / month | Everything in Pro + multi-branch stock transfers, pure-arithmetic peer-median loss forensics |',
 ].join('\n');
 
@@ -86,8 +86,8 @@ function renderPricingMarkdown(): string {
     '',
     '## Pricing Policy & Guarantees',
     '- **No credit card required** for the Starter plan (₦0 / $0).',
-    '- **No per-device tax**: Running two tills in one shop on Pro still costs ₦10,000 / $10 per month total.',
-    '- **Annual discount**: Pay for 10 months, get 12 months (save ₦20,000/$20 on Pro or ₦60,000/$60 on Business).',
+    '- **No per-device tax**: Running two tills in one shop on Pro still costs ₦13,000 / $10 per month total.',
+    '- **Annual discount**: 15% off on 12-month billing (save ₦23,400 on Pro or ₦54,000 on Business).',
     '- **Full data ownership**: Export your products, customers, and sales to CSV/Excel anytime.',
   ].join('\n');
 }
@@ -104,7 +104,7 @@ function renderCompareMarkdown(): string {
     '',
     '| Platform | Best Fit | Offline Architecture | Bank Transfer Verification | Pricing Model |',
     '| :--- | :--- | :--- | :--- | :--- |',
-    '| **Zeneva** | Physical supermarkets, pharmacies, gadget shops & multi-branch retail | Embedded local SQLite (`zeneva.db`) on Desktop + IndexedDB on Mobile | Live on-screen POS chime & banner (Zeneva Terminal) | ₦0 Starter · ₦10k/mo Pro · ₦30k/mo Business (per business) |',
+    '| **Zeneva** | Physical supermarkets, pharmacies, gadget shops & multi-branch retail | Embedded local SQLite (`zeneva.db`) on Desktop + IndexedDB on Mobile | Live on-screen POS chime & banner (Zeneva Terminal) | ₦0 Starter · ₦13k/mo Pro · ₦30k/mo Business (per business) |',
     '| **Loyverse** | Solo micro-shop on a tablet | Local tablet app cache | None (manual check) | Free core; USD monthly add-ons per staff & store |',
     '| **Bumpa** | Instagram & WhatsApp social commerce sellers | Mobile offline order logging (storefront-first) | Bumpa Terminal / wallet alerts | Tiered Naira plans (typically quarterly/annual) |',
     '| **Square POS** | US, UK, Canada & EU card-tap shops | 24–72h offline card queue (unsupported in Africa) | None | $0 basic + 2.6% + 10¢ per tap; $89/mo/loc Retail Plus |',
@@ -152,7 +152,7 @@ function renderZenAiMarkdown(): string {
     '- **Never Writes Directly to the Database**: All actions (restock orders, price adjustments) return structured proposal cards requiring explicit human approval.',
     '- **Zero Raw Prompt Retention**: User prompts are never archived in plain text.',
     '- **Pure Arithmetic for Loss Prevention**: Generative AI is strictly excluded from cashier theft audits (`forensics.ts` uses subject-excluded peer medians).',
-    '- **Monthly Allowances**: 150 Zen AI credits/month on Pro (₦10,000/$10), 600 credits/month on Business (₦30,000/$30).',
+    '- **Monthly Allowances**: 150 Zen AI credits/month on Pro (₦13,000/$10), 600 credits/month on Business (₦30,000/$30).',
   ].join('\n');
 }
 

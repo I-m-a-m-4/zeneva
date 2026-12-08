@@ -28,6 +28,7 @@ import { ChevronDown } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { formatDistanceToNow } from 'date-fns';
 import FeatureGate from '@/components/shared/feature-gate';
+import { featurePlan } from '@/lib/plan';
 import { BusinessInstance, UserProfile } from '@/types';
 import { ALL_CURRENCIES, CURRENCY_SYMBOLS } from '@/lib/constants';
 import { Combobox } from '@/components/ui/combobox';
@@ -1601,7 +1602,7 @@ function SettingsPageContent() {
                                     <Separator />
                                     <FeatureGate
                                         requiredPlan="business"
-                                        currentPlan={business?.plan}
+                                        currentPlan={featurePlan(business)}
                                         hasLifetimeAccess={hasLifetimeAccess}
                                         featureName={t('settings.terminalGateName')}
                                         featureDescription={t('settings.terminalGateDescription')}

@@ -236,9 +236,9 @@ const jsonLd = {
         {
           '@type': 'Offer',
           name: 'Pro Plan',
-          price: '10000',
+          price: '13000',
           priceCurrency: 'NGN',
-          description: '₦10,000 / $10 per month (₦100,000 / $100 yearly). Up to 5 staff accounts with RBAC, barcode POS, debt ledger, and 150 Zen AI credits/month.',
+          description: '₦13,000 / $10 per month (₦132,600 / $100 yearly). Up to 5 staff accounts with RBAC, barcode POS, debt ledger, and 150 Zen AI credits/month.',
           url: `${siteUrl}/pricing`,
         },
         {

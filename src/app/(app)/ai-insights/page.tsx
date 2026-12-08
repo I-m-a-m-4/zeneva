@@ -31,7 +31,12 @@ import { AgentTrace } from '@/components/ai-insights/agent-trace';
 import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { Markdown } from '@/components/ai-insights/markdown';
 import { ToolResult } from '@/components/ai-insights/tool-renderer';
-import { validateProposal, buildSaleFromProposal } from '@/components/ai-insights/proposal-guard';
+import {
+  validateProposal,
+  buildSaleFromProposal,
+  buildRefundFromProposal,
+  buildExpenseFromProposal,
+} from '@/components/ai-insights/proposal-guard';
 import { trackFeature } from '@/lib/product-telemetry';
 import { usePOS } from '@/context/pos-context';
 import { cn } from '@/lib/utils';
@@ -151,7 +156,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
-  const { addToQueue, products, customers, currentUserProfile } = usePOS();
+  const { addToQueue, products, customers, receipts, currentUserProfile } = usePOS();
 
   const [sessionId, setSessionId] = useState<string>(() => {
     return searchParams.get('session') || `session_${Date.now()}`;
@@ -772,7 +777,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
   };
 
   const handleApprove = useCallback(async (proposalId: string, action: any) => {
-    const check = validateProposal(action, { products, customers });
+    const check = validateProposal(action, { products, customers, receipts });
     if (!check.ok) {
       toast({ title: 'Not applied', description: check.reason, variant: 'destructive' });
       return;
@@ -781,19 +786,23 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     try {
       trackFeature('ai_proposal_approved');
       if (action.action === 'STOCK_ADJUSTMENT' || action.action === 'PRICE_CHANGE' || action.action === 'THRESHOLD_CHANGE') {
-        const field = action.action === 'STOCK_ADJUSTMENT' ? 'stock'
-          : action.action === 'PRICE_CHANGE' ? 'price'
-          : 'lowStockThreshold';
+        const field = action.action === 'STOCK_ADJUSTMENT'
+          ? 'stock'
+          : action.action === 'PRICE_CHANGE'
+            ? (action.priceType === 'wholesale' ? 'wholesalePrice' : 'price')
+            : 'lowStockThreshold';
 
-        addToQueue({
+        const qId = addToQueue({
           type: 'update-product',
           payload: { productId: action.productId, values: { [field]: action.newValue } },
         }, `Zen AI: ${action.productName} ${field} → ${action.newValue}`);
+        if (!qId) return;
       } else if (action.action === 'LOYALTY_ADJUSTMENT') {
-        addToQueue({
+        const qId = addToQueue({
           type: 'update-customer',
           payload: { id: action.customerId, values: { loyaltyPoints: action.newValue } },
         }, `Zen AI: ${action.customerName} loyalty → ${action.newValue}`);
+        if (!qId) return;
       } else if (action.action === 'RECORD_SALE') {
         const isAdmin = currentUserProfile?.role === 'admin'
           || businessData?.ownerId === currentUserProfile?.id;
@@ -804,7 +813,50 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
           toast({ title: 'Sale not recorded', description: built.reason, variant: 'destructive' });
           return;
         }
-        addToQueue({ type: 'complete-sale', payload: built.payload }, `Zen AI: recording sale ${built.receiptNumber}`);
+        const qId = addToQueue({ type: 'complete-sale', payload: built.payload }, `Zen AI: recording sale ${built.receiptNumber}`);
+        if (!qId) return;
+      } else if (action.action === 'REFUND_SALE') {
+        const built = buildRefundFromProposal(action, {
+          receipts,
+          products,
+          business: businessData,
+          businessId,
+          userId: user?.uid,
+          userName: currentUserProfile?.name || user?.displayName || user?.email || 'Staff',
+        });
+        if (!built.ok) {
+          toast({ title: 'Refund not processed', description: built.reason, variant: 'destructive' });
+          return;
+        }
+        const qId = addToQueue(
+          { type: 'refund-receipt', payload: built.payload },
+          `Zen AI: refund on #${built.receiptNumber}`,
+        );
+        if (!qId) return;
+      } else if (action.action === 'MARK_INVOICE_PAID') {
+        const qId = addToQueue(
+          {
+            type: 'mark-receipt-paid',
+            payload: { businessId, receiptId: action.receiptId, receiptNumber: action.receiptNumber },
+          },
+          `Zen AI: mark invoice #${action.receiptNumber || action.receiptId} paid`,
+        );
+        if (!qId) return;
+      } else if (action.action === 'RECORD_EXPENSE') {
+        const built = buildExpenseFromProposal(action, {
+          businessId,
+          userId: user?.uid,
+          userName: currentUserProfile?.name || user?.displayName || user?.email || 'Staff',
+        });
+        if (!built.ok) {
+          toast({ title: 'Expense not saved', description: built.reason, variant: 'destructive' });
+          return;
+        }
+        const qId = addToQueue(
+          { type: 'add-expense', payload: built.payload },
+          `Zen AI: expense ${built.payload.description}`,
+        );
+        if (!qId) return;
       } else if (action.action === 'COST_PRICES' || action.action === 'COST_ESTIMATE') {
         const writes = check.writes ?? [];
         if (writes.length === 0) {
@@ -850,7 +902,7 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
     } catch (err: any) {
       toast({ title: 'Could not apply', description: err?.message, variant: 'destructive' });
     }
-  }, [products, customers, addToQueue, currentUserProfile, businessData, businessId, user?.uid, toast]);
+  }, [products, customers, receipts, addToQueue, currentUserProfile, businessData, businessId, user?.uid, user?.displayName, user?.email, toast]);
 
   const handleReject = useCallback((proposalId: string) => {
     setProposalStatuses(prev => ({ ...prev, [proposalId]: 'REJECTED' }));

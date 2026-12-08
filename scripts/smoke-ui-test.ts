@@ -123,6 +123,8 @@ const CRITICAL_ROUTES = [
   { path: '/audit-log', name: 'Audit Log & Forensics' },
   { path: '/ai-insights', name: 'Zen AI Assistant' },
   { path: '/achievements', name: 'Achievements & Milestones' },
+  { path: '/billing', name: 'Billing & Subscription Plans' },
+  { path: '/users', name: 'Team & Permissions' },
   { path: '/settings', name: 'Store Settings & Branches' },
   { path: '/storefront', name: 'Digital Storefront Config' },
 ];

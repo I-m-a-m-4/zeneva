@@ -97,6 +97,14 @@ export const FEATURE_EVENTS: FeatureEventDef[] = [
     core: true,
   },
   {
+    key: 'sale_refund_processed',
+    label: 'Sale refund processed',
+    category: 'pos',
+    question: 'Are merchants using first-class full/partial refunds instead of hard voids?',
+    where: 'pos-context.refundReceipt',
+    opportunity: 'sellers',
+  },
+  {
     key: 'pos_amount_received_used',
     label: 'Amount received typed',
     category: 'pos',

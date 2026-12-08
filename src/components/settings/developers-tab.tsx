@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { hasProFeatures } from '@/lib/plan';
+import { featurePlan, hasProFeatures } from '@/lib/plan';
 import FeatureGate from '@/components/shared/feature-gate';
 import { Code, Webhook, Plus, Trash2, Loader2, Save, Globe, RefreshCw, Eye, EyeOff } from 'lucide-react';
 import { useFirestore } from '@/firebase';
@@ -163,7 +163,7 @@ export default function DevelopersTab({ business }: DevelopersTabProps) {
                 <CardContent>
                     <FeatureGate 
                         requiredPlan="pro" 
-                        currentPlan={business?.plan || 'starter'} 
+                        currentPlan={featurePlan(business)} 
                         hasLifetimeAccess={business?.accessLevel === 'lifetime'}
                         featureName="Developer Tools" 
                         description="Upgrade to the Pro plan to access webhooks, connect to WooCommerce or Wix, and sync your inventory live."

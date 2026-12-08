@@ -1,9 +1,12 @@
+'use client';
+
 import * as React from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { format } from 'date-fns';
-import { ArrowUp, ArrowDown, User, Calendar, Receipt, FileText, AlertCircle, ExternalLink, ArrowRight } from 'lucide-react';
+import { Calendar, Receipt, FileText, AlertCircle, ArrowRight, Package } from 'lucide-react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 
 interface TransactionDetailsModalProps {
     transaction: any | null;
@@ -12,6 +15,7 @@ interface TransactionDetailsModalProps {
     resolveName?: (id: string | undefined) => string;
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    hideProductLink?: boolean;
 }
 
 export function TransactionDetailsModal({
@@ -20,8 +24,10 @@ export function TransactionDetailsModal({
     userMap,
     resolveName,
     open,
-    onOpenChange
+    onOpenChange,
+    hideProductLink = false
 }: TransactionDetailsModalProps) {
+    const pathname = usePathname();
     if (!transaction) return null;
 
     const isPositive = transaction.quantity > 0 || transaction.type === 'in' || transaction.type === 'return';
@@ -53,14 +59,72 @@ export function TransactionDetailsModal({
         }
     }
 
-    // Extract receipt number from referenceId or notes
-    let receiptRef: string | null = transaction.referenceId || null;
-    if (!receiptRef && transaction.notes) {
-        const match = transaction.notes.match(/(rec-[a-zA-Z0-9_-]+)/i);
-        if (match) {
-            receiptRef = match[1];
+    // Only treat referenceId as a sale receipt for genuine POS sales.
+    // Manual stock updates (adjust_*, inv_auto_*), restocks (type === 'in'),
+    // adjustments, and voided sales store a queue action UUID or audit ID in
+    // `referenceId` — never a live receipt.
+    const txId = String(transaction.id || '');
+    const notesText = String(transaction.notes || '').trim();
+    const isLegacyRow = Boolean(transaction._isLegacy);
+
+    const isExplicitNonSale =
+        txId.startsWith('adjust_') ||
+        txId.startsWith('inv_auto_') ||
+        txId.startsWith('void_') ||
+        txId.startsWith('pending_') ||
+        transaction.type === 'in' ||
+        transaction.type === 'adjustment' ||
+        transaction.type === 'edit' ||
+        transaction.type === 'return' ||
+        /^(restocked|stock adjustment|stock restocked|stock reduced|bulk stock|initial stock|manual|voided sale|product\.stock_adjustment|product\.update|product\.bulk_update|product\.create|stock\.adjusted)/i.test(
+            notesText
+        );
+
+    // Match only real POS sale records:
+    // - deterministic `sale_*` journal rows
+    // - legacy audit-log sale rows (`_isAuditSale`)
+    // - older random-ID journal sale rows whose notes follow POS sale wording
+    const isSaleNote =
+        /^(pos\s+)?sale(\s|$|\()/i.test(notesText) ||
+        /^sold in sale\b/i.test(notesText) ||
+        /\breceipt\s*#[a-z0-9_-]+/i.test(notesText);
+
+    const isSaleReceipt =
+        !isExplicitNonSale &&
+        (txId.startsWith('sale_') ||
+            Boolean(transaction._isAuditSale) ||
+            (!isLegacyRow && transaction.type === 'out' && isSaleNote));
+
+    let receiptDocId: string | null = null;
+    let receiptDisplayRef: string | null = null;
+    if (isSaleReceipt) {
+        const noteReceiptNum =
+            notesText.match(/Receipt\s*#([a-zA-Z0-9_-]+)/i)?.[1] ||
+            notesText.match(/\b(rec-[a-zA-Z0-9_-]+)/i)?.[1] ||
+            null;
+
+        if (isLegacyRow) {
+            // Legacy audit rows store `rawReceiptMatch || log.id` in `referenceId`
+            // rather than a guaranteed Firestore receipt doc ID; link via search.
+            receiptDisplayRef =
+                transaction.receiptRef || noteReceiptNum || transaction.receiptIdRaw || null;
+        } else if (transaction.referenceId && String(transaction.referenceId) !== txId) {
+            receiptDocId = String(transaction.referenceId);
+            receiptDisplayRef = noteReceiptNum || receiptDocId;
+        } else if (noteReceiptNum) {
+            receiptDisplayRef = noteReceiptNum;
         }
     }
+
+    const receiptHref = receiptDocId
+        ? `/receipts/details?id=${encodeURIComponent(receiptDocId)}`
+        : receiptDisplayRef
+            ? `/receipts?search=${encodeURIComponent(receiptDisplayRef)}`
+            : null;
+
+    const productId = transaction.productId ? String(transaction.productId) : null;
+    const isAlreadyOnProductPage = Boolean(pathname?.startsWith('/inventory/details'));
+    const showProductLink = Boolean(productId && !hideProductLink && !isAlreadyOnProductPage);
 
     // Resolve real creator name
     let creatorName = transaction.cashierName || transaction.userName || transaction.actorName || transaction.createdBy || 'Staff';
@@ -93,7 +157,17 @@ export function TransactionDetailsModal({
                                     ? 'text-emerald-700 border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-400' 
                                     : 'text-rose-700 border-rose-300 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-400'
                             }`}>
-                                {transaction.type === 'in' ? 'Stock Added' : transaction.type === 'out' ? 'Stock Out (Sale / Adjustment)' : transaction.type === 'return' ? 'Customer Return' : transaction.type === 'edit' ? 'Product Details Edit' : 'Adjustment'}
+                                {transaction.type === 'in'
+                                    ? 'Stock Added'
+                                    : transaction.type === 'out'
+                                        ? isSaleReceipt
+                                            ? 'Stock Out (Sale)'
+                                            : 'Stock Out (Adjustment)'
+                                        : transaction.type === 'return'
+                                            ? 'Customer Return'
+                                            : transaction.type === 'edit'
+                                                ? 'Product Details Edit'
+                                                : 'Adjustment'}
                             </Badge>
                             <div className="flex items-center text-xs font-medium text-muted-foreground">
                                 <Calendar className="h-3.5 w-3.5 mr-1 text-primary/70" />
@@ -148,28 +222,57 @@ export function TransactionDetailsModal({
                             </div>
                         </div>
 
-                        {/* Direct Receipt Internal Link */}
-                        {receiptRef && (
-                            <Link 
-                                href={`/receipts?search=${receiptRef}`} 
-                                onClick={() => onOpenChange(false)} 
+                        {/* Product Link — always navigates directly to the product page */}
+                        {showProductLink && productId && (
+                            <Link
+                                href={`/inventory/details?id=${encodeURIComponent(productId)}`}
+                                onClick={() => onOpenChange(false)}
                                 className="block group"
                             >
                                 <div className="flex items-center justify-between p-3.5 bg-orange-50/70 dark:bg-orange-950/30 hover:bg-orange-100/70 dark:hover:bg-orange-900/40 border border-orange-200/80 dark:border-orange-900/60 rounded-xl transition-all cursor-pointer">
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
                                         <div className="h-9 w-9 rounded-lg bg-orange-500/10 text-orange-600 flex items-center justify-center shrink-0">
-                                            <Receipt className="h-5 w-5" />
+                                            <Package className="h-5 w-5" />
                                         </div>
-                                        <div>
+                                        <div className="min-w-0">
                                             <div className="text-[11px] font-bold text-orange-700 dark:text-orange-400 uppercase tracking-wide">
-                                                Associated Sale Receipt
+                                                Product Record
                                             </div>
-                                            <div className="text-sm font-mono font-bold text-foreground">
-                                                #{receiptRef}
+                                            <div className="text-sm font-bold text-foreground truncate">
+                                                {transaction.productName || 'View Product Details'}
                                             </div>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-1 text-xs font-semibold text-orange-600 group-hover:translate-x-1 transition-transform">
+                                    <div className="flex items-center gap-1 text-xs font-semibold text-orange-600 group-hover:translate-x-1 transition-transform shrink-0 ms-2">
+                                        <span>View Product</span>
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                    </div>
+                                </div>
+                            </Link>
+                        )}
+
+                        {/* Direct Sale Receipt Link — shown ONLY for genuine POS sales */}
+                        {receiptHref && receiptDisplayRef && (
+                            <Link
+                                href={receiptHref}
+                                onClick={() => onOpenChange(false)}
+                                className="block group"
+                            >
+                                <div className="flex items-center justify-between p-3.5 bg-muted/40 hover:bg-muted/70 border border-border/70 rounded-xl transition-all cursor-pointer">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                                            <Receipt className="h-5 w-5" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="text-[11px] font-bold text-primary uppercase tracking-wide">
+                                                Associated Sale Receipt
+                                            </div>
+                                            <div className="text-sm font-mono font-bold text-foreground truncate">
+                                                #{receiptDisplayRef}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-1 text-xs font-semibold text-primary group-hover:translate-x-1 transition-transform shrink-0 ms-2">
                                         <span>View Receipt</span>
                                         <ArrowRight className="h-3.5 w-3.5" />
                                     </div>

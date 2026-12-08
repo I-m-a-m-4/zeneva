@@ -53,6 +53,12 @@ import {
   resolveCatalogUnitPrice,
   resolveReceiptLineUnitCost,
 } from '@/lib/uom';
+import {
+  isReceiptRefundedOrPartial,
+  receiptNetLineQty,
+  receiptNetTotal,
+  receiptRefundedAmount,
+} from '@/lib/refunds';
 
 /* ------------------------------------------------------------------ *
  * Shared helpers
@@ -178,8 +184,12 @@ export function aggregateItems(
     receiptCount += 1;
     const soldAt = realDate(r.createdAt);
 
-    for (const line of r.items || []) {
+    for (let lineIdx = 0; lineIdx < (r.items || []).length; lineIdx++) {
+      const line = r.items[lineIdx];
       if (!line) continue;
+
+      const qty = receiptNetLineQty(r, lineIdx);
+      if (qty <= 0) continue;
 
       const pid = String(line.productId ?? '').trim();
       let product = pid ? byId.get(pid) : undefined;
@@ -210,8 +220,7 @@ export function aggregateItems(
         if (parent) displayName = `${parent.name} (${product.variantValue || product.name})`;
       }
 
-      const qty = num(line.quantity);
-      const baseUnits = resolveBaseUnitsSold(line);
+      const baseUnits = qty * normalizeMultiplier(line.multiplier);
       const revenue = num(line.price) * qty;
       lineRevenueTotal += revenue;
 
@@ -508,16 +517,17 @@ export function aggregateStaff(
     }
 
     entry.sales += 1;
-    entry.revenue += num(r.total);
+    entry.revenue += receiptNetTotal(r);
     const discount = num(r.discount);
     if (discount > 0) {
       entry.discountTotal += discount;
       entry.discountedSales += 1;
     }
-    for (const line of r.items || []) {
-      entry.units += resolveBaseUnitsSold(line);
+    (r.items || []).forEach((line, lineIdx) => {
+      const netQty = receiptNetLineQty(r, lineIdx);
+      entry.units += netQty * normalizeMultiplier(line?.multiplier);
       if (line?.priceOverridden) entry.overriddenLines += 1;
-    }
+    });
     const at = realDate(r.createdAt);
     if (at && (!entry.lastSaleAt || at > entry.lastSaleAt)) entry.lastSaleAt = at;
   }
@@ -660,6 +670,8 @@ export type PeriodSummary = {
   expensesFromProfit?: number;
   grossRevenue?: number;
   netRevenue?: number;
+  refundedAmount?: number;
+  refundedSales?: number;
   totalPurchases?: number;
 };
 
@@ -673,6 +685,8 @@ export function summarisePeriod(
   const byId = indexProducts(products);
 
   let revenue = 0;
+  let refundedAmount = 0;
+  let refundedSales = 0;
   let units = 0;
   let costSum = 0;
   let costedRevenue = 0;
@@ -681,18 +695,24 @@ export function summarisePeriod(
 
   for (const r of list) {
     if (!r) continue;
-    revenue += num(r.total);
+    revenue += receiptNetTotal(r);
+    const rRefunded = receiptRefundedAmount(r);
+    if (rRefunded > 0 || isReceiptRefundedOrPartial(r)) {
+      refundedAmount += rRefunded;
+      refundedSales += 1;
+    }
     if (r.customer?.id) buyers.add(r.customer.id);
-    for (const line of r.items || []) {
-      const qty = num(line?.quantity);
-      units += resolveBaseUnitsSold(line);
+    (r.items || []).forEach((line, lineIdx) => {
+      const qty = receiptNetLineQty(r, lineIdx);
+      if (qty <= 0) return;
+      units += qty * normalizeMultiplier(line?.multiplier);
       const cost = unitCost(line, line?.productId ? byId.get(String(line.productId)) : undefined);
       if (cost !== null) {
         anyCost = true;
         costSum += cost * qty;
         costedRevenue += num(line?.price) * qty;
       }
-    }
+    });
   }
 
   const isPurchase = (exp: any) => {
@@ -761,6 +781,8 @@ export function summarisePeriod(
     revenue: grossRevenue,
     grossRevenue,
     netRevenue: grossRevenue,
+    refundedAmount,
+    refundedSales,
     totalPurchases,
     sales,
     units,
@@ -1020,7 +1042,7 @@ export function aggregateWholesaleInsights(
     if (!r) continue;
     const isWsReceipt = isWholesaleReceipt(r);
     const tierAcc = isWsReceipt ? wholesaleAcc : retailAcc;
-    const receiptTotal = num(r.total);
+    const receiptTotal = receiptNetTotal(r);
     tierAcc.sales += 1;
     tierAcc.revenue += receiptTotal;
 
@@ -1100,17 +1122,19 @@ export function aggregateWholesaleInsights(
       }
     }
 
-    for (const line of r.items || []) {
+    for (let lineIdx = 0; lineIdx < (r.items || []).length; lineIdx++) {
+      const line = r.items[lineIdx];
       if (!line) continue;
+      const qty = receiptNetLineQty(r, lineIdx);
+      if (qty <= 0) continue;
       const pid = String(line.productId ?? '').trim();
       let product = pid ? byId.get(pid) : undefined;
       if (!product) {
         product = byName.get(String(line.name ?? '').trim().toLowerCase());
       }
 
-      const qty = num(line.quantity);
       const mult = normalizeMultiplier(line.multiplier);
-      const baseUnits = resolveBaseUnitsSold(line);
+      const baseUnits = qty * mult;
       const linePrice = num(line.price);
       const lineRev = linePrice * qty;
       const cost = unitCost(line, product);

@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload } from "lucide-react";
+import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload, BarChart3, Users, FileDigit, ArrowUpRight, CheckCircle2 } from "lucide-react";
 import type { Receipt } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
@@ -32,14 +32,22 @@ import NProgress from 'nprogress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useFirestore } from '@/firebase';
 import { doc, updateDoc, runTransaction } from 'firebase/firestore';
 import { useToast } from "@/hooks/use-toast";
-import { safeToDate } from "@/lib/utils";
+import { cn, safeToDate } from "@/lib/utils";
 import { logAuditEvent } from "@/lib/audit";
 import { useI18n } from "@/context/i18n-context";
 import { InvoicingPromoBanner } from "@/components/invoices/invoicing-promo-banner";
 import SalesImportDialog from "@/components/sales/smart-import/sales-import-dialog";
+import {
+    InvoiceAnalyticsTab,
+    InvoiceKpiStrip,
+    buildInvoiceDebtors,
+    getEffectiveInvoiceStatus,
+    isInvoiceOverdue,
+} from "@/components/invoices/invoice-analytics";
 
 function InvoiceRowSkeleton() {
     return (
@@ -57,6 +65,7 @@ function InvoiceRowSkeleton() {
 export default function InvoicesPage() {
     const {
         receipts,
+        customers,
         currencySymbol,
         triggerRefresh,
         business,
@@ -68,13 +77,40 @@ export default function InvoicesPage() {
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
     const { t } = useI18n();
     const isLoading = receipts === null;
+    const [activeTab, setActiveTab] = React.useState<'all' | 'debtors' | 'analytics'>('all');
+    const [statusFilter, setStatusFilter] = React.useState<'all' | 'unpaid' | 'pending' | 'overdue' | 'paid'>('all');
     const [searchTerm, setSearchTerm] = React.useState('');
+    const [debtorSearchTerm, setDebtorSearchTerm] = React.useState('');
     const [updatingId, setUpdatingId] = React.useState<string | null>(null);
     const [invoiceToDelete, setInvoiceToDelete] = React.useState<Receipt | null>(null);
     const [selectedInvoices, setSelectedInvoices] = React.useState<Set<string>>(new Set());
     const [isDeleting, setIsDeleting] = React.useState(false);
     const [isBulkVoidDialogOpen, setIsBulkVoidDialogOpen] = React.useState(false);
     const [isImportDialogOpen, setIsImportDialogOpen] = React.useState(false);
+
+    // Sync optional URL query params (?tab=debtors|analytics, ?status=unpaid|overdue|paid, ?search=...)
+    React.useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const tabParam = params.get('tab');
+        if (tabParam === 'all' || tabParam === 'debtors' || tabParam === 'analytics') {
+            setActiveTab(tabParam);
+        }
+        const statusParam = params.get('status');
+        if (
+            statusParam === 'all' ||
+            statusParam === 'unpaid' ||
+            statusParam === 'pending' ||
+            statusParam === 'overdue' ||
+            statusParam === 'paid'
+        ) {
+            setStatusFilter(statusParam);
+        }
+        const searchParam = params.get('search');
+        if (searchParam) {
+            setSearchTerm(searchParam);
+        }
+    }, []);
 
     const firestore = useFirestore();
     const { toast } = useToast();
@@ -108,27 +144,72 @@ export default function InvoicesPage() {
         }
     };
 
-    // Filter for invoices only (where paymentMethod is 'Invoice')
-    const invoices = React.useMemo(() => {
+    // All invoices (unfiltered by search/status) for KPI summary, Debtors list, and Analytics
+    const allInvoices = React.useMemo(() => {
         if (!receipts) return [];
         return receipts
             .filter(r => r && r.paymentMethod === 'Invoice')
-            .filter(r => {
-                const searchLower = searchTerm.toLowerCase();
-                const receiptId = r.id || '';
-                const rNumber = r.receiptNumber || `rec-${receiptId.substring(0, 8)}`;
-                const customerName = (r.customer?.name || 'walk-in').toLowerCase();
-                
-                return rNumber.toLowerCase().includes(searchLower) || 
-                    receiptId.toLowerCase().includes(searchLower) || 
-                    customerName.includes(searchLower);
-            })
             .sort((a, b) => {
                 const dateA = safeToDate(a.createdAt);
                 const dateB = safeToDate(b.createdAt);
                 return dateB.getTime() - dateA.getTime();
             });
-    }, [receipts, searchTerm]);
+    }, [receipts]);
+
+    const debtors = React.useMemo(
+        () => buildInvoiceDebtors(allInvoices, customers, t('receipts.walkIn')),
+        [allInvoices, customers, t]
+    );
+
+    const filteredDebtors = React.useMemo(() => {
+        const q = debtorSearchTerm.trim().toLowerCase();
+        if (!q) return debtors;
+        return debtors.filter(
+            (d) =>
+                d.name.toLowerCase().includes(q) ||
+                d.email.toLowerCase().includes(q) ||
+                d.phone.toLowerCase().includes(q)
+        );
+    }, [debtors, debtorSearchTerm]);
+
+    // Filter invoices for the main table by status + search term
+    const invoices = React.useMemo(() => {
+        const nowMs = Date.now();
+        const searchLower = searchTerm.toLowerCase();
+        return allInvoices
+            .filter(r => {
+                if (statusFilter !== 'all') {
+                    const eff = getEffectiveInvoiceStatus(r);
+                    if (statusFilter === 'overdue') {
+                        if (!isInvoiceOverdue(r, nowMs)) return false;
+                    } else if (statusFilter === 'unpaid') {
+                        if (eff === 'paid') return false;
+                    } else if (eff !== statusFilter) {
+                        return false;
+                    }
+                }
+
+                if (!searchLower) return true;
+                const receiptId = r.id || '';
+                const rNumber = r.receiptNumber || `rec-${receiptId.substring(0, 8)}`;
+                const customerName = (r.customer?.name || r.customerName || 'walk-in').toLowerCase();
+
+                return rNumber.toLowerCase().includes(searchLower) ||
+                    receiptId.toLowerCase().includes(searchLower) ||
+                    customerName.includes(searchLower);
+            });
+    }, [allInvoices, searchTerm, statusFilter]);
+
+    const handleQuickKpiFilter = React.useCallback((nextFilter: 'all' | 'unpaid' | 'pending' | 'overdue' | 'paid') => {
+        setStatusFilter(nextFilter);
+        setActiveTab('all');
+    }, []);
+
+    const handleInspectDebtor = React.useCallback((debtorName: string) => {
+        setSearchTerm(debtorName);
+        setStatusFilter('unpaid');
+        setActiveTab('all');
+    }, []);
 
     // Clear selection if receipts change
     React.useEffect(() => {
@@ -378,8 +459,48 @@ export default function InvoicesPage() {
                     </div>
                 </div>
 
+                {/* Always-visible Invoice Analytics KPI Strip */}
+                {!isLoading && (
+                    <InvoiceKpiStrip
+                        invoices={allInvoices}
+                        debtors={debtors}
+                        currencySymbol={currencySymbol}
+                        activeStatusFilter={statusFilter}
+                        onQuickFilter={handleQuickKpiFilter}
+                    />
+                )}
+
+                <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'all' | 'debtors' | 'analytics')} className="space-y-4">
+                    <TabsList className="grid w-full sm:w-auto sm:inline-grid grid-cols-3">
+                        <TabsTrigger value="all" className="gap-1.5">
+                            <FileDigit className="h-4 w-4" />
+                            <span>{t('invoices.allInvoices')}</span>
+                            <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-semibold">
+                                {allInvoices.length}
+                            </Badge>
+                        </TabsTrigger>
+                        <TabsTrigger value="debtors" className="gap-1.5">
+                            <Users className="h-4 w-4" />
+                            <span>{t('invoices.tabDebtors')}</span>
+                            <Badge
+                                variant="secondary"
+                                className={cn(
+                                    "h-4 px-1.5 text-[10px] font-semibold",
+                                    debtors.length > 0 && "bg-orange-500/15 text-orange-700 dark:text-orange-300"
+                                )}
+                            >
+                                {debtors.length}
+                            </Badge>
+                        </TabsTrigger>
+                        <TabsTrigger value="analytics" className="gap-1.5">
+                            <BarChart3 className="h-4 w-4" />
+                            <span>{t('invoices.tabAnalytics')}</span>
+                        </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="all" className="mt-0">
                 <Card className="w-full">
-                    <CardHeader>
+                    <CardHeader className="space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                             <div className="flex items-center gap-4">
                                 <div>
@@ -409,6 +530,31 @@ export default function InvoicesPage() {
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                 />
                             </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            {(
+                                [
+                                    { id: 'all', label: t('common.all') },
+                                    { id: 'unpaid', label: t('invoices.statusUnpaid') },
+                                    { id: 'pending', label: t('invoices.statusPending') },
+                                    { id: 'overdue', label: t('invoices.statusOverdue') },
+                                    { id: 'paid', label: t('invoices.statusPaid') },
+                                ] as const
+                            ).map((chip) => (
+                                <button
+                                    key={chip.id}
+                                    type="button"
+                                    onClick={() => setStatusFilter(chip.id)}
+                                    className={cn(
+                                        "px-3 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer",
+                                        statusFilter === chip.id
+                                            ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                                            : "bg-background text-muted-foreground border-border/70 hover:text-foreground hover:bg-muted/50"
+                                    )}
+                                >
+                                    {chip.label}
+                                </button>
+                            ))}
                         </div>
                     </CardHeader>
                     <CardContent>
@@ -556,22 +702,153 @@ export default function InvoicesPage() {
                                 <h3 className="text-xl font-semibold">{t('invoices.noneFound')}</h3>
                                 <p className="text-muted-foreground mt-1 max-w-sm">{t('invoices.noneFoundHint')}</p>
                                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                                    <Button asChild>
-                                        <Link href="/sales/pos/select-products">{t('invoices.goToPos')}</Link>
-                                    </Button>
-                                    <Button
-                                        variant="outline"
-                                        disabled={isReadOnlyStore}
-                                        onClick={() => setIsImportDialogOpen(true)}
-                                    >
-                                        <Upload className="me-2 h-4 w-4" />
-                                        Import Invoices
-                                    </Button>
+                                    {(statusFilter !== 'all' || searchTerm.trim()) ? (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => {
+                                                setStatusFilter('all');
+                                                setSearchTerm('');
+                                            }}
+                                        >
+                                            {t('inventory.clearFilters')}
+                                        </Button>
+                                    ) : (
+                                        <>
+                                            <Button asChild>
+                                                <Link href="/sales/pos/select-products">{t('invoices.goToPos')}</Link>
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                disabled={isReadOnlyStore}
+                                                onClick={() => setIsImportDialogOpen(true)}
+                                            >
+                                                <Upload className="me-2 h-4 w-4" />
+                                                Import Invoices
+                                            </Button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         )}
                     </CardContent>
                 </Card>
+                    </TabsContent>
+
+                    <TabsContent value="debtors" className="mt-0">
+                        <Card className="w-full">
+                            <CardHeader>
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                    <div>
+                                        <CardTitle className="flex items-center gap-2">
+                                            <Users className="h-5 w-5 text-primary" />
+                                            {t('dashboard.debtorsList')}
+                                        </CardTitle>
+                                        <CardDescription>{t('invoices.debtorsDesc')}</CardDescription>
+                                    </div>
+                                    <div className="relative w-full sm:w-64">
+                                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                        <Input
+                                            placeholder={t('invoices.searchDebtorsPlaceholder')}
+                                            className="pl-8"
+                                            value={debtorSearchTerm}
+                                            onChange={(e) => setDebtorSearchTerm(e.target.value)}
+                                        />
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent>
+                                {filteredDebtors.length > 0 ? (
+                                    <div className="overflow-x-auto">
+                                        <Table>
+                                            <TableHeader>
+                                                <TableRow>
+                                                    <TableHead>{t('pos.customer')}</TableHead>
+                                                    <TableHead>{t('invoices.colOpenInvoices')}</TableHead>
+                                                    <TableHead>{t('invoices.colOldestDue')}</TableHead>
+                                                    <TableHead className="text-right">{t('invoices.colDueAmount')}</TableHead>
+                                                    <TableHead className="text-right">{t('inventory.colAction')}</TableHead>
+                                                </TableRow>
+                                            </TableHeader>
+                                            <TableBody>
+                                                {filteredDebtors.map((debtor) => (
+                                                    <TableRow key={debtor.key} className="hover:bg-muted/40 transition-colors">
+                                                        <TableCell>
+                                                            <div className="flex flex-col">
+                                                                {debtor.customerId ? (
+                                                                    <Link
+                                                                        href={`/customers/details?id=${debtor.customerId}`}
+                                                                        className="font-semibold text-foreground hover:text-primary hover:underline"
+                                                                    >
+                                                                        {debtor.name}
+                                                                    </Link>
+                                                                ) : (
+                                                                    <span className="font-semibold text-foreground">{debtor.name}</span>
+                                                                )}
+                                                                {(debtor.phone || debtor.email) && (
+                                                                    <span className="text-xs text-muted-foreground">
+                                                                        {debtor.phone || debtor.email}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell>
+                                                            <Badge variant="outline" className="font-mono text-xs">
+                                                                {t('dashboard.invoiceCountShort', { count: debtor.invoiceCount })}
+                                                            </Badge>
+                                                        </TableCell>
+                                                        <TableCell>
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="text-sm">{format(debtor.oldestDate, 'PP')}</span>
+                                                                {debtor.overdueCount > 0 && (
+                                                                    <Badge variant="outline" className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20 text-[10px]">
+                                                                        {debtor.maxDaysOpen}d
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell className="text-right font-bold text-orange-600 dark:text-orange-400 tabular-nums">
+                                                            {currencySymbol}{debtor.dueAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                        </TableCell>
+                                                        <TableCell className="text-right">
+                                                            <div className="inline-flex items-center gap-1.5 justify-end">
+                                                                <Button
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    className="h-8 text-xs gap-1"
+                                                                    onClick={() => handleInspectDebtor(debtor.name)}
+                                                                >
+                                                                    <span>{t('invoices.viewInvoices')}</span>
+                                                                    <ArrowUpRight className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                            </div>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                ))}
+                                            </TableBody>
+                                        </Table>
+                                    </div>
+                                ) : (
+                                    <div className="flex flex-col items-center justify-center py-16 text-center border-2 border-dashed rounded-lg bg-muted/20">
+                                        <CheckCircle2 className="h-12 w-12 text-emerald-500/50 mb-3" />
+                                        <h3 className="text-lg font-semibold">{t('dashboard.noDebtors')}</h3>
+                                        <p className="text-sm text-muted-foreground mt-1 max-w-sm">
+                                            {t('dashboard.noDebtorsDesc')}
+                                        </p>
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent value="analytics" className="mt-0">
+                        <InvoiceAnalyticsTab
+                            invoices={allInvoices}
+                            debtors={debtors}
+                            currencySymbol={currencySymbol}
+                            onInspectDebtor={handleInspectDebtor}
+                        />
+                    </TabsContent>
+                </Tabs>
             </div>
 
             {/* Single Invoice Void Dialog */}

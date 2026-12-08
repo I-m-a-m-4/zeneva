@@ -7,6 +7,7 @@ import type { BusinessInstance } from "@/types";
 import { safeToDate } from "@/lib/utils";
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
+import { receiptNetTotal, receiptRefundedAmount, receiptRefundStatus } from "@/lib/refunds";
 
 interface ReceiptDetailsProps {
     receipt: Receipt;
@@ -176,8 +177,40 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                     <span>Total</span>
                                     <span>{currencySymbol}{receipt.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                 </div>
+                                {receiptRefundedAmount(receipt) > 0 && (
+                                    <>
+                                        <div className="flex justify-between text-xs font-semibold text-amber-600">
+                                            <span>Refunded</span>
+                                            <span>-{currencySymbol}{receiptRefundedAmount(receipt).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                        </div>
+                                        <div className="flex justify-between text-sm font-bold border-t pt-1">
+                                            <span>Net Paid</span>
+                                            <span>{currencySymbol}{receiptNetTotal(receipt).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         </div>
+
+                        {Array.isArray(receipt.refunds) && receipt.refunds.length > 0 && (
+                            <div className="mt-6 pt-4 border-t border-dashed border-amber-300">
+                                <h3 className="text-[11px] font-bold uppercase tracking-wide text-amber-700 mb-2">
+                                    {receiptRefundStatus(receipt) === 'refunded' ? 'Refunded' : 'Partial Refund History'}
+                                </h3>
+                                <div className="space-y-1.5 text-[10px]">
+                                    {receipt.refunds.map((refEntry) => (
+                                        <div key={refEntry.id} className="flex justify-between gap-2 text-muted-foreground">
+                                            <span className="truncate">
+                                                {refEntry.createdAt ? format(safeToDate(refEntry.createdAt), 'dd MMM yyyy HH:mm') : ''} · {refEntry.method} · {refEntry.reason}
+                                            </span>
+                                            <span className="font-semibold text-amber-700 shrink-0">
+                                                -{currencySymbol}{Number(refEntry.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
 
                         {(business?.settings?.paymentBankName || business?.settings?.paymentInstructions) && (
                             <div className="mt-8 pt-6 border-t border-dashed">
@@ -210,6 +243,11 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                     <CardHeader className="text-center pb-2 pt-4 px-4">
                         <CardTitle className="text-sm font-bold uppercase tracking-wider">{businessName}</CardTitle>
                         {businessAddress && <CardDescription className="text-[9px]">{businessAddress}</CardDescription>}
+                        {receiptRefundStatus(receipt) !== 'none' && (
+                            <div className="mt-1.5 inline-block mx-auto rounded border border-amber-600/60 bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700">
+                                {receiptRefundStatus(receipt) === 'refunded' ? 'REFUNDED' : 'PARTIALLY REFUNDED'}
+                            </div>
+                        )}
                     </CardHeader>
                     <CardContent className="text-[10px] px-4 pb-4">
                         <div className="flex justify-between mb-1">
@@ -322,6 +360,29 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                             <span>Total</span>
                             <span>{currencySymbol}{receipt.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
+
+                        {receiptRefundedAmount(receipt) > 0 && (
+                            <div className="space-y-1 mt-2 pt-2 border-t border-dashed border-amber-400 text-[10px]">
+                                <div className="flex justify-between font-semibold text-amber-700">
+                                    <span>Refunded</span>
+                                    <span>-{currencySymbol}{receiptRefundedAmount(receipt).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                </div>
+                                <div className="flex justify-between font-bold text-xs text-black">
+                                    <span>Net Paid</span>
+                                    <span>{currencySymbol}{receiptNetTotal(receipt).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                </div>
+                                {Array.isArray(receipt.refunds) && receipt.refunds.length > 0 && (
+                                    <div className="pt-1 space-y-0.5 text-[9px] text-gray-600">
+                                        {receipt.refunds.map((refEntry) => (
+                                            <div key={refEntry.id} className="flex justify-between gap-2">
+                                                <span className="truncate">{refEntry.method}: {refEntry.reason}</span>
+                                                <span className="shrink-0">-{currencySymbol}{Number(refEntry.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {activeSplits.length > 0 && (
                             <div className="space-y-1 mt-3 pt-3 border-t border-dashed border-gray-300 text-[10px] font-medium text-gray-600">

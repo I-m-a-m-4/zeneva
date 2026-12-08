@@ -1,7 +1,8 @@
 'use client';
 
 import { createContext, useContext, useState, ReactNode, useEffect, useMemo, useCallback, useRef } from 'react';
-import type { Customer, Product, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier } from '@/types';
+import type { Customer, Product, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier, RefundMethod, SaleRefundRecord } from '@/types';
+import { buildRefundPlan, receiptRefundedAmount, type RefundLineRequest } from '@/lib/refunds';
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
 import { getAuth } from 'firebase/auth';
@@ -348,6 +349,14 @@ interface POSContextType {
   resumeHeldSale: (heldSaleId: string) => void;
   deleteHeldSale: (heldSaleId: string) => void;
   voidReceipt: (receiptId: string) => Promise<void>;
+  refundReceipt: (params: {
+    receipt: Receipt;
+    items?: RefundLineRequest[] | 'full';
+    method: RefundMethod;
+    reason: string;
+    restock?: boolean;
+    via?: 'pos' | 'zen-ai';
+  }) => Promise<{ ok: boolean; refundRecord?: SaleRefundRecord; updatedReceipt?: Receipt; reason?: string }>;
   users: UserProfile[];
   auditLogs: AuditLog[];
   isOnline: boolean;
@@ -463,6 +472,9 @@ function rejectionTitle(actionType: string): string {
     case 'update-customer': return 'Customer not updated';
     case 'delete-customer': return 'Customer not deleted';
     case 'delete-receipt': return 'Sale not voided';
+    case 'refund-receipt': return 'Refund not processed';
+    case 'mark-receipt-paid': return 'Invoice not marked paid';
+    case 'add-expense': return 'Expense not saved';
     case 'update-settings': return 'Settings not saved';
     default: return 'Action not completed';
   }
@@ -480,6 +492,9 @@ function rejectionBody(actionType: string): string {
     case 'update-customer': return 'The server would not accept these changes, so the customer is unchanged.';
     case 'delete-customer': return 'The server would not accept this deletion, so the customer is still on file.';
     case 'delete-receipt': return 'The server would not accept this void, so the sale still stands.';
+    case 'refund-receipt': return 'The server would not accept this refund, so the sale and stock were not changed.';
+    case 'mark-receipt-paid': return 'The server would not accept marking this invoice paid, so its status is unchanged.';
+    case 'add-expense': return 'The server would not accept this expense, so it has not been saved.';
     case 'update-settings': return 'The server would not accept these settings changes.';
     default: return 'The server would not accept this action, so nothing was changed.';
   }
@@ -1468,6 +1483,40 @@ export function POSProvider({ children }: { children: ReactNode }) {
     );
     if (voidedIds.size > 0) {
       merged = merged.filter(r => !voidedIds.has(r.id));
+    }
+
+    // Overlay pending refunds & invoice paid transitions for instant UI accuracy
+    const receiptMutations = queuedActions.filter(
+      a => (a.type === 'refund-receipt' || a.type === 'mark-receipt-paid') && actionBelongsToBusiness(a, businessId)
+    );
+    if (receiptMutations.length > 0) {
+      merged = merged.map(r => {
+        let next = r;
+        for (const act of receiptMutations) {
+          if (act.payload?.receiptId !== next.id) continue;
+          if (act.type === 'mark-receipt-paid') {
+            next = { ...next, status: 'paid' };
+          } else if (act.type === 'refund-receipt' && act.payload?.refundRecord) {
+            const existing = Array.isArray(next.refunds) ? next.refunds : [];
+            if (!existing.some((entry: any) => entry?.id === act.payload.refundRecord.id)) {
+              const updatedRefunds = [...existing, act.payload.refundRecord];
+              const nextRefunded = Math.min(
+                Number(next.total) || 0,
+                Math.round((receiptRefundedAmount(next) + (Number(act.payload.refundRecord.amount) || 0)) * 100) / 100,
+              );
+              const nextStatus = nextRefunded >= (Number(next.total) || 0) - 0.01 ? 'refunded' : 'partially_refunded';
+              next = {
+                ...next,
+                status: nextStatus,
+                refundedAmount: nextRefunded,
+                refunds: updatedRefunds,
+                lastRefundedAt: act.payload.refundRecord.createdAt,
+              };
+            }
+          }
+        }
+        return next;
+      });
     }
     
     // Client-side sort by createdAt desc
@@ -3597,6 +3646,277 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 }
                 break;
               }
+              case 'refund-receipt': {
+                const {
+                  receiptId,
+                  refundRecord,
+                  restockByProduct = [],
+                  loyaltyPointsDelta = 0,
+                } = action.payload || {};
+
+                if (!receiptId || !refundRecord?.id) break;
+
+                let syncedReceiptDoc: Receipt | null = null;
+                let appliedRestocks: Array<{ productId: string; baseUnits: number }> = [];
+
+                await runTransaction(firestore, async (transaction) => {
+                  const receiptRef = doc(firestore, 'receipts', receiptId);
+                  const receiptSnap = await transaction.get(receiptRef);
+                  if (!receiptSnap.exists()) return;
+
+                  const liveReceipt = { id: receiptSnap.id, ...(receiptSnap.data() as any) } as Receipt;
+                  const liveRefunds = Array.isArray(liveReceipt.refunds) ? liveReceipt.refunds : [];
+
+                  // Idempotency guard: retries or multi-device replays never double-refund or double-restock.
+                  if (liveRefunds.some((entry: any) => entry?.id === refundRecord.id)) {
+                    syncedReceiptDoc = liveReceipt;
+                    return;
+                  }
+
+                  const liveTotal = Math.max(0, Number(liveReceipt.total) || 0);
+                  const liveRefunded = receiptRefundedAmount(liveReceipt);
+                  const liveRemaining = Math.max(0, Math.round((liveTotal - liveRefunded) * 100) / 100);
+                  if (liveRemaining <= 0) {
+                    syncedReceiptDoc = liveReceipt;
+                    return;
+                  }
+
+                  const appliedAmount = Math.round(Math.min(liveRemaining, Math.max(0, Number(refundRecord.amount) || 0)) * 100) / 100;
+                  if (appliedAmount <= 0) return;
+
+                  const cleanRecord: SaleRefundRecord = {
+                    ...refundRecord,
+                    amount: appliedAmount,
+                  };
+                  const nextRefundedAmount = Math.round(Math.min(liveTotal, liveRefunded + appliedAmount) * 100) / 100;
+                  const nextStatus: 'partially_refunded' | 'refunded' =
+                    nextRefundedAmount >= liveTotal - 0.01 ? 'refunded' : 'partially_refunded';
+
+                  // All reads MUST precede writes inside a Firestore transaction.
+                  const productBalances = new Map<string, number>();
+                  const validRestocks =
+                    liveReceipt.stockDeducted !== false && Array.isArray(restockByProduct)
+                      ? restockByProduct.filter((entry: any) => entry?.productId && Number(entry?.baseUnits) > 0)
+                      : [];
+                  for (const entry of validRestocks) {
+                    const pSnap = await transaction.get(doc(firestore, 'products', entry.productId));
+                    if (pSnap.exists()) {
+                      productBalances.set(entry.productId, Number(pSnap.data().stock) || 0);
+                    }
+                  }
+
+                  const linkedCustomerId =
+                    liveReceipt.customer?.id && liveReceipt.customer.id !== 'walk-in'
+                      ? liveReceipt.customer.id
+                      : (liveReceipt.customerId && liveReceipt.customerId !== 'walk-in' ? liveReceipt.customerId : null);
+                  let liveCustomerData: any = null;
+                  if (linkedCustomerId) {
+                    const cSnap = await transaction.get(doc(firestore, 'customers', linkedCustomerId));
+                    if (cSnap.exists()) {
+                      liveCustomerData = cSnap.data();
+                    }
+                  }
+
+                  const updatedRefunds = [...liveRefunds, cleanRecord];
+                  transaction.update(receiptRef, {
+                    status: nextStatus,
+                    refundedAmount: nextRefundedAmount,
+                    refunds: updatedRefunds,
+                    lastRefundedAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+
+                  for (const entry of validRestocks) {
+                    if (!productBalances.has(entry.productId)) continue;
+                    const previous = productBalances.get(entry.productId)!;
+                    const qty = Number(entry.baseUnits) || 0;
+                    transaction.update(doc(firestore, 'products', entry.productId), {
+                      stock: increment(qty),
+                      updatedAt: serverTimestamp(),
+                    });
+                    transaction.set(
+                      doc(firestore, 'inventory_transactions', `refund_${cleanRecord.id}_${entry.productId}`),
+                      {
+                        businessId,
+                        productId: entry.productId,
+                        productName: entry.name || 'Unknown',
+                        type: 'return',
+                        quantity: qty,
+                        previousStock: previous,
+                        closingStock: previous + qty,
+                        date: serverTimestamp(),
+                        recordedAt: serverTimestamp(),
+                        notes: liveReceipt.receiptNumber
+                          ? `Sale Refund (Receipt #${liveReceipt.receiptNumber}) — ${cleanRecord.reason}`
+                          : `Sale Refund — ${cleanRecord.reason}`,
+                        referenceId: receiptId,
+                        createdBy: cleanRecord.refundedByName || effectiveProfile?.name || currentUserProfile?.name || 'System',
+                      },
+                    );
+                    appliedRestocks.push({ productId: entry.productId, baseUnits: qty });
+                  }
+
+                  if (linkedCustomerId && liveCustomerData) {
+                    const nextSpent = Math.max(0, Math.round(((Number(liveCustomerData.totalSpent) || 0) - appliedAmount) * 100) / 100);
+                    const ptsToDeduct = Math.max(0, Math.floor(Number(loyaltyPointsDelta) || 0));
+                    const nextPts = Math.max(0, (Number(liveCustomerData.loyaltyPoints) || 0) - ptsToDeduct);
+                    transaction.update(doc(firestore, 'customers', linkedCustomerId), {
+                      totalSpent: nextSpent,
+                      loyaltyPoints: nextPts,
+                      updatedAt: serverTimestamp(),
+                    });
+                  }
+
+                  syncedReceiptDoc = {
+                    ...liveReceipt,
+                    status: nextStatus,
+                    refundedAmount: nextRefundedAmount,
+                    refunds: updatedRefunds,
+                    lastRefundedAt: cleanRecord.createdAt,
+                  };
+                });
+
+                // Record deterministic audit trail entry alongside the transaction
+                batch.set(
+                  doc(firestore, 'businessInstances', businessId, 'auditLogs', `audit_refund_${refundRecord.id}`),
+                  {
+                    businessId,
+                    userId: effectiveProfile?.id || currentUserProfile?.id || user?.uid || 'system',
+                    userName: refundRecord.refundedByName || effectiveProfile?.name || currentUserProfile?.name || 'Staff',
+                    userEmail: effectiveProfile?.email || currentUserProfile?.email || user?.email || '',
+                    userRole: effectiveProfile?.role || currentUserProfile?.role || 'staff',
+                    action: 'sale.refund',
+                    entityType: 'Receipt',
+                    entityId: receiptId,
+                    details: {
+                      refundId: refundRecord.id,
+                      receiptNumber: action.payload?.receiptNumber || receiptId,
+                      amount: refundRecord.amount,
+                      method: refundRecord.method,
+                      reason: refundRecord.reason,
+                      restock: Boolean(refundRecord.restock),
+                      via: refundRecord.via || 'pos',
+                      items: (refundRecord.items || []).map((i: any) => ({
+                        name: i.name,
+                        quantity: i.quantity,
+                        unit: i.unit || null,
+                        refundAmount: i.refundAmount,
+                      })),
+                    },
+                    ...(activeBranchId && activeBranchId !== 'all' ? { branchId: activeBranchId } : {}),
+                    createdAt: serverTimestamp(),
+                  },
+                );
+
+                applyLocal = async () => {
+                  if (syncedReceiptDoc) {
+                    const updated = syncedReceiptDoc;
+                    setSyncedReceipts(prev => {
+                      const exists = prev.some(r => r.id === updated.id);
+                      const next = exists ? prev.map(r => (r.id === updated.id ? updated : r)) : [updated, ...prev];
+                      if (!isDesktopApp) {
+                        try { secureStorage.setItem('pos_synced_receipts', next); } catch {}
+                      }
+                      return next;
+                    });
+                    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                      await syncReceiptsToOffline(businessId, [updated]);
+                    }
+                  }
+                  if (appliedRestocks.length > 0) {
+                    const deltaMap = new Map(appliedRestocks.map(r => [r.productId, r.baseUnits]));
+                    setSyncedProducts(prev =>
+                      prev.map(p => (deltaMap.has(p.id) ? { ...p, stock: (Number(p.stock) || 0) + deltaMap.get(p.id)! } : p))
+                    );
+                    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                      for (const { productId, baseUnits } of appliedRestocks) {
+                        const current = syncedProductsRef.current.find(p => p.id === productId);
+                        if (current) {
+                          await syncProductToOffline(businessId, {
+                            ...current,
+                            stock: (Number(current.stock) || 0) + baseUnits,
+                          });
+                        }
+                      }
+                    }
+                  }
+                };
+                break;
+              }
+              case 'mark-receipt-paid': {
+                const { receiptId, receiptNumber } = action.payload || {};
+                if (!receiptId) break;
+                batch.update(doc(firestore, 'receipts', receiptId), { status: 'paid' });
+                batch.set(
+                  doc(firestore, 'businessInstances', businessId, 'auditLogs', `audit_paid_${action.id}`),
+                  {
+                    businessId,
+                    userId: effectiveProfile?.id || currentUserProfile?.id || user?.uid || 'system',
+                    userName: effectiveProfile?.name || currentUserProfile?.name || 'Staff',
+                    userEmail: effectiveProfile?.email || currentUserProfile?.email || user?.email || '',
+                    userRole: effectiveProfile?.role || currentUserProfile?.role || 'staff',
+                    action: 'invoice.mark_paid',
+                    entityType: 'Receipt',
+                    entityId: receiptId,
+                    details: { receiptNumber: receiptNumber || receiptId },
+                    ...(activeBranchId && activeBranchId !== 'all' ? { branchId: activeBranchId } : {}),
+                    createdAt: serverTimestamp(),
+                  },
+                );
+                applyLocal = async () => {
+                  let updatedDoc: Receipt | null = null;
+                  setSyncedReceipts(prev => {
+                    const next = prev.map(r => {
+                      if (r.id !== receiptId) return r;
+                      updatedDoc = { ...r, status: 'paid' };
+                      return updatedDoc;
+                    });
+                    if (!isDesktopApp) {
+                      try { secureStorage.setItem('pos_synced_receipts', next); } catch {}
+                    }
+                    return next;
+                  });
+                  if (updatedDoc && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                    await syncReceiptsToOffline(businessId, [updatedDoc]);
+                  }
+                };
+                break;
+              }
+              case 'add-expense': {
+                const expId = action.payload?.id || `exp_${action.id}`;
+                const { id: _ignoreId, ...expFields } = action.payload || {};
+                const parsedDate = expFields.date ? safeToDate(expFields.date) : null;
+                const dateVal = parsedDate && parsedDate.getTime() > 0 ? Timestamp.fromDate(parsedDate) : serverTimestamp();
+                batch.set(doc(firestore, 'expenses', expId), {
+                  ...expFields,
+                  businessId,
+                  date: dateVal,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+                batch.set(
+                  doc(firestore, 'businessInstances', businessId, 'auditLogs', `audit_exp_${action.id}`),
+                  {
+                    businessId,
+                    userId: effectiveProfile?.id || currentUserProfile?.id || user?.uid || 'system',
+                    userName: effectiveProfile?.name || currentUserProfile?.name || 'Staff',
+                    userEmail: effectiveProfile?.email || currentUserProfile?.email || user?.email || '',
+                    userRole: effectiveProfile?.role || currentUserProfile?.role || 'staff',
+                    action: 'expense.create',
+                    entityType: 'Expense',
+                    entityId: expId,
+                    details: {
+                      amount: expFields.amount,
+                      category: expFields.category,
+                      description: expFields.description,
+                      paymentMethod: expFields.paymentMethod,
+                    },
+                    ...(expFields.branchId ? { branchId: expFields.branchId } : {}),
+                    createdAt: serverTimestamp(),
+                  },
+                );
+                break;
+              }
             }
 
             await batch.commit();
@@ -3611,6 +3931,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
                const rIds = new Set<string>();
                action.payload.receipt.items.forEach((i: any) => i.productId && rIds.add(i.productId));
                dispatchWebhooksForProducts(rIds);
+            }
+            if (action.type === 'refund-receipt' && Array.isArray(action.payload?.restockByProduct)) {
+               const rIds = new Set<string>();
+               action.payload.restockByProduct.forEach((i: any) => i?.productId && rIds.add(i.productId));
+               if (rIds.size > 0) dispatchWebhooksForProducts(rIds);
             }
 
           } catch (singularErr: any) {
@@ -3736,10 +4061,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
     if (!isSuperAdmin && isProfileReady) {
       const permOpts = { businessOwnerId: business?.ownerId };
-      // 1. Record Sales check
-      if (action.type === 'complete-sale' && !hasUserPermission(effectiveProfile, 'record_sales', permOpts)) {
+      // 1. Record Sales / Invoice Settlement check
+      if ((action.type === 'complete-sale' || action.type === 'mark-receipt-paid') && !hasUserPermission(effectiveProfile, 'record_sales', permOpts)) {
         console.warn(`[POS RBAC] Blocked ${action.type} due to missing record_sales permission`);
-        toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to record sales.' });
+        toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to record sales or settle invoices.' });
         return null;
       }
       
@@ -3759,10 +4084,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
         return null;
       }
 
-      // 4. Void / Delete Receipt check
-      if (action.type === 'delete-receipt' && !hasUserPermission(effectiveProfile, 'void_sales', permOpts)) {
+      // 4. Void / Delete / Refund Receipt check
+      if ((action.type === 'delete-receipt' || action.type === 'refund-receipt') && !hasUserPermission(effectiveProfile, 'void_sales', permOpts)) {
         console.warn(`[POS RBAC] Blocked ${action.type} due to missing void_sales permission`);
-        toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to void sales.' });
+        toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to void or refund sales.' });
         return null;
       }
     }
@@ -3788,7 +4113,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
             p && !p.branchId ? { ...p, branchId: activeBranchId } : p,
           );
         }
-      } else if (action.type === 'add-customer') {
+      } else if (action.type === 'add-customer' || action.type === 'add-expense') {
         if (!updatedPayload.branchId) {
           updatedPayload.branchId = activeBranchId;
         }
@@ -5330,6 +5655,72 @@ export function POSProvider({ children }: { children: ReactNode }) {
     });
   }, [addToQueue, toast, isDesktopApp]);
 
+  const refundReceipt = useCallback(async (params: {
+    receipt: Receipt;
+    items?: RefundLineRequest[] | 'full';
+    method: RefundMethod;
+    reason: string;
+    restock?: boolean;
+    via?: 'pos' | 'zen-ai';
+  }) => {
+    const actor = {
+      id: profile?.id || user?.uid || 'staff',
+      name: profile?.name || user?.displayName || user?.email || 'Staff',
+    };
+    const refundId = `ref_${uuidv4().slice(0, 12)}`;
+    const plan = buildRefundPlan({
+      receipt: params.receipt,
+      items: params.items,
+      method: params.method,
+      reason: params.reason,
+      restock: params.restock,
+      refundId,
+      actor,
+      business,
+      products: allProducts,
+      via: params.via ?? 'pos',
+    });
+
+    if (!plan.ok) {
+      toast({ variant: 'destructive', title: 'Refund Not Processed', description: plan.reason });
+      return { ok: false, reason: plan.reason };
+    }
+
+    const sym = CURRENCY_SYMBOLS[business?.settings?.currency || 'NGN'] || '₦';
+    const rNum = params.receipt.receiptNumber || params.receipt.id.slice(0, 8);
+    const queuedId = addToQueue(
+      {
+        type: 'refund-receipt',
+        payload: {
+          businessId: businessId || params.receipt.businessId,
+          receiptId: params.receipt.id,
+          receiptNumber: rNum,
+          refundRecord: plan.refundRecord,
+          restockByProduct: plan.restockByProduct,
+          loyaltyPointsDelta: plan.loyaltyPointsDelta,
+        },
+      },
+      `${plan.isFullRefund ? 'Full' : 'Partial'} refund on #${rNum} (${sym}${plan.refundRecord.amount.toLocaleString()})`,
+    );
+
+    if (!queuedId) {
+      return { ok: false, reason: 'You do not have permission to process refunds.' };
+    }
+
+    trackFeature('sale_refund_processed');
+    toast({
+      variant: 'success',
+      title: plan.isFullRefund ? 'Full Refund Processed' : 'Partial Refund Processed',
+      description: `${sym}${plan.refundRecord.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} refunded via ${plan.refundRecord.method}${plan.restockByProduct.length > 0 ? ' · stock restored' : ''}.`,
+    });
+
+    return {
+      ok: true,
+      refundRecord: plan.refundRecord,
+      updatedReceipt: plan.updatedReceipt,
+    };
+  }, [addToQueue, allProducts, business, businessId, profile, toast, user]);
+
 
 
   const fetchReceiptsInRange = useCallback(async (from: Date, to: Date, limitCount?: number) => {
@@ -5465,6 +5856,38 @@ export function POSProvider({ children }: { children: ReactNode }) {
     );
     if (voidedIds.size > 0) {
       results = results.filter(r => !voidedIds.has(r.id));
+    }
+
+    // Overlay queued refunds & paid transitions on range-fetched receipts too
+    const pendingReceiptEdits = queuedActions.filter(
+      a => (a.type === 'refund-receipt' || a.type === 'mark-receipt-paid') && actionBelongsToBusiness(a, businessId)
+    );
+    if (pendingReceiptEdits.length > 0) {
+      results = results.map(r => {
+        let next = r;
+        for (const act of pendingReceiptEdits) {
+          if (act.payload?.receiptId !== next.id) continue;
+          if (act.type === 'mark-receipt-paid') {
+            next = { ...next, status: 'paid' };
+          } else if (act.type === 'refund-receipt' && act.payload?.refundRecord) {
+            const existing = Array.isArray(next.refunds) ? next.refunds : [];
+            if (!existing.some((entry: any) => entry?.id === act.payload.refundRecord.id)) {
+              const nextRefunded = Math.min(
+                Number(next.total) || 0,
+                Math.round((receiptRefundedAmount(next) + (Number(act.payload.refundRecord.amount) || 0)) * 100) / 100,
+              );
+              next = {
+                ...next,
+                status: nextRefunded >= (Number(next.total) || 0) - 0.01 ? 'refunded' : 'partially_refunded',
+                refundedAmount: nextRefunded,
+                refunds: [...existing, act.payload.refundRecord],
+                lastRefundedAt: act.payload.refundRecord.createdAt,
+              };
+            }
+          }
+        }
+        return next;
+      });
     }
 
     // 🚨 Inject ALL Pending Offline Receipts into the results for realtime calculations!
@@ -5611,7 +6034,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
 
   const value: POSContextType = useMemo(() => ({
-    business, products, receipts, customers, onlineOrders, currentUserProfile: profile, 
+    // Gate localStorage-bootstrapped snapshots on `isMounted` so the client's first
+    // hydration pass matches SSR HTML identically (prevents React error #418 on hard reload).
+    business: isMounted ? business : null,
+    products: isMounted ? products : null,
+    receipts: isMounted ? receipts : null,
+    customers: isMounted ? customers : null,
+    onlineOrders: isMounted ? onlineOrders : null,
+    currentUserProfile: isMounted ? profile : null,
     isLoading: (isUserLoading && !offlineProfile) ||
                (!!user && !businessId) ||
                (isLoadingBusiness && !business) || 
@@ -5635,12 +6065,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
                         (isFullSyncingCustomers && (!customers || customers.length === 0) && isRealOnline && !hasFullSyncedCustomers);
                })()) ||
                !isMounted, 
-    isUserLoading: isUserLoading || (!!user && !profile), 
+    isUserLoading: isUserLoading || (!!user && !profile) || !isMounted, 
     user, firestore,
-    isProfileReady,
-    cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
-    selectedCustomer, selectCustomer,
-    subtotal, tax, taxRate, discount, total, setTax: setTaxRate, setDiscount,
+    isProfileReady: isMounted ? isProfileReady : false,
+    cart: isMounted ? cart : [], pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
+    selectedCustomer: isMounted ? selectedCustomer : null, selectCustomer,
+    subtotal: isMounted ? subtotal : 0, tax: isMounted ? tax : 0, taxRate, discount, total: isMounted ? total : 0, setTax: setTaxRate, setDiscount,
       paymentMethod,
       setPaymentMethod,
       splitPayments,
@@ -5651,25 +6081,29 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setAutoPrint,
       resetPOS, currencySymbol, currencyCode, triggerRefresh,
     isConfettiActive, triggerConfetti, setIsConfettiActive,
-    queuedActions, isQueueProcessing, addToQueue, processQueue, clearFailedActions: () => {}, updateQueuedAction: () => {}, addProductWithImage, removeFromQueue: () => {},
+    queuedActions: isMounted ? queuedActions : [], isQueueProcessing, addToQueue, processQueue, clearFailedActions: () => {}, updateQueuedAction: () => {}, addProductWithImage, removeFromQueue: () => {},
     mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, optimisticProducts: [],
     isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync,
 
-    impersonatedUserId, impersonateUser, stopImpersonation, isImpersonating,
-    searchCustomers, searchCustomersByField, findExistingCustomer, allCustomersUnfiltered: allCustomers, allProductsUnfiltered: allProducts, allReceiptsUnfiltered: allReceipts, refreshCustomers: fetchFullCustomers, searchReceipts: async () => [],
+    impersonatedUserId: isMounted ? impersonatedUserId : null, impersonateUser, stopImpersonation, isImpersonating: isMounted ? isImpersonating : false,
+    searchCustomers, searchCustomersByField, findExistingCustomer,
+    allCustomersUnfiltered: isMounted ? allCustomers : null,
+    allProductsUnfiltered: isMounted ? allProducts : null,
+    allReceiptsUnfiltered: isMounted ? allReceipts : null,
+    refreshCustomers: fetchFullCustomers, searchReceipts: async () => [],
     fetchReceiptsInRange, searchProducts, searchProductsByField, findProductBySku,
     fetchDetailedAnalytics, 
     fetchMonthlyAnalytics,
     fetchMoreReceipts: async () => 0, fetchMoreCustomers: async () => 0, fetchMoreProducts: async () => 0,
 
-    heldSales, holdCurrentSale, resumeHeldSale, deleteHeldSale, voidReceipt,
-    users, auditLogs,
+    heldSales: isMounted ? heldSales : [], holdCurrentSale, resumeHeldSale, deleteHeldSale, voidReceipt, refundReceipt,
+    users: isMounted ? users : [], auditLogs: isMounted ? auditLogs : [],
     isOnline: isRealOnline,
 
-    stats, 
-    isSubscriptionActive: resolveSubscriptionActive(business),
-    isReadOnly: isCoreFeatureBlocked(business)
-  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+    stats: isMounted ? stats : null, 
+    isSubscriptionActive: isMounted ? resolveSubscriptionActive(business) : true,
+    isReadOnly: isMounted ? isCoreFeatureBlocked(business) : false
+  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, refundReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
 
   return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
 }

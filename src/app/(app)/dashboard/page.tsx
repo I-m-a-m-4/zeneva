@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import PageTitle from '@/components/shared/page-title';
 import SummaryCard from '@/components/dashboard/summary-card';
 import TodaysFocus from '@/components/dashboard/todays-focus';
+import { OperationalAlertsRow } from '@/components/dashboard/operational-alerts-row';
 import {
   DollarSign,
   Package,
@@ -693,6 +694,15 @@ export default function DashboardPage() {
           <CategoryPieChart products={products || []} />
         </div>
       )}
+
+      {/* Operational Alerts Row: Debtor's List, Stock Alert, and Expiry Alert */}
+      <OperationalAlertsRow
+        products={products || []}
+        receipts={receipts || []}
+        customers={customers || []}
+        currencySymbol={currencySymbol}
+        isRestricted={isRestricted}
+      />
 
       <div className="grid gap-6 md:grid-cols-3">
         <Card className={cn("shadow-md transition-all duration-300 hover:-translate-y-1 hover:scale-105 cursor-pointer", isRestricted ? "md:col-span-3" : "md:col-span-2")}>

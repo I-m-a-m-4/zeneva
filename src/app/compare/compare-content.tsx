@@ -185,7 +185,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How much does Zeneva cost?',
-    a: 'Zeneva offers a Free Forever Starter Plan (1 user, full offline POS, unlimited transactions). Paid plans with multi-branch management, advanced staff roles, and Zen AI analytics start at just ₦10,000 / month (~$15/mo).'
+    a: 'Zeneva offers a 30-day free trial with full Pro access (unlimited products, full offline POS). Paid plans with up to 5 staff, multi-branch management, and Zen AI analytics start at ₦13,000 / month ($10/mo internationally).'
   }
 ];
 

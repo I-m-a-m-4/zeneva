@@ -32,8 +32,9 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
     const trialDays = getTrialDaysRemaining(business);
 
     const renewalDate = React.useMemo(() => {
-        if (business?.trialExpiresAt) return safeToDate(business.trialExpiresAt);
-        return expiryDate ?? null;
+        const candidate = business?.trialExpiresAt ? safeToDate(business.trialExpiresAt) : (expiryDate ?? null);
+        if (!candidate || Number.isNaN(candidate.getTime()) || candidate.getTime() <= 0) return null;
+        return candidate;
     }, [business, expiryDate]);
 
     const [timeLeft, setTimeLeft] = useState<{
@@ -104,9 +105,9 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
             <div className="flex items-center gap-3">
                 <Clock className="h-8 w-8 text-orange-500" />
                 <div>
-                    <p className="text-lg font-semibold text-orange-600">30-Day Free Trial — {trialDays} {trialDays === 1 ? 'day' : 'days'} remaining</p>
+                    <p className="text-lg font-semibold text-orange-600">30-Day Pro Free Trial — {trialDays} {trialDays === 1 ? 'day' : 'days'} remaining</p>
                     <p className="text-xs text-muted-foreground">
-                        Full sales and register access enabled. Upgrade anytime to continue trading without interruption.
+                        Full Pro access unlocked (up to 5 staff, bulk product image import, multi-branch &amp; Pro reports). Upgrade anytime to continue without interruption.
                     </p>
                 </div>
             </div>

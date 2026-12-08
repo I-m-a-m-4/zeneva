@@ -11,7 +11,12 @@ import { useUser, useFirestore } from '@/firebase';
 import { apiBase } from '@/lib/platform';
 import { Markdown } from '@/components/ai-insights/markdown';
 import { ToolResult } from '@/components/ai-insights/tool-renderer';
-import { validateProposal, buildSaleFromProposal } from '@/components/ai-insights/proposal-guard';
+import {
+  validateProposal,
+  buildSaleFromProposal,
+  buildRefundFromProposal,
+  buildExpenseFromProposal,
+} from '@/components/ai-insights/proposal-guard';
 import { AgentTrace } from '@/components/ai-insights/agent-trace';
 import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { trackFeature } from '@/lib/product-telemetry';
@@ -44,7 +49,7 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
   const { toast } = useToast();
   const { user } = useUser();
   const firestore = useFirestore();
-  const { addToQueue, products, customers, currentUserProfile } = usePOS();
+  const { addToQueue, products, customers, receipts, currentUserProfile } = usePOS();
 
   const businessId = currentUserProfile?.businessId || (user as any)?.businessId || '';
   const [businessData, setBusinessData] = React.useState<any>(null);
@@ -148,7 +153,7 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
   const [lastUserPrompt, setLastUserPrompt] = React.useState('');
 
   const handleApprove = React.useCallback(async (proposalId: string, action: any) => {
-    const check = validateProposal(action, { products, customers });
+    const check = validateProposal(action, { products, customers, receipts });
     if (!check.ok) {
       toast({ title: 'Not applied', description: check.reason, variant: 'destructive' });
       return;
@@ -157,19 +162,23 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
     try {
       trackFeature('ai_proposal_approved');
       if (action.action === 'STOCK_ADJUSTMENT' || action.action === 'PRICE_CHANGE' || action.action === 'THRESHOLD_CHANGE') {
-        const field = action.action === 'STOCK_ADJUSTMENT' ? 'stock'
-          : action.action === 'PRICE_CHANGE' ? 'price'
-          : 'lowStockThreshold';
+        const field = action.action === 'STOCK_ADJUSTMENT'
+          ? 'stock'
+          : action.action === 'PRICE_CHANGE'
+            ? (action.priceType === 'wholesale' ? 'wholesalePrice' : 'price')
+            : 'lowStockThreshold';
 
-        addToQueue({
+        const qId = addToQueue({
           type: 'update-product',
           payload: { productId: action.productId, values: { [field]: action.newValue } },
         }, `Zen AI: ${action.productName} ${field} → ${action.newValue}`);
+        if (!qId) return;
       } else if (action.action === 'LOYALTY_ADJUSTMENT') {
-        addToQueue({
+        const qId = addToQueue({
           type: 'update-customer',
           payload: { id: action.customerId, values: { loyaltyPoints: action.newValue } },
         }, `Zen AI: ${action.customerName} loyalty → ${action.newValue}`);
+        if (!qId) return;
       } else if (action.action === 'RECORD_SALE') {
         const isAdmin = currentUserProfile?.role === 'admin'
           || businessData?.ownerId === currentUserProfile?.id;
@@ -184,7 +193,50 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
         if (payload.receiptData && payload.receiptData.createdAt instanceof Date) {
           payload.receiptData = { ...payload.receiptData, createdAt: payload.receiptData.createdAt.toISOString() };
         }
-        addToQueue({ type: 'complete-sale', payload }, `Zen AI: recording sale ${built.receiptNumber}`);
+        const qId = addToQueue({ type: 'complete-sale', payload }, `Zen AI: recording sale ${built.receiptNumber}`);
+        if (!qId) return;
+      } else if (action.action === 'REFUND_SALE') {
+        const built = buildRefundFromProposal(action, {
+          receipts,
+          products,
+          business: businessData,
+          businessId,
+          userId: user?.uid,
+          userName: currentUserProfile?.name || user?.displayName || user?.email || 'Staff',
+        });
+        if (!built.ok) {
+          toast({ title: 'Refund not processed', description: built.reason, variant: 'destructive' });
+          return;
+        }
+        const qId = addToQueue(
+          { type: 'refund-receipt', payload: built.payload },
+          `Zen AI: refund on #${built.receiptNumber}`,
+        );
+        if (!qId) return;
+      } else if (action.action === 'MARK_INVOICE_PAID') {
+        const qId = addToQueue(
+          {
+            type: 'mark-receipt-paid',
+            payload: { businessId, receiptId: action.receiptId, receiptNumber: action.receiptNumber },
+          },
+          `Zen AI: mark invoice #${action.receiptNumber || action.receiptId} paid`,
+        );
+        if (!qId) return;
+      } else if (action.action === 'RECORD_EXPENSE') {
+        const built = buildExpenseFromProposal(action, {
+          businessId,
+          userId: user?.uid,
+          userName: currentUserProfile?.name || user?.displayName || user?.email || 'Staff',
+        });
+        if (!built.ok) {
+          toast({ title: 'Expense not saved', description: built.reason, variant: 'destructive' });
+          return;
+        }
+        const qId = addToQueue(
+          { type: 'add-expense', payload: built.payload },
+          `Zen AI: expense ${built.payload.description}`,
+        );
+        if (!qId) return;
       } else if (action.action === 'COST_PRICES' || action.action === 'COST_ESTIMATE') {
         const writes = check.writes ?? [];
         if (writes.length === 0) {
@@ -227,7 +279,7 @@ export default function ZenAIWidget({ isOpen, onClose, dictationTrigger = 0 }: Z
     } catch (err: any) {
       toast({ title: 'Could not apply proposal', description: err?.message, variant: 'destructive' });
     }
-  }, [products, customers, addToQueue, currentUserProfile, businessData, businessId, user?.uid, toast]);
+  }, [products, customers, receipts, addToQueue, currentUserProfile, businessData, businessId, user?.uid, user?.displayName, user?.email, toast]);
 
   const handleReject = React.useCallback((proposalId: string) => {
     setProposalStatuses(prev => ({ ...prev, [proposalId]: 'REJECTED' }));

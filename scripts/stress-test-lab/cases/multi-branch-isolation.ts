@@ -45,7 +45,9 @@ export async function run(context: LabContext) {
   assert.equal(BRANCH_LIMITS.pro, 3);
   assert.equal(BRANCH_LIMITS.business, Infinity);
 
-  const activeStarter = { id: businessId, plan: 'starter', createdAt: new Date() };
+  const activeTrialStarter = { id: businessId, plan: 'starter', createdAt: new Date() };
+  const expiredStarter = { id: businessId, plan: 'starter', createdAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000) };
+  const legacyStarter = { id: businessId, plan: 'starter' };
   const activePro = { id: businessId, plan: 'pro', trialExpiresAt: futureDate };
   const expiredPro = { id: businessId, plan: 'pro', trialExpiresAt: pastDate };
   const activeBiz = { id: businessId, plan: 'business', trialExpiresAt: futureDate };
@@ -53,8 +55,18 @@ export async function run(context: LabContext) {
   const lifetimePro = { id: businessId, plan: 'pro', accessLevel: 'lifetime', trialExpiresAt: pastDate };
   const blockedBiz = { id: businessId, plan: 'business', status: 'blocked', trialExpiresAt: futureDate };
 
-  assert.equal(hasMultiBranchAccess(activeStarter), false, 'Starter must not unlock multi-branch');
-  assert.equal(canCreateAdditionalBranch(activeStarter, 1), false);
+  // Active 30-day free trial enjoys Pro parity (up to 3 branches)
+  assert.equal(hasMultiBranchAccess(activeTrialStarter), true, 'Active 30-day trial unlocks Pro multi-branch access');
+  assert.equal(branchLimit(activeTrialStarter), 3, 'Active 30-day trial gets Pro 3-branch limit');
+  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 1), true);
+  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 2), true);
+  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 3), false, 'Active 30-day trial caps at 3 branches like Pro');
+
+  // Expired or undated Starter loses multi-branch access immediately
+  assert.equal(hasMultiBranchAccess(expiredStarter), false, 'Expired Starter trial must not unlock multi-branch');
+  assert.equal(canCreateAdditionalBranch(expiredStarter, 1), false);
+  assert.equal(hasMultiBranchAccess(legacyStarter), false, 'Undated Starter must not unlock multi-branch');
+  assert.equal(canCreateAdditionalBranch(legacyStarter, 1), false);
 
   assert.equal(hasMultiBranchAccess(activePro), true);
   assert.equal(branchLimit(activePro), 3);

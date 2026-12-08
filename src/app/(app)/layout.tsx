@@ -38,7 +38,7 @@ import { GiftModal } from '@/components/shared/gift-modal';
 import { usePOS } from '@/context/pos-context';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeToDate, getCountryFromIP } from '@/lib/utils';
-import { isPaidPlan, getTrialDaysRemaining, isPaidPlanExpired, isCoreFeatureBlocked } from '@/lib/plan';
+import { isPaidPlan, getTrialDaysRemaining, isPaidPlanExpired, isCoreFeatureBlocked, isTrialActive, isFoundingMerchantEmail } from '@/lib/plan';
 import { isBusinessOwner } from '@/lib/permissions';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -56,6 +56,13 @@ import {
 } from '@/lib/lifecycle-notifications';
 import { resolveNotificationLink, isExternalNotificationLink, filterVisibleAnnouncements } from '@/lib/notification-links';
 import { selectDueNotifications } from '@/lib/notification-rules';
+import {
+  buildLiveBusinessAlerts,
+  composeBalancedNotificationFeed,
+  loadAcknowledgedLiveAlerts,
+  saveAcknowledgedLiveAlerts,
+  type UnifiedNotification,
+} from '@/lib/business-notifications';
 import BusinessHealthIndicator from '@/components/dashboard/business-health-indicator';
 import QueueStatus from '@/components/layout/queue-status';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -128,8 +135,8 @@ const moreNavLinks: { href: string; icon: React.ElementType; label: string; labe
 /*
  * The badge marks the account, not the business: a founding merchant's staff
  * sign in under their own emails and must not inherit the founder's badge.
+ * Source of truth lives in `FOUNDING_MERCHANT_EMAILS` inside `src/lib/plan.ts`.
  */
-const FOUNDING_MERCHANT_EMAILS = new Set(['umahivictor2100@gmail.com']);
 
 // Helper component for full-screen loading
 function AppLoader({ text }: { text: string }) {
@@ -540,7 +547,7 @@ export default function AuthenticatedLayout({
   const fallbackInitials = getInitials(resolvedUserName) || (currentUserProfile?.email || user?.email || 'U').charAt(0).toUpperCase();
 
   const isFoundingMerchant = React.useMemo(
-    () => FOUNDING_MERCHANT_EMAILS.has((currentUserProfile?.email || user?.email || '').toLowerCase()),
+    () => isFoundingMerchantEmail(currentUserProfile?.email || user?.email),
     [currentUserProfile?.email, user?.email]
   );
 
@@ -616,53 +623,111 @@ export default function AuthenticatedLayout({
     [adminNotifications, currentUserProfile?.email]
   );
 
-  const allNotifications = React.useMemo(() => {
-    if (isLoadingUserNotifications || isLoadingAdminNotifications) return [];
-    const combined = [
-      ...(userNotifications || []).map(n => ({ ...n, isGlobal: false })),
-      ...visibleAnnouncements.map(n => ({ ...n, read: true, isGlobal: true })),
-      {
-        id: 'zen-ai-announcement',
-        title: 'Meet Zen AI, your new co-pilot! 🚀',
-        body: 'Press the "Control" key anywhere to summon Zen AI. It can instantly fetch missing product images from the web, filter your reports, record walk-in sales, and more!',
-        createdAt: new Date(),
-        isGlobal: true,
-        read: false,
-        sentBy: 'System'
-      }
-    ];
-    combined.sort((a, b) => {
-      const dateA = safeToDate(a.createdAt);
-      const dateB = safeToDate(b.createdAt);
-      return dateB.getTime() - dateA.getTime();
-    });
-    // Accounts created under the old localStorage-guarded schedule have
-    // repeats of the same announcement in Firestore; fold them to the newest
-    // copy. Operational alerts are never folded.
-    return collapseDuplicateNotifications(combined as any[]).slice(0, 20);
-  }, [userNotifications, visibleAnnouncements, isLoadingUserNotifications, isLoadingAdminNotifications]);
+  const [bellTab, setBellTab] = React.useState<'all' | 'business' | 'zeneva'>('all');
+  const [ackLiveAlerts, setAckLiveAlerts] = React.useState<Set<string>>(() => new Set());
 
-  // Counted off the collapsed list so the bell badge matches the list the user
-  // opens. Mark-all-read and clear-all still act on every raw document.
-  const unreadCount = React.useMemo(
-    () => allNotifications.filter((n: any) => !n.isGlobal && !n.read).length,
-    [allNotifications]
+  React.useEffect(() => {
+    setAckLiveAlerts(loadAcknowledgedLiveAlerts(businessInstance?.id));
+  }, [businessInstance?.id]);
+
+  const isNotificationMoneyRestricted = React.useMemo(() => {
+    if (!currentUserProfile) return true;
+    const role = currentUserProfile.role as string;
+    const hasReports = currentUserProfile.permissions?.view_reports ?? (role === 'admin' || role === 'owner' || role === 'super-admin');
+    return !hasReports;
+  }, [currentUserProfile]);
+
+  const liveBusinessAlerts = React.useMemo(
+    () =>
+      buildLiveBusinessAlerts({
+        products,
+        receipts,
+        customers,
+        onlineOrders,
+        auditLogs,
+        queuedActions,
+        isOnline,
+        currencySymbol: currencySymbol || '₦',
+        isRestricted: isNotificationMoneyRestricted,
+        acknowledgedKeys: ackLiveAlerts,
+      }),
+    [
+      products,
+      receipts,
+      customers,
+      onlineOrders,
+      auditLogs,
+      queuedActions,
+      isOnline,
+      currencySymbol,
+      isNotificationMoneyRestricted,
+      ackLiveAlerts,
+    ]
   );
 
+  // Business-first feed: ~90% actionable alerts about this store, ~10% Zeneva
+  // platform updates (max 1 Zeneva item in the bell's default view; all Zeneva
+  // announcements remain accessible under the Zeneva tab and /notifications).
+  const notificationFeed = React.useMemo(() => {
+    if (isLoadingUserNotifications || isLoadingAdminNotifications) {
+      return {
+        balanced: liveBusinessAlerts.slice(0, 8),
+        business: liveBusinessAlerts,
+        zeneva: [] as UnifiedNotification[],
+        unreadCount: liveBusinessAlerts.filter((a) => !a.read).length,
+        businessUnreadCount: liveBusinessAlerts.filter((a) => !a.read).length,
+      };
+    }
+    return composeBalancedNotificationFeed({
+      liveBusinessAlerts,
+      userNotifications,
+      visibleAnnouncements,
+      maxBalanced: 10,
+      maxZenevaInBalanced: 1,
+    });
+  }, [
+    liveBusinessAlerts,
+    userNotifications,
+    visibleAnnouncements,
+    isLoadingUserNotifications,
+    isLoadingAdminNotifications,
+  ]);
+
+  const allNotifications = notificationFeed.balanced;
+  const bellVisibleNotifications = React.useMemo(() => {
+    if (bellTab === 'business') return notificationFeed.business.slice(0, 8);
+    if (bellTab === 'zeneva') return notificationFeed.zeneva.slice(0, 8);
+    return notificationFeed.balanced.slice(0, 8);
+  }, [bellTab, notificationFeed]);
+
+  // Counted off the business-first balanced feed so the badge reflects real
+  // business alerts rather than a backlog of platform announcements.
+  const unreadCount = notificationFeed.unreadCount;
+
   const handleMarkAsRead = React.useCallback(async () => {
-    if (!currentUserProfile || unreadCount === 0 || !userNotifications || !firestore) return;
-    // Counted here rather than on the button so a no-op click (nothing unread)
-    // does not read as "wiped the badge" — the guard above has already returned.
+    if (!currentUserProfile || unreadCount === 0) return;
     trackFeature('notif_bell_cleared');
+
+    // Acknowledge all active live business alerts for today
+    if (liveBusinessAlerts.length > 0) {
+      const nextAck = new Set(ackLiveAlerts);
+      liveBusinessAlerts.forEach((a) => {
+        if (a.ackKey) nextAck.add(a.ackKey);
+      });
+      setAckLiveAlerts(nextAck);
+      saveAcknowledgedLiveAlerts(businessInstance?.id, nextAck);
+    }
+
+    if (!userNotifications || !firestore) return;
+    const unreadDocs = userNotifications.filter((n) => !n.read);
+    if (unreadDocs.length === 0) return;
     const batch = writeBatch(firestore);
-    userNotifications.forEach(notif => {
-      if (!notif.read) {
-        const notifRef = doc(firestore, `users/${currentUserProfile.id}/notifications`, notif.id);
-        batch.update(notifRef, { read: true });
-      }
+    unreadDocs.forEach((notif) => {
+      const notifRef = doc(firestore, `users/${currentUserProfile.id}/notifications`, notif.id);
+      batch.update(notifRef, { read: true });
     });
     await batch.commit().catch(console.error);
-  }, [currentUserProfile, unreadCount, userNotifications, firestore]);
+  }, [currentUserProfile, unreadCount, liveBusinessAlerts, ackLiveAlerts, businessInstance?.id, userNotifications, firestore]);
 
   const handleDeleteNotification = React.useCallback(async (notifId: string, isGlobal: boolean) => {
     if (!currentUserProfile || isGlobal || !firestore) return;
@@ -692,14 +757,20 @@ export default function AuthenticatedLayout({
   }, [currentUserProfile, userNotifications, firestore, toast]);
 
   const handleNotificationClick = React.useCallback(async (notif: any) => {
-    if (!currentUserProfile || !firestore) return;
+    if (!currentUserProfile) return;
 
     // Every tap, read or unread, global or per-user: the question is whether the
     // bell leads anywhere, not whether this particular row was new.
     trackFeature('notif_tapped');
 
-    // Mark as read if user notification
-    if (!notif.isGlobal && !notif.read) {
+    // Acknowledge live alert locally for today so the unread dot clears cleanly
+    if (notif.isLive && notif.ackKey) {
+      const nextAck = new Set(ackLiveAlerts);
+      nextAck.add(notif.ackKey);
+      setAckLiveAlerts(nextAck);
+      saveAcknowledgedLiveAlerts(businessInstance?.id, nextAck);
+    } else if (!notif.isGlobal && !notif.read && firestore) {
+      // Mark persisted user notification as read
       try {
         const notifRef = doc(firestore, `users/${currentUserProfile.id}/notifications`, notif.id);
         const { updateDoc } = await import('firebase/firestore');
@@ -709,19 +780,14 @@ export default function AuthenticatedLayout({
       }
     }
 
-    // A third copy of the link heuristics used to sit here, and it was the worst of
-    // the three: its final fallback was `/support` for *everything*, so an
-    // announcement, a milestone and an audit alert all opened the support chat.
     const targetLink = getNotificationLink(notif);
 
-    // window.open is a no-op in the Tauri webview, so store links opened from the
-    // bell need the shell hand-off too.
     if (isExternalNotificationLink(targetLink)) {
       await openExternal(targetLink);
     } else {
       router.push(targetLink);
     }
-  }, [currentUserProfile, firestore, router, getNotificationLink]);
+  }, [currentUserProfile, firestore, router, getNotificationLink, ackLiveAlerts, businessInstance?.id]);
 
   const handleConfettiComplete = React.useCallback(() => setIsConfettiActive(false), [setIsConfettiActive]);
 
@@ -1349,6 +1415,8 @@ export default function AuthenticatedLayout({
       ? (businessInstance?.ownerId && businessInstance.ownerId === user.uid ? 'admin' : 'vendor_operator')
       : undefined);
   const plan = businessInstance?.plan || 'starter';
+  const onProTrial = isTrialActive(businessInstance);
+  const planBadgeLabel = onProTrial ? 'Pro Trial' : plan;
   const hasLifetimeAccess = businessInstance?.accessLevel === 'lifetime';
 
   const getAvatarRingClass = (userPlan: string) => {
@@ -1693,7 +1761,7 @@ export default function AuthenticatedLayout({
                             <>
                               <span className="truncate text-sm font-medium" title={resolvedUserName}>{resolvedUserName}</span>
                               {hasLifetimeAccess && <Badge className="bg-gradient-to-r from-amber-500 to-orange-600 text-white border-0 shadow-sm animate-pulse-slow">Lifetime</Badge>}
-                              {!hasLifetimeAccess && plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs px-1.5 py-0.5 mt-1', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{plan}</Badge>}
+                              {!hasLifetimeAccess && plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs px-1.5 py-0.5 mt-1', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{planBadgeLabel}</Badge>}
                             </>
                           )}
                         </div>
@@ -1747,7 +1815,7 @@ export default function AuthenticatedLayout({
                   <div className="flex items-center gap-2 text-orange-800 dark:text-orange-300 text-xs sm:text-sm font-medium min-w-0">
                     <Clock className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
                     <span className="truncate sm:whitespace-normal">
-                      Your trial expires in <strong>{trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'}</strong>. Upgrade your plan to maintain full trading access.
+                      Your 30-day Pro trial expires in <strong>{trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'}</strong>. Upgrade your plan to keep full Pro access and uninterrupted trading.
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -1870,69 +1938,161 @@ export default function AuthenticatedLayout({
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" aria-label="Notifications" className="relative">
                             <Bell className="h-5 w-5" />
-                            {unreadCount > 0 && <span className="absolute top-1 end-1 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-xs text-destructive-foreground">{unreadCount}</span>}
+                            {unreadCount > 0 && (
+                              <span className="absolute top-0.5 end-0.5 flex min-w-5 h-5 px-1 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground tabular-nums">
+                                {unreadCount > 99 ? '99+' : unreadCount}
+                              </span>
+                            )}
                           </Button>
                         </DropdownMenuTrigger>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>Notifications</p>
+                        <p>Business Alerts & Notifications</p>
                       </TooltipContent>
                     </Tooltip>
-                    <DropdownMenuContent className="w-80 sm:w-96" align="end" forceMount>
-                      <DropdownMenuLabel className="flex items-center justify-between font-normal">
-                        <span className="text-sm font-medium">Notifications</span>
-                        {unreadCount > 0 && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                            onClick={(e) => { e.preventDefault(); handleMarkAsRead(); }}
-                          >
-                            Mark all read
-                          </Button>
-                        )}
-                      </DropdownMenuLabel>
-                      <DropdownMenuSeparator />
-                      {allNotifications.length === 0 ? (
+                    <DropdownMenuContent className="w-80 sm:w-96 p-0 overflow-hidden" align="end" forceMount>
+                      <div className="px-3 pt-3 pb-2 border-b bg-muted/20">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-foreground">Business Alerts</span>
+                            {notificationFeed.businessUnreadCount > 0 && (
+                              <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-bold bg-primary/10 text-primary border-0">
+                                {notificationFeed.businessUnreadCount}
+                              </Badge>
+                            )}
+                          </div>
+                          {unreadCount > 0 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                              onClick={(e) => { e.preventDefault(); handleMarkAsRead(); }}
+                            >
+                              Mark all read
+                            </Button>
+                          )}
+                        </div>
+                        <div className="mt-2 inline-flex w-full rounded-lg bg-muted/60 p-0.5 text-[11px] font-medium">
+                          {(
+                            [
+                              { id: 'all', label: 'Overview', count: notificationFeed.balanced.length },
+                              { id: 'business', label: 'My Business', count: notificationFeed.business.length },
+                              { id: 'zeneva', label: 'Zeneva', count: notificationFeed.zeneva.length },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setBellTab(tab.id);
+                              }}
+                              className={cn(
+                                'flex-1 inline-flex items-center justify-center gap-1 rounded-md py-1 px-2 transition-all cursor-pointer',
+                                bellTab === tab.id
+                                  ? 'bg-background text-foreground shadow-sm font-semibold'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              )}
+                            >
+                              <span>{tab.label}</span>
+                              {tab.count > 0 && (
+                                <span className="text-[10px] opacity-70 tabular-nums">({tab.count})</span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {bellVisibleNotifications.length === 0 ? (
                         <div className="px-3 py-8 text-center">
                           <Bell className="mx-auto h-6 w-6 text-muted-foreground/40" />
-                          <p className="mt-2 text-xs text-muted-foreground">You're all caught up</p>
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {bellTab === 'zeneva' ? 'No Zeneva updates right now' : 'Your business looks all caught up'}
+                          </p>
                         </div>
                       ) : (
-                        <ScrollArea className="max-h-[320px]">
-                          {allNotifications.slice(0, 6).map((notif: any) => (
-                            <DropdownMenuItem
-                              key={`${notif.isGlobal ? 'g' : 'u'}-${notif.id}`}
-                              className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 focus:bg-muted focus:text-foreground hover:bg-muted"
-                              onSelect={() => handleNotificationClick(notif)}
-                            >
-                              <span
-                                className={cn(
-                                  'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
-                                  notif.read ? 'bg-transparent' : 'bg-primary'
-                                )}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <p className={cn('truncate text-xs', !notif.read && 'font-semibold')}>
-                                  {notif.title || 'Notification'}
-                                </p>
-                                {notif.body && (
-                                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                                    {notif.body}
-                                  </p>
-                                )}
-                                <p className="mt-1 text-[10px] text-muted-foreground/70">
-                                  {formatDistanceToNow(safeToDate(notif.createdAt), { addSuffix: true })}
-                                </p>
-                              </div>
-                            </DropdownMenuItem>
-                          ))}
+                        <ScrollArea className="max-h-[340px]">
+                          <div className="divide-y divide-border/40">
+                            {bellVisibleNotifications.map((notif) => {
+                              const dotClass =
+                                notif.origin === 'zeneva'
+                                  ? 'bg-sky-500'
+                                  : notif.severity === 'critical'
+                                    ? 'bg-rose-500'
+                                    : notif.severity === 'warning'
+                                      ? 'bg-orange-500'
+                                      : 'bg-primary';
+                              const tagLabel =
+                                notif.origin === 'zeneva'
+                                  ? 'Zeneva'
+                                  : notif.category === 'expiry'
+                                    ? 'Expiry'
+                                    : notif.category === 'inventory'
+                                      ? 'Stock'
+                                      : notif.category === 'debt'
+                                        ? 'Debtors'
+                                        : notif.category === 'order'
+                                          ? 'Order'
+                                          : notif.category === 'audit'
+                                            ? 'Audit'
+                                            : notif.category === 'sync'
+                                              ? 'Sync'
+                                              : 'Store';
+
+                              return (
+                                <DropdownMenuItem
+                                  key={`${notif.isLive ? 'l' : notif.isGlobal ? 'g' : 'u'}-${notif.id}`}
+                                  className={cn(
+                                    'flex cursor-pointer items-start gap-2.5 px-3 py-2.5 rounded-none focus:bg-muted focus:text-foreground hover:bg-muted',
+                                    !notif.read && notif.origin === 'business' && 'bg-orange-500/[0.04]'
+                                  )}
+                                  onSelect={() => handleNotificationClick(notif)}
+                                >
+                                  <span
+                                    className={cn(
+                                      'mt-1.5 h-2 w-2 shrink-0 rounded-full',
+                                      notif.read ? 'bg-muted-foreground/25' : dotClass
+                                    )}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <p className={cn('truncate text-xs', !notif.read && 'font-semibold text-foreground')}>
+                                        {notif.title || 'Notification'}
+                                      </p>
+                                      <span
+                                        className={cn(
+                                          'shrink-0 text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded',
+                                          notif.origin === 'zeneva'
+                                            ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                                            : notif.severity === 'critical'
+                                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                                              : 'bg-orange-500/10 text-orange-600 dark:text-orange-400'
+                                        )}
+                                      >
+                                        {tagLabel}
+                                      </span>
+                                    </div>
+                                    {notif.body && (
+                                      <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                                        {notif.body}
+                                      </p>
+                                    )}
+                                    <p className="mt-1 text-[10px] text-muted-foreground/70">
+                                      {notif.isLive
+                                        ? 'Live store alert'
+                                        : formatDistanceToNow(safeToDate(notif.createdAt), { addSuffix: true })}
+                                    </p>
+                                  </div>
+                                </DropdownMenuItem>
+                              );
+                            })}
+                          </div>
                         </ScrollArea>
                       )}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem asChild className="cursor-pointer justify-center">
+                      <DropdownMenuSeparator className="my-0" />
+                      <DropdownMenuItem asChild className="cursor-pointer justify-center py-2.5 rounded-none">
                         <Link href="/notifications" className="text-xs font-medium">
-                          View all
+                          View all alerts & updates
                           <ChevronRight className="ms-1 h-3.5 w-3.5 rtl:rotate-180" />
                         </Link>
                       </DropdownMenuItem>
@@ -1973,7 +2133,7 @@ export default function AuthenticatedLayout({
                         <div className="flex flex-col space-y-2">
                           <div className="flex justify-between items-center">
                             <p className="text-sm font-medium leading-none truncate">{resolvedUserName}</p>
-                            {plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{plan}</Badge>}
+                            {plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{planBadgeLabel}</Badge>}
                           </div>
                           <p className="text-xs leading-none text-muted-foreground">
                             {currentUserProfile?.email}

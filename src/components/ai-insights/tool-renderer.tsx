@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import {
   Package, DollarSign, Users, Sparkles, CheckCircle2, XCircle,
   AlertTriangle, TrendingUp, ArrowRight, ArrowUpRight, ExternalLink, Globe, ReceiptText, LayoutGrid, Table2,
-  Coins, Calculator, Download, Plus, Check, Zap, Layers, RefreshCw,
+  Coins, Calculator, Download, Plus, Check, Zap, Layers, RefreshCw, RotateCcw, Wallet, FileCheck2,
 } from 'lucide-react';
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -1557,15 +1557,21 @@ export function ProposalCard({ result, onApprove, onReject }: {
     LOYALTY_ADJUSTMENT: <Users className="w-4 h-4 text-emerald-500" />,
     THRESHOLD_CHANGE: <TrendingUp className="w-4 h-4 text-amber-500" />,
     RECORD_SALE: <ReceiptText className="w-4 h-4 text-orange-500" />,
+    REFUND_SALE: <RotateCcw className="w-4 h-4 text-amber-600" />,
+    MARK_INVOICE_PAID: <FileCheck2 className="w-4 h-4 text-emerald-600" />,
+    RECORD_EXPENSE: <Wallet className="w-4 h-4 text-rose-500" />,
     COST_PRICES: <Coins className="w-4 h-4 text-teal-500" />,
     COST_ESTIMATE: <Calculator className="w-4 h-4 text-teal-500" />,
   };
   const labels: Record<string, string> = {
     STOCK_ADJUSTMENT: 'Stock adjustment',
-    PRICE_CHANGE: 'Price change',
+    PRICE_CHANGE: result.priceType === 'wholesale' ? 'Wholesale price change' : 'Price change',
     LOYALTY_ADJUSTMENT: 'Loyalty points',
     THRESHOLD_CHANGE: 'Low-stock threshold',
-    RECORD_SALE: 'Record a sale',
+    RECORD_SALE: result.priceTier === 'wholesale' ? 'Record wholesale sale' : 'Record a sale',
+    REFUND_SALE: result.isFullRefund ? 'Full sale refund' : 'Partial sale refund',
+    MARK_INVOICE_PAID: 'Mark invoice paid',
+    RECORD_EXPENSE: 'Record expense',
     COST_PRICES: 'Cost prices',
     COST_ESTIMATE: 'Estimate cost prices',
   };
@@ -1573,6 +1579,9 @@ export function ProposalCard({ result, onApprove, onReject }: {
   const isApproved = result.status === 'APPROVED';
   const isRejected = result.status === 'REJECTED';
   const isSale = result.action === 'RECORD_SALE';
+  const isRefund = result.action === 'REFUND_SALE';
+  const isMarkPaid = result.action === 'MARK_INVOICE_PAID';
+  const isExpense = result.action === 'RECORD_EXPENSE';
   const isCostList = result.action === 'COST_PRICES';
   const isCostEstimate = result.action === 'COST_ESTIMATE';
   const isMoney = result.action === 'PRICE_CHANGE';
@@ -1664,6 +1673,82 @@ export function ProposalCard({ result, onApprove, onReject }: {
             </p>
           )}
         </div>
+      ) : isRefund ? (
+        <div className="p-2.5 bg-amber-500/10 rounded-lg border border-amber-500/30 text-xs mb-3 space-y-2">
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Receipt</span>
+            <span className="font-mono font-semibold text-foreground">#{result.receiptNumber}</span>
+          </div>
+          {result.customerName && (
+            <div className="flex justify-between gap-2">
+              <span className="text-muted-foreground">Customer</span>
+              <span className="font-medium text-foreground truncate">{result.customerName}</span>
+            </div>
+          )}
+          <div className="pt-2 border-t border-amber-500/20 space-y-1">
+            {(result.items ?? []).map((line: any, idx: number) => (
+              <div key={`${line.productId}-${idx}`} className="flex justify-between gap-2">
+                <span className="text-foreground truncate">
+                  <span className="text-muted-foreground tabular-nums">{line.quantity}×</span> {line.name}
+                  {line.unit ? <span className="text-muted-foreground"> ({line.unit})</span> : null}
+                </span>
+                <span className="font-medium tabular-nums shrink-0">{cash(line.refundAmount)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="pt-2 border-t border-amber-500/20 space-y-1">
+            <div className="flex justify-between font-bold text-sm text-amber-700 dark:text-amber-300">
+              <span>Refund Total</span>
+              <span className="tabular-nums">{cash(result.refundAmount)}</span>
+            </div>
+            <div className="flex justify-between text-muted-foreground">
+              <span>Method</span>
+              <span className="font-medium text-foreground">{result.refundMethod}</span>
+            </div>
+            <div className="flex justify-between text-muted-foreground">
+              <span>Inventory</span>
+              <span className="font-medium text-foreground">
+                {result.restock ? `Restock (+${Number(result.restockUnits ?? 0)} base units)` : 'No restock (damaged/unsellable)'}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : isMarkPaid ? (
+        <div className="p-2.5 bg-emerald-500/10 rounded-lg border border-emerald-500/30 text-xs space-y-1.5 mb-3">
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Invoice</span>
+            <span className="font-mono font-semibold text-foreground">#{result.receiptNumber}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Customer</span>
+            <span className="font-medium text-foreground truncate">{result.customerName}</span>
+          </div>
+          <div className="flex justify-between font-bold text-sm pt-1 border-t border-emerald-500/20 text-emerald-700 dark:text-emerald-400">
+            <span>Amount Settled</span>
+            <span className="tabular-nums">{cash(result.amount)}</span>
+          </div>
+        </div>
+      ) : isExpense ? (
+        <div className="p-2.5 bg-muted/40 rounded-lg border border-border/50 text-xs space-y-1.5 mb-3">
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Category</span>
+            <span className="font-medium capitalize text-foreground">{String(result.category || 'miscellaneous').replace(/_/g, ' ')}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Payment</span>
+            <span className="font-medium capitalize text-foreground">{String(result.paymentMethod || 'cash').replace(/_/g, ' ')}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Funded From</span>
+            <span className="font-medium text-foreground">
+              {result.deductionSource === 'net_profit' ? 'Net Profit' : result.deductionSource === 'excluded' ? 'Excluded' : 'Operating Revenue'}
+            </span>
+          </div>
+          <div className="flex justify-between font-bold text-sm pt-1 border-t border-border/50 text-foreground">
+            <span>Amount</span>
+            <span className="tabular-nums">{cash(result.amount)}</span>
+          </div>
+        </div>
       ) : isSale ? (
         /*
          * A sale is a receipt, not a single before/after value, so it gets a
@@ -1677,6 +1762,7 @@ export function ProposalCard({ result, onApprove, onReject }: {
               <div key={`${line.productId}-${idx}`} className="flex justify-between gap-3">
                 <span className="text-foreground truncate">
                   <span className="text-muted-foreground tabular-nums">{line.quantity}×</span> {line.name}
+                  {line.unit ? <span className="text-muted-foreground"> ({line.unit})</span> : null}
                 </span>
                 <span className="font-medium text-foreground tabular-nums shrink-0">{cash(line.lineTotal)}</span>
               </div>
@@ -1747,7 +1833,8 @@ export function ProposalCard({ result, onApprove, onReject }: {
 
       {isApproved ? (
         <div className="flex items-center gap-2 text-emerald-600 text-xs font-medium py-1.5">
-          <CheckCircle2 className="w-4 h-4" /> {isSale ? 'Sale recorded.' : 'Applied.'}
+          <CheckCircle2 className="w-4 h-4" />{' '}
+          {isSale ? 'Sale recorded.' : isRefund ? 'Refund processed.' : isMarkPaid ? 'Invoice marked paid.' : isExpense ? 'Expense logged.' : 'Applied.'}
         </div>
       ) : isRejected ? (
         <div className="flex items-center gap-2 text-muted-foreground text-xs py-1.5">
@@ -1759,7 +1846,7 @@ export function ProposalCard({ result, onApprove, onReject }: {
             onClick={() => onApprove(result.proposalId, result)}
             className="flex-1 py-2 bg-foreground text-background hover:opacity-90 rounded-lg font-medium transition-opacity text-xs"
           >
-            {isSale ? 'Approve & record' : 'Approve'}
+            {isSale ? 'Approve & record' : isRefund ? 'Approve refund' : isMarkPaid ? 'Confirm paid' : isExpense ? 'Approve & log' : 'Approve'}
           </button>
           <button
             onClick={() => onReject(result.proposalId)}

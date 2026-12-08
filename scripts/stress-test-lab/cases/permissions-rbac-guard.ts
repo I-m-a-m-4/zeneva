@@ -18,6 +18,20 @@ import {
   parseExpiryDate,
   summarizeInventoryExpiry,
 } from '../../../src/lib/expiry';
+import {
+  FOUNDING_PRO_MONTHLY_NGN,
+  PLAN_MONTHLY_PRICE,
+  aiMonthlyLimit,
+  effectivePlan,
+  featurePlan,
+  hasBusinessFeatures,
+  hasProFeatures,
+  isCoreFeatureBlocked,
+  isFoundingMerchant,
+  isTrialActive,
+  proMonthlyPriceNgn,
+  staffLimit,
+} from '../../../src/lib/plan';
 
 export async function run() {
   const OWNER_ID = 'uid-owner-1';
@@ -207,4 +221,58 @@ export async function run() {
   assert.ok(!addProductSrc.includes('expiryDateInput'), 'Add Product must not contain duplicate expiryDateInput field');
   assert.ok(addProductSrc.includes('replaceUom([])'), 'Add Product must clear UoM field array via replaceUom([])');
   assert.ok(addProductSrc.includes('ProductVisualStockTakeDialog'), 'Add Product must expose Visual Stock Take parity with Edit Product');
+
+  // ── 6. 30-Day Pro Free Trial Entitlement & Billing Isolation Guards ───────
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  const trialActiveBiz = { plan: 'starter', createdAt: new Date(Date.now() - 4 * oneDayMs) };
+  const trialExpiredBiz = { plan: 'starter', createdAt: new Date(Date.now() - 35 * oneDayMs) };
+  const lapsedPaidPro = { plan: 'pro', trialExpiresAt: new Date(Date.now() - 2 * oneDayMs) };
+
+  assert.equal(isTrialActive(trialActiveBiz), true, 'Day-4 starter must be an active 30-day Pro trial');
+  assert.equal(effectivePlan(trialActiveBiz), 'starter', 'Active trial billing tier must stay starter so MRR stays 0');
+  assert.equal(PLAN_MONTHLY_PRICE[effectivePlan(trialActiveBiz)].NGN, 0, 'Active trial must never inflate MRR');
+  assert.equal(featurePlan(trialActiveBiz), 'pro', 'Active trial featurePlan must resolve to pro');
+  assert.equal(hasProFeatures(trialActiveBiz), true, 'Active trial must unlock Pro features');
+  assert.equal(hasBusinessFeatures(trialActiveBiz), false, 'Active trial must keep Business-only features gated');
+  assert.equal(staffLimit(trialActiveBiz), 5, 'Active trial must allow inviting up to 5 staff');
+  assert.equal(aiMonthlyLimit(trialActiveBiz), 3, 'Active trial must retain Starter AI credit cap');
+  assert.equal(isCoreFeatureBlocked(trialActiveBiz), false);
+
+  assert.equal(isTrialActive(trialExpiredBiz), false, 'Day-35 trial must no longer be active');
+  assert.equal(featurePlan(trialExpiredBiz), 'starter', 'Expired trial must drop back to starter');
+  assert.equal(hasProFeatures(trialExpiredBiz), false, 'Expired trial must lock Pro features');
+  assert.equal(staffLimit(trialExpiredBiz), 1, 'Expired trial must revert staff cap to 1');
+  assert.equal(isCoreFeatureBlocked(trialExpiredBiz), true, 'Expired trial must enter Read-Only mode');
+
+  assert.equal(isTrialActive(lapsedPaidPro), false, 'Lapsed Pro must never receive a free trial');
+  assert.equal(hasProFeatures(lapsedPaidPro), false, 'Lapsed Pro must lose Pro features');
+  assert.equal(staffLimit(lapsedPaidPro), 1, 'Lapsed Pro must revert staff cap to 1');
+
+  // Source guards ensuring UI surfaces use canonical trial-aware helpers
+  const inventorySrc = readSrc('src/app/(app)/inventory/page.tsx');
+  assert.ok(inventorySrc.includes('isPro={hasProFeatures(business)}'), 'BulkImageEditor must unlock via hasProFeatures(business)');
+  const usersPageSrc = readSrc('src/app/(app)/users/page.tsx');
+  assert.ok(usersPageSrc.includes('hasProFeatures(businessInstance)'), 'Users page must gate Invite User via hasProFeatures');
+  assert.ok(!usersPageSrc.includes("businessInstance?.plan === 'starter'"), 'Users page must not hardcode starter block on Invite User');
+  const addUserDialogSrc = readSrc('src/components/users/add-user-dialog.tsx');
+  assert.ok(addUserDialogSrc.includes('staffLimit(business)'), 'AddUserDialog must derive limit from staffLimit(business)');
+  assert.ok(!addUserDialogSrc.includes('PLAN_USER_LIMITS'), 'AddUserDialog must not duplicate hardcoded PLAN_USER_LIMITS');
+  const reportsSrc = readSrc('src/app/(app)/reports/page.tsx');
+  assert.ok(reportsSrc.includes('currentPlan={featurePlan(business)}'), 'Reports FeatureGates must pass featurePlan(business)');
+  const platformRevenueSrc = readSrc('src/lib/platform-revenue.ts');
+  assert.ok(platformRevenueSrc.includes('monthlyPriceNgn(effectivePlan('), 'Platform revenue MRR must continue using effectivePlan (never featurePlan)');
+
+  // ── 7. Pro ₦13,000 Pricing + Founding Merchant ₦10,000 Lock Guards ────────
+  assert.equal(PLAN_MONTHLY_PRICE.pro.NGN, 13_000, 'Standard Pro NGN price must be ₦13,000');
+  assert.equal(PLAN_MONTHLY_PRICE.pro.USD, 10, 'Standard Pro USD price must remain $10');
+  assert.equal(FOUNDING_PRO_MONTHLY_NGN, 10_000, 'Founding Merchant Pro lock must stay ₦10,000');
+  assert.equal(isFoundingMerchant({ email: 'umahivictor2100@gmail.com' }), true, 'UV Electric must retain Founding Merchant status');
+  assert.equal(proMonthlyPriceNgn({ email: 'umahivictor2100@gmail.com' }), 10_000, 'UV Electric must pay ₦10,000');
+  assert.equal(proMonthlyPriceNgn({ email: 'regular@shop.com' }), 13_000, 'Non-founding merchants must pay ₦13,000');
+
+  const subSectionSrc = readSrc('src/components/settings/subscription-section.tsx');
+  assert.ok(subSectionSrc.includes('FOUNDING_PRO_MONTHLY_NGN'), 'Billing screen must honor Founding Merchant price lock');
+  assert.ok(subSectionSrc.includes('line-through'), 'Billing screen must show slashed standard price for Founding Merchants');
+  const subServiceSrc = readSrc('src/lib/server/subscription-service.ts');
+  assert.ok(subServiceSrc.includes('FOUNDING_PRO_MONTHLY_NGN'), 'Server Paystack verifier must accept Founding/legacy ₦10,000 alongside ₦13,000');
 }

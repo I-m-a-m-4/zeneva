@@ -216,6 +216,17 @@ export function applyQueuedProductActions<T extends { id: string; stock?: number
           });
         }
       }
+    } else if (action.type === 'refund-receipt') {
+      const restockLines = Array.isArray(action.payload?.restockByProduct)
+        ? action.payload.restockByProduct
+        : [];
+      for (const entry of restockLines) {
+        const idx = merged.findIndex((p) => p.id === entry?.productId);
+        const units = Number(entry?.baseUnits) || 0;
+        if (idx !== -1 && units > 0) {
+          merged[idx] = { ...merged[idx], stock: (Number(merged[idx].stock) || 0) + units };
+        }
+      }
     }
   }
 

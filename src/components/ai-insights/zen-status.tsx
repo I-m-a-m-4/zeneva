@@ -44,6 +44,7 @@ const TOOL_LINES: Record<string, string> = {
   getGrowthRate: 'Measuring business growth',
   forecastStockout: 'Projecting stockouts',
   getRecentTransactions: 'Reading recent receipts',
+  getRefundSummary: 'Summarizing sale refunds',
   getUnpaidInvoices: 'Checking outstanding credit',
   queryCustomer: 'Looking up customer',
   getTopCustomers: 'Ranking your regulars',
@@ -64,6 +65,9 @@ const TOOL_LINES: Record<string, string> = {
   proposeRestock: 'Drafting restock order',
   proposeLowStockThreshold: 'Drafting threshold change',
   proposeSale: 'Ringing up the sale',
+  proposeRefund: 'Preparing sale refund',
+  proposeMarkInvoicePaid: 'Drafting invoice settlement',
+  proposeRecordExpense: 'Drafting expense record',
   searchWebForImages: 'Searching web for images',
   lookupProductSpecs: 'Looking up product specs',
   checkLiveMarketPrices: 'Checking live market prices',
@@ -92,6 +96,14 @@ function getProgressiveSequence(prompt?: string): string[] {
   if (!prompt || typeof prompt !== 'string') return IDLE_LINES;
   const lower = prompt.toLowerCase();
 
+  if (/refund|return|credit\s*note|chargeback|reimburse/.test(lower)) {
+    return [
+      'Locating original sale receipt',
+      'Checking remaining refundable items',
+      'Calculating net refund & restock units',
+      'Preparing refund approval card',
+    ];
+  }
   if (/sale|sold|record|receipt|buy|pay|order|cash|pos|sell/.test(lower)) {
     return [
       'Parsing transaction line items',

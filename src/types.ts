@@ -292,7 +292,12 @@ export interface Receipt {
     paymentMethod: 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split';
     priceTier?: PricingTier;
     splitPayments?: { method: string; amount: number }[];
-    status?: 'paid' | 'unpaid' | 'pending';
+    status?: 'paid' | 'unpaid' | 'pending' | 'partially_refunded' | 'refunded';
+    /** Cumulative cash/credit refunded back to the customer across all `refunds` entries. */
+    refundedAmount?: number;
+    /** Append-only audit trail of full or partial refunds issued against this receipt. */
+    refunds?: SaleRefundRecord[];
+    lastRefundedAt?: any;
     createdAt: any; // Can be a Date or a Firestore Timestamp
     /** True when an admin chose the sale date instead of using the sync clock. */
     isBackdated?: boolean;
@@ -346,9 +351,53 @@ export interface OnlineOrder {
     branchId?: string;
 }
 
+export type RefundMethod = 'Cash' | 'Card' | 'Bank Transfer' | 'Store Credit';
+
+export interface SaleRefundItem {
+    lineIndex: number;
+    productId: string;
+    name: string;
+    quantity: number;
+    unit?: string | null;
+    multiplier?: number;
+    unitPrice: number;
+    refundAmount: number;
+    restocked: boolean;
+}
+
+export interface SaleRefundRecord {
+    id: string;
+    createdAt: any;
+    refundedBy?: string;
+    refundedByName?: string;
+    method: RefundMethod;
+    reason: string;
+    amount: number;
+    items: SaleRefundItem[];
+    restock: boolean;
+    via?: 'pos' | 'zen-ai';
+}
+
 export interface QueuedAction {
     id: string;
-    type: 'complete-sale' | 'update-product' | 'adjust-stock' | 'add-customer' | 'update-customer' | 'delete-customer' | 'bulk-update-products' | 'bulk-add-products' | 'add-product' | 'delete-product' | 'update-settings' | 'add-audit-log' | 'delete-receipt' | 'add-inventory-transaction';
+    type:
+        | 'complete-sale'
+        | 'update-product'
+        | 'adjust-stock'
+        | 'add-customer'
+        | 'update-customer'
+        | 'delete-customer'
+        | 'bulk-update-products'
+        | 'bulk-add-products'
+        | 'add-product'
+        | 'delete-product'
+        | 'update-settings'
+        | 'add-audit-log'
+        | 'delete-receipt'
+        | 'refund-receipt'
+        | 'mark-receipt-paid'
+        | 'add-expense'
+        | 'add-inventory-transaction';
     description: string;
     payload: any;
     timestamp: number;

@@ -19,8 +19,8 @@ import { useI18n } from '@/context/i18n-context';
 
 const FAQ_INDEXES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
-const PRO_MONTHLY_NGN = 10000;
-const PRO_YEARLY_NGN = 100000;
+const PRO_MONTHLY_NGN = 13000;
+const PRO_YEARLY_NGN = 132600;
 const PRO_MONTHLY_USD = 10;
 const PRO_YEARLY_USD = 100;
 

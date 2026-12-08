@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { v4 as uuidv4 } from 'uuid';
 import { useBranch } from '@/context/branch-context';
 import { usePOS } from '@/context/pos-context';
-import { effectivePlan, hasBusinessFeatures } from '@/lib/plan';
+import { featurePlan, hasBusinessFeatures } from '@/lib/plan';
 import {
   branchLimit,
   buildClonedBranchProductPayloads,
@@ -120,7 +120,7 @@ export default function BranchesSettingsPage() {
   }, [unfilteredProducts, primaryBranch?.id, business?.id]);
 
   const isOwnerOrAdmin = canManageBranches(currentUserProfile, business);
-  const plan = effectivePlan(business);
+  const plan = featurePlan(business);
   const isBusinessPlan = hasBusinessFeatures(business);
   const hasBranchAccess = hasMultiBranchAccess(business);
   const maxBranches = branchLimit(business);

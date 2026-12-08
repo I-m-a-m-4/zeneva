@@ -3,9 +3,18 @@ import { safeToDate } from '@/lib/utils';
 /**
  * Plan entitlements — the single source of truth.
  *
- * New users start on a 30-day Starter trial.
+ * New users start on a 30-day Starter trial that unlocks **Pro-tier features**
+ * (up to 5 staff, unlimited bulk product image import, web image search, Pro
+ * reports, email receipts, developer integrations, up to 3 branches) so
+ * merchants can experience Zeneva Pro before paying.
+ *
+ * `effectivePlan` always reflects the true billing tier (`'starter'` during a
+ * free trial) so MRR, admin analytics, and AI credit cost controls never treat
+ * trial accounts as paying subscribers. `featurePlan` promotes active trials
+ * to `'pro'` purely for product feature entitlements.
  *
  * Once the 30-day trial finishes (or a paid Pro/Business subscription lapses):
+ * - `isTrialActive` returns `false` and `featurePlan` drops back to `'starter'`.
  * - The account switches to Read-Only mode (`isCoreFeatureBlocked` / `isAccountReadOnly` is true).
  * - Sales recording (POS checkout) and data modifications (inventory/customer additions and edits) are blocked.
  * - Merchants can still view all historical data (past sales, receipts, catalog, reports).
@@ -49,7 +58,7 @@ export const STAFF_LIMITS: Record<PlanId, number> = {
  * | Plan     | Credits | Gemini cost | Plan price   | AI as % of revenue |
  * |----------|---------|-------------|--------------|--------------------|
  * | starter  | 3       | $0.018      | free         | pure cost          |
- * | pro      | 150     | $0.90       | ₦10,000 ≈ $6.67 | 13%             |
+ * | pro      | 150     | $0.90       | ₦13,000 ≈ $8.67 | 10%             |
  * | business | 600     | $3.60       | ₦30,000 ≈ $20   | 18%             |
  *
  * These fell from 15/400/1,500, where Pro was 36% of revenue and Business 45% — before
@@ -107,9 +116,50 @@ export const AI_IMAGE_DAILY_LIMITS: Record<PlanId, number> = {
  */
 export const PLAN_MONTHLY_PRICE: Record<PlanId, { NGN: number; USD: number }> = {
   starter: { NGN: 0, USD: 0 },
-  pro: { NGN: 10_000, USD: 10 },
+  pro: { NGN: 13_000, USD: 10 },
   business: { NGN: 30_000, USD: 30 },
 };
+
+/**
+ * Founding Merchant allow-list (grandfathered Pro rate).
+ *
+ * Founding Merchants keep their original ₦10,000/mo Pro rate even after the
+ * standard Pro rate moves to ₦13,000/mo, and see the standard price slashed on
+ * their Billing screen so they can see the loyalty rate they keep.
+ */
+export const FOUNDING_MERCHANT_EMAILS = new Set(['umahivictor2100@gmail.com']);
+
+/** Grandfathered Pro monthly price in NGN for Founding Merchants. */
+export const FOUNDING_PRO_MONTHLY_NGN = 10_000;
+
+/** True when the given account email belongs to a Founding Merchant. */
+export function isFoundingMerchantEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return FOUNDING_MERCHANT_EMAILS.has(email.trim().toLowerCase());
+}
+
+/**
+ * True when either the signed-in owner email OR the business record carries
+ * Founding Merchant status (used for Pro price lock + Billing slash display).
+ */
+export function isFoundingMerchant(input?: {
+  email?: string | null;
+  business?: {
+    isFoundingMerchant?: boolean | null;
+    settings?: { email?: string | null } | null;
+  } | null;
+} | null): boolean {
+  if (!input) return false;
+  if (input.business?.isFoundingMerchant === true) return true;
+  if (isFoundingMerchantEmail(input.email)) return true;
+  if (isFoundingMerchantEmail(input.business?.settings?.email)) return true;
+  return false;
+}
+
+/** Monthly NGN price for Pro, honoring Founding Merchant price locks. */
+export function proMonthlyPriceNgn(input?: Parameters<typeof isFoundingMerchant>[0]): number {
+  return isFoundingMerchant(input) ? FOUNDING_PRO_MONTHLY_NGN : PLAN_MONTHLY_PRICE.pro.NGN;
+}
 
 /** Only these plans are ever bought, so only these can lapse. */
 const PAID_PLANS: PlanId[] = ['pro', 'business'];
@@ -199,6 +249,21 @@ export function isTrialExpired(business: BusinessLike): boolean {
 }
 
 /**
+ * True when a Starter account is currently inside its active 30-day free trial.
+ *
+ * Paid plans (including lapsed ones), lifetime accounts, deleted/blocked
+ * businesses, and expired trials all return `false`.
+ */
+export function isTrialActive(business: BusinessLike): boolean {
+  if (!business) return false;
+  if (business.status === 'deleted' || business.status === 'blocked') return false;
+  if (business.accessLevel === 'lifetime') return false;
+  if (isPaidPlan(business)) return false;
+  if (business.plan && business.plan !== 'starter') return false;
+  return !isTrialExpired(business);
+}
+
+/**
  * Core operations (recording sales, adding products, modifying stock or customer data)
  * are blocked once a 30-day trial or paid subscription has expired, turning the
  * store into Read-Only mode.
@@ -221,10 +286,11 @@ export function isCoreFeatureBlocked(business: BusinessLike): boolean {
 export const isAccountReadOnly = isCoreFeatureBlocked;
 
 /**
- * The plan whose entitlements actually apply right now.
+ * The true billing tier in force right now.
  *
- * Gate every paid feature on this rather than on `business.plan`, so a lapsed
- * subscription cleanly stops unlocking what it used to unlock.
+ * Use this for revenue/MRR accounting, admin filters, and metered AI cost
+ * caps. A lapsed paid subscription cleanly falls back to `'starter'`, and a
+ * free trial stays `'starter'` so it is never counted as paying revenue.
  */
 export function effectivePlan(business: BusinessLike): PlanId {
   if (!business) return 'starter';
@@ -236,33 +302,49 @@ export function effectivePlan(business: BusinessLike): PlanId {
   return 'starter';
 }
 
+/**
+ * The product feature tier unlocked right now.
+ *
+ * Active 30-day free trials (`isTrialActive`) receive **Pro** feature access
+ * (5 staff accounts, unlimited bulk product image import, web image search,
+ * Pro reports, up to 3 branches, email receipts, developer tools) while
+ * `effectivePlan` keeps reporting `'starter'` for billing and MRR.
+ *
+ * The instant the 30-day trial expires (or an account is blocked/deleted),
+ * `featurePlan` drops back to `'starter'`.
+ */
+export function featurePlan(business: BusinessLike): PlanId {
+  if (isTrialActive(business)) return 'pro';
+  return effectivePlan(business);
+}
+
 /** Product cap in force right now. */
 export function productLimit(business: BusinessLike): number {
-  return PRODUCT_LIMITS[effectivePlan(business)];
+  return PRODUCT_LIMITS[featurePlan(business)];
 }
 
-/** Staff-account cap in force right now. */
+/** Staff-account cap in force right now (5 during active 30-day Pro trial). */
 export function staffLimit(business: BusinessLike): number {
-  return STAFF_LIMITS[effectivePlan(business)];
+  return STAFF_LIMITS[featurePlan(business)];
 }
 
-/** Monthly Zen AI allowance in force right now. */
+/** Monthly Zen AI allowance in force right now (tied to billing tier to guard API spend). */
 export function aiMonthlyLimit(business: BusinessLike): number {
   return AI_MONTHLY_LIMITS[effectivePlan(business)];
 }
 
-/** Daily Zen Vision image allowance in force right now. */
+/** Daily Zen Vision image allowance in force right now (tied to billing tier to guard Vision API spend). */
 export function aiImageDailyLimit(business: BusinessLike): number {
   return AI_IMAGE_DAILY_LIMITS[effectivePlan(business)];
 }
 
-/** Pro-tier features: also available to Business and lifetime. */
+/** Pro-tier features: unlocked for active 30-day trials, Pro, Business, and lifetime. */
 export function hasProFeatures(business: BusinessLike): boolean {
-  const plan = effectivePlan(business);
+  const plan = featurePlan(business);
   return plan === 'pro' || plan === 'business';
 }
 
-/** Business-tier only features. */
+/** Business-tier only features (remains Business/lifetime only, even during Pro trial). */
 export function hasBusinessFeatures(business: BusinessLike): boolean {
   return effectivePlan(business) === 'business';
 }

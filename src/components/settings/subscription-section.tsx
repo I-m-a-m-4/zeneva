@@ -4,7 +4,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Check, ArrowRight, Loader2, ShieldCheck, Star, Store } from 'lucide-react';
+import { Check, ArrowRight, Loader2, ShieldCheck, Star, Store, Award } from 'lucide-react';
 import type { UserProfile, BusinessInstance } from '@/types';
 import { useFirestore, auth } from '@/firebase';
 import { writeBatch, doc, serverTimestamp, collection, addDoc } from 'firebase/firestore';
@@ -17,7 +17,7 @@ import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { Label } from '../ui/label';
 import useDodoPayments from '@/hooks/use-dodopayments';
 import { track } from '@vercel/analytics';
-import { AI_MONTHLY_LIMITS, effectivePlan, isPaidPlan, isPaidPlanExpired } from '@/lib/plan';
+import { AI_MONTHLY_LIMITS, FOUNDING_PRO_MONTHLY_NGN, PLAN_MONTHLY_PRICE, effectivePlan, isFoundingMerchant, isPaidPlan, isPaidPlanExpired } from '@/lib/plan';
 import { apiBase } from '@/lib/platform';
 import { usePOS } from '@/context/pos-context';
 import { useI18n } from '@/context/i18n-context';
@@ -35,8 +35,8 @@ type PlanDef = {
 const getPlans = (t: (key: string) => string): PlanDef[] => [
     {
         name: t('pricing.proName'),
-        price: 10000,
-        priceUSD: 10,
+        price: PLAN_MONTHLY_PRICE.pro.NGN,
+        priceUSD: PLAN_MONTHLY_PRICE.pro.USD,
         features: [
             `${t('pricing.proF1')} & ${t('pricing.proF2')}`,
             t('pricing.proF3'),
@@ -440,19 +440,32 @@ const DodoSubscriptionButton = ({
 export default function SubscriptionSection({ userProfile, businessInstance }: { userProfile: UserProfile; businessInstance: BusinessInstance; }) {
     const { t } = useI18n();
     const plans = getPlans(t);
+    const foundingMerchant = isFoundingMerchant({
+        email: userProfile?.email,
+        business: businessInstance as any,
+    });
     const [processingPlan, setProcessingPlan] = useState<string | null>(null);
     const [globalCycleId, setGlobalCycleId] = useState('12m');
     const [activeSelection, setActiveSelection] = useState<{ planId: string, cycleId: string }>({ planId: 'pro', cycleId: '12m' });
     const [currency, setCurrency] = useState<'NGN' | 'USD'>('USD');
 
     useEffect(() => {
-        getCountryFromIP().then((country) => {
-            if (country === 'Nigeria') {
-                setCurrency('NGN');
-            } else {
-                setCurrency('USD');
-            }
-        });
+        let mounted = true;
+        getCountryFromIP()
+            .then((country) => {
+                if (!mounted) return;
+                if (country === 'Nigeria') {
+                    setCurrency('NGN');
+                } else {
+                    setCurrency('USD');
+                }
+            })
+            .catch(() => {
+                // Offline or blocked IP lookup — keep default currency safely
+            });
+        return () => {
+            mounted = false;
+        };
     }, []);
 
     const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
@@ -463,7 +476,7 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
         setActiveSelection({ planId, cycleId });
     };
 
-    if (businessInstance.accessLevel === 'lifetime') {
+    if (businessInstance?.accessLevel === 'lifetime') {
         return (
             <Card className="mt-6 border-green-500/20 bg-green-500/5">
                 <CardHeader className="pb-2">
@@ -523,16 +536,17 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                     const computationCycleId = isSelectedPlan ? activeSelection.cycleId : '1m';
                     
                     const selectedCycle = billingCycles.find(c => c.id === computationCycleId)!;
-                    
-                    const displayBasePrice = currency === 'NGN' ? plan.price : (plan as any).priceUSD;
-                    const finalAmount = displayBasePrice * selectedCycle.months * (1 - selectedCycle.discount / 100);
+                    const hasFoundingProLock = foundingMerchant && plan.planId === 'pro' && currency === 'NGN';
+                    const standardBasePrice = currency === 'NGN' ? plan.price : (plan as any).priceUSD;
+                    const displayBasePrice = hasFoundingProLock ? FOUNDING_PRO_MONTHLY_NGN : standardBasePrice;
+                    const finalAmount = Math.round(displayBasePrice * selectedCycle.months * (1 - selectedCycle.discount / 100));
                     
                     const isCurrentPlan = plan.planId === businessInstance.plan;
 
                     return (
                         <Card key={plan.name} className={`flex flex-col ${isCurrentPlan ? 'border-primary ring-1 ring-primary/20' : ''}`}>
                             <CardHeader>
-                                <div className="flex justify-between items-start">
+                                <div className="flex justify-between items-start gap-2">
                                     <CardTitle className="flex items-center gap-2">
                                         {plan.planId === 'pro' ? (
                                             <Star className="h-5 w-5 text-indigo-500 shrink-0" />
@@ -541,18 +555,42 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                         )}
                                         {plan.name}
                                     </CardTitle>
-                                    {isCurrentPlan && <Badge variant="secondary" className="font-bold">Current Plan</Badge>}
+                                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                        {hasFoundingProLock && (
+                                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 font-semibold gap-1">
+                                                <Award className="h-3 w-3" />
+                                                Founding Rate
+                                            </Badge>
+                                        )}
+                                        {isCurrentPlan && <Badge variant="secondary" className="font-bold">Current Plan</Badge>}
+                                    </div>
                                 </div>
                                 <CardDescription>
-                                    <span className="text-3xl font-bold text-foreground">
-                                        {currency === 'NGN' ? '₦' : '$'}{displayBasePrice.toLocaleString()}
-                                    </span>
-                                    <span className="text-muted-foreground ml-1">/ month</span>
-                                    {isCurrentPlan && businessInstance?.trialExpiresAt && (
-                                        <div className="mt-2 text-xs font-semibold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/20 px-2 py-1 rounded-md inline-block">
-                                            Active until: {format(safeToDate(businessInstance.trialExpiresAt) || new Date(), 'MMM dd, yyyy')}
+                                    <div className="flex items-baseline gap-2 flex-wrap">
+                                        {hasFoundingProLock && (
+                                            <span className="text-lg font-medium text-muted-foreground line-through decoration-rose-500/70">
+                                                ₦{standardBasePrice.toLocaleString()}
+                                            </span>
+                                        )}
+                                        <span className="text-3xl font-bold text-foreground">
+                                            {currency === 'NGN' ? '₦' : '$'}{displayBasePrice.toLocaleString()}
+                                        </span>
+                                        <span className="text-muted-foreground">/ month</span>
+                                    </div>
+                                    {hasFoundingProLock && (
+                                        <div className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/40 px-2.5 py-1.5 rounded-md">
+                                            Standard Pro is now <strong>₦{standardBasePrice.toLocaleString()}/mo</strong> — as a Founding Merchant, your <strong>₦{FOUNDING_PRO_MONTHLY_NGN.toLocaleString()}/mo</strong> rate is locked in.
                                         </div>
                                     )}
+                                    {isCurrentPlan && businessInstance?.trialExpiresAt && (() => {
+                                        const exp = safeToDate(businessInstance.trialExpiresAt);
+                                        if (!exp || Number.isNaN(exp.getTime()) || exp.getTime() <= 0) return null;
+                                        return (
+                                            <div className="mt-2 text-xs font-semibold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/20 px-2 py-1 rounded-md inline-block">
+                                                Active until: {format(exp, 'MMM dd, yyyy')}
+                                            </div>
+                                        );
+                                    })()}
 
                                 </CardDescription>
                             </CardHeader>
@@ -574,8 +612,9 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                         className="grid gap-2"
                                     >
                                         {billingCycles.map(cycle => {
-                                            const cyclePriceNGN = plan.price * cycle.months;
-                                            const discountedPriceNGN = cyclePriceNGN * (1 - cycle.discount / 100);
+                                            const standardDiscountedNGN = Math.round(plan.price * cycle.months * (1 - cycle.discount / 100));
+                                            const activeMonthlyNGN = hasFoundingProLock ? FOUNDING_PRO_MONTHLY_NGN : plan.price;
+                                            const discountedPriceNGN = Math.round(activeMonthlyNGN * cycle.months * (1 - cycle.discount / 100));
                                             const discountedPriceUSD = ((plan as any).priceUSD * cycle.months) * (1 - cycle.discount / 100);
 
                                             return (
@@ -593,7 +632,12 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                                             {cycle.discount > 0 && <span className="text-[10px] text-green-600 font-bold">-{cycle.discount}% OFF</span>}
                                                         </div>
                                                     </div>
-                                                    <div className="text-right">
+                                                    <div className="text-right flex items-baseline gap-1.5">
+                                                        {hasFoundingProLock && (
+                                                            <span className="text-xs text-muted-foreground line-through">
+                                                                ₦{standardDiscountedNGN.toLocaleString()}
+                                                            </span>
+                                                        )}
                                                         <span className="text-sm font-bold">
                                                             {currency === 'NGN' ? '₦' : '$'}{currency === 'NGN' ? discountedPriceNGN.toLocaleString() : discountedPriceUSD.toLocaleString()}
                                                         </span>

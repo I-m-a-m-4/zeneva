@@ -1190,13 +1190,13 @@ export default function Home() {
 
                                     <div className="mt-4">
                                         <span className="text-4xl font-bold tracking-tight">
-                                            {billingCycle === 'monthly' ? '₦10,000' : '₦100,000'}
+                                            {billingCycle === 'monthly' ? '₦13,000' : '₦132,600'}
                                         </span>
                                         <span className="text-base font-medium text-slate-500">
                                             {billingCycle === 'monthly' ? '/mo' : '/year'}
                                         </span>
                                         {billingCycle === 'yearly' && (
-                                            <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">Save ₦20,000!</div>
+                                            <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">Save ₦23,400!</div>
                                         )}
                                     </div>
                                     <ul className="mt-6 space-y-4 text-sm">

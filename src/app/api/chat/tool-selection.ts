@@ -38,6 +38,7 @@ const SALES_READ_TOOLS = [
   'forecastRevenue',
   'getGrowthRate',
   'getRecentTransactions',
+  'getRefundSummary',
   'getUnpaidInvoices',
   'queryExpenses',
   'queryPurchases',
@@ -85,6 +86,7 @@ const AUDIT_STAFF_TOOLS = [
   'getBranchPerformance',
   'getStaffPerformance',
   'getAuditTrail',
+  'getRefundSummary',
   'runLossPreventionScan',
   'getBusinessRating',
 ] as const;
@@ -102,7 +104,18 @@ const PROPOSE_INVENTORY_TOOLS = [
 
 const PROPOSE_SALE_TOOLS = [
   'findSimilarProducts',
+  'getRecentTransactions',
   'proposeSale',
+  'proposeRefund',
+  'proposeMarkInvoicePaid',
+] as const;
+
+const PROPOSE_FINANCE_TOOLS = [
+  'getRecentTransactions',
+  'getUnpaidInvoices',
+  'proposeRefund',
+  'proposeMarkInvoicePaid',
+  'proposeRecordExpense',
 ] as const;
 
 const PROPOSE_CUSTOMER_TOOLS = [
@@ -123,7 +136,7 @@ const GENERAL_EXECUTIVE_TOOLS = [
 ] as const;
 
 const WRITE_ACTION_RE =
-  /\b(add|set|update|change|adjust|raise|increase|lower|decrease|drop|discount|mark\s?up|restock|re-?stock|top\s?up|ring\s?up|record\s+a?\s*sale|log\s+a?\s*sale|sell|sold\s+\d|propose|estimate\s+cost|fill\s+cost|cost\s+price|award|deduct|give\s+\d*\s*points?|remove\s+\d*\s*points?|loyalty\s+points?|threshold|reorder\s+level|minimum\s+stock|new\s+price)\b/i;
+  /\b(add|set|update|change|adjust|raise|increase|lower|decrease|drop|discount|mark\s?up|mark\b.{0,40}\bpaid|settle|clear\s+(?:debt|invoice)|restock|re-?stock|top\s?up|ring\s?up|record\s+(?:an?\s+)?(?:sale|expense|refund)|log\s+(?:an?\s+)?(?:sale|expense|refund)|spent|paid\s+for|refund|return(?:ed)?|reimburse|credit\s*note|sell|sold\s+\d|propose|estimate\s+cost|fill\s+cost|cost\s+price|wholesale\s+price|award|deduct|give\s+\d*\s*points?|remove\s+\d*\s*points?|loyalty\s+points?|threshold|reorder\s+level|minimum\s+stock|new\s+price)\b/i;
 
 export function selectActiveTools(
   promptText: string,
@@ -144,12 +157,12 @@ export function selectActiveTools(
     for (const n of names) chosen.add(n);
   };
 
-  // 1. Sales, Profit, Expenses, Invoices & Forecasting (read)
+  // 1. Sales, Profit, Refunds, Expenses, Invoices & Forecasting (read)
   const wantsSales =
-    /\b(sale|sales|sold|revenue|profit|loss|margin|expense|expenses|invoice|invoices|receipt|receipts|unpaid|owed|owing|credit|debt|today|yesterday|week|month|quarter|year|trend|compare|peak|hour|forecast|growth|report|purchase|purchases|supplier|taking|takings|cash|card|transfer|split\s*tender|split\s*payment\w*|backdat\w*|reprint\w*|terminal|chime\w*|best\s*sell|top\s*sell|worst\s*sell|slow\s*mov|earning|earnings|income|net|gross|p&l|wholesale)\b/.test(
+    /\b(sale|sales|sold|refund|refunds|refunded|return|returns|returned|revenue|profit|loss|margin|expense|expenses|invoice|invoices|receipt|receipts|unpaid|owed|owing|credit|debt|today|yesterday|week|month|quarter|year|trend|compare|peak|hour|forecast|growth|report|purchase|purchases|supplier|taking|takings|cash|card|transfer|split\s*tender|split\s*payment\w*|backdat\w*|reprint\w*|terminal|chime\w*|best\s*sell|top\s*sell|worst\s*sell|slow\s*mov|earning|earnings|income|net|gross|p&l|wholesale)\b/.test(
       current,
     ) ||
-    /\b(revenue|profit|expense|invoice|unpaid|trend|forecast|sales|reprint|terminal|split\s*tender|wholesale)\b/.test(combined);
+    /\b(revenue|profit|refund|return|expense|invoice|unpaid|trend|forecast|sales|reprint|terminal|split\s*tender|wholesale)\b/.test(combined);
 
   if (wantsSales) {
     add(SALES_READ_TOOLS);
@@ -213,15 +226,25 @@ export function selectActiveTools(
     ) {
       add(PROPOSE_INVENTORY_TOOLS);
     }
-    if (/\b(sell|sold|sale|ring\s?up|record\s+a?\s*sale|checkout|order|receipt|paid|cash|transfer|pos)\b/.test(combined)) {
+    if (/\b(sell|sold|sale|ring\s?up|record\s+a?\s*sale|checkout|order|receipt|paid|cash|transfer|pos|wholesale|pack|carton)\b/.test(combined)) {
       add(PROPOSE_SALE_TOOLS);
+    }
+    if (/\b(refund|return|returned|reimburse|credit\s*note|expense|spent|fuel|rent|diesel|logistics|utilities|salary|salaries|invoice|mark\s+(?:as\s+)?paid|settle|paid\s+for)\b/.test(combined)) {
+      add(PROPOSE_FINANCE_TOOLS);
     }
     if (/\b(loyalty|point|points|reward|customer|vip)\b/.test(combined)) {
       add(PROPOSE_CUSTOMER_TOOLS);
     }
     // If write intent was clear (e.g. "add 20 to indomie") without an explicit domain noun,
     // include inventory write proposals + fuzzy product lookup.
-    if (!chosen.has('proposeStockAdjustment') && !chosen.has('proposeSale') && !chosen.has('proposeLoyaltyAdjustment')) {
+    if (
+      !chosen.has('proposeStockAdjustment') &&
+      !chosen.has('proposeSale') &&
+      !chosen.has('proposeRefund') &&
+      !chosen.has('proposeRecordExpense') &&
+      !chosen.has('proposeMarkInvoicePaid') &&
+      !chosen.has('proposeLoyaltyAdjustment')
+    ) {
       add(PROPOSE_INVENTORY_TOOLS);
     }
   }

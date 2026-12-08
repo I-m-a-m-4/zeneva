@@ -117,7 +117,7 @@ import { Input } from '@/components/ui/input';
 import QuickEditDialog from '@/components/inventory/quick-edit-dialog';
 import { QuickRestockModal } from '@/components/inventory/quick-restock-modal';
 import { usePOS } from '@/context/pos-context';
-import { isCoreFeatureBlocked } from '@/lib/plan';
+import { hasProFeatures, isCoreFeatureBlocked } from '@/lib/plan';
 import { useI18n } from '@/context/i18n-context';
 import { useBranch } from '@/context/branch-context';
 import { cn, safeToDate, smartSearchMatch } from '@/lib/utils';
@@ -399,7 +399,15 @@ function InventoryPageContent() {
       : 'all'
   );
 
-  const [stockFilter, setStockFilter] = React.useState('all');
+  const initialStockFilterParam = searchParams.get('stockFilter');
+  const [stockFilter, setStockFilter] = React.useState(
+    initialStockFilterParam === 'in-stock' ||
+      initialStockFilterParam === 'low-stock' ||
+      initialStockFilterParam === 'out-of-stock' ||
+      initialStockFilterParam === 'debt'
+      ? initialStockFilterParam
+      : 'all'
+  );
   const [categoryFilter, setCategoryFilter] = React.useState('all');
   const [archiveFilter, setArchiveFilter] = React.useState<'active' | 'archived' | 'all'>('active');
   const [sortBy, setSortBy] = React.useState<'name' | 'stock-desc' | 'stock-asc' | 'newest'>((searchParams.get('sortBy') as any) || DEFAULT_SORT_BY);
@@ -437,6 +445,10 @@ function InventoryPageContent() {
     const tab = searchParams.get('tab');
     if (tab === 'all' || tab === 'health' || tab === 'expiry' || tab === 'analytics' || tab === 'history') {
       setActiveTab(tab);
+    }
+    const sf = searchParams.get('stockFilter');
+    if (sf === 'all' || sf === 'in-stock' || sf === 'low-stock' || sf === 'out-of-stock' || sf === 'debt') {
+      setStockFilter(sf);
     }
   }, [searchParams]);
 
@@ -1217,7 +1229,7 @@ function InventoryPageContent() {
                 </DropdownMenuSub>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>{t('inventory.category')}</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
+                  <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
                     <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
                       <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
                       {business?.settings?.productCategories?.map((cat: string) => (
@@ -1497,7 +1509,7 @@ function InventoryPageContent() {
                     </DropdownMenuSub>
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>{t('inventory.category')}</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
+                      <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
                         <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
                           <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
                           {business?.settings?.productCategories?.map((cat: string) => (
@@ -2942,7 +2954,7 @@ function InventoryPageContent() {
         }
         onSave={handleBulkImageSave}
         freeTierLimit={10}
-        isPro={business?.plan === 'pro' || business?.plan === 'business' || business?.accessLevel === 'lifetime'}
+        isPro={hasProFeatures(business)}
       />
     </div>
 

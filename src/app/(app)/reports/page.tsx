@@ -61,6 +61,7 @@ import { resolveBaseUnitsSold, resolveReceiptLineUnitCost } from '@/lib/uom';
 import { downloadCsv } from '@/lib/csv';
 import { logExportEvent } from '@/lib/export-telemetry';
 import { hasUserPermission, isBusinessAdminOrOwner } from '@/lib/permissions';
+import { featurePlan } from '@/lib/plan';
 import { trackFeature } from '@/lib/product-telemetry';
 import { useI18n } from '@/context/i18n-context';
 import { collection, query, where, orderBy, limit, getDocs, Timestamp, startAfter } from 'firebase/firestore';
@@ -1870,7 +1871,7 @@ export default function ReportsDashboard() {
                             )}
                             <FeatureGate
                                 requiredPlan="pro"
-                                currentPlan={business?.plan}
+                                currentPlan={featurePlan(business)}
                                 hasLifetimeAccess={hasLifetimeAccess}
                                 bypass={isTodayOnlyRange}
                                 featureName={t('reports.gateVisualName')}
@@ -1947,7 +1948,7 @@ export default function ReportsDashboard() {
                                 </div>
                                 <FeatureGate
                                     requiredPlan="business"
-                                    currentPlan={business?.plan}
+                                    currentPlan={featurePlan(business)}
                                     hasLifetimeAccess={hasLifetimeAccess}
                                     featureName={t('reports.gateCustomerName')}
                                     featureDescription={t('reports.gateCustomerBody')}
@@ -1967,7 +1968,7 @@ export default function ReportsDashboard() {
                         <TabsContent value="profit-loss" className="mt-0">
                             <FeatureGate
                                 requiredPlan="business"
-                                currentPlan={business?.plan}
+                                currentPlan={featurePlan(business)}
                                 hasLifetimeAccess={hasLifetimeAccess}
                                 bypass={isTodayOnlyRange}
                                 featureName={t('reports.gateProfitLossName')}
@@ -1984,7 +1985,7 @@ export default function ReportsDashboard() {
                         <TabsContent value="daily-sales" className="mt-0">
                             <FeatureGate
                                 requiredPlan="pro"
-                                currentPlan={business?.plan}
+                                currentPlan={featurePlan(business)}
                                 hasLifetimeAccess={hasLifetimeAccess}
                                 bypass={isTodayOnlyRange}
                                 featureName={t('reports.tabDailySales')}
