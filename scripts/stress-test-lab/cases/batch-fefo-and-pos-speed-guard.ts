@@ -2,14 +2,17 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectRoot } from '../session';
+import { loadCallback } from '../source-functions';
 import type { Product } from '../../../src/types';
 import {
   addBatchToProduct,
   buildManualBatchesUpdate,
   deductBatchesFEFO,
   earliestBatchExpiryDate,
+  hasActiveBatches,
   restoreBatchesOnReturn,
 } from '../../../src/lib/batches';
+import { safeToDate } from '../../../src/lib/utils';
 import { parseExpiryDate, summarizeInventoryExpiry } from '../../../src/lib/expiry';
 import { applyQueuedProductActions } from '../../../src/lib/product-write-guards';
 import {
@@ -354,6 +357,79 @@ export async function run() {
   assert.ok(cachedImgSrc.includes('markUnreachable') && cachedImgSrc.includes('isKnownUnreachable'), 'CachedImage must skip known dead remote URLs instead of looping 404s');
   const dropdownSrc = readFileSync(join(projectRoot, 'src/components/ui/dropdown-menu.tsx'), 'utf8');
   assert.ok(dropdownSrc.includes('cursor-pointer'), 'DropdownMenu triggers/items must use cursor-pointer');
+
+  // 18. Execute the real extracted `saleTransaction` VM callback locally (without requiring emulator)
+  //     to prove all free variables (including hasActiveBatches & deductBatchesFEFO) are bound in sale-harness.ts
+  const saleHarnessSrc = readFileSync(join(projectRoot, 'scripts/stress-test-lab/sale-harness.ts'), 'utf8');
+  assert.ok(
+    saleHarnessSrc.includes('hasActiveBatches') && saleHarnessSrc.includes('deductBatchesFEFO'),
+    'sale-harness.ts must bind hasActiveBatches and deductBatchesFEFO into saleTransaction VM sandbox',
+  );
+  const vmUpdates = new Map<string, any>();
+  const mockDocs = new Map<string, any>([
+    ['products/prod-vm-fefo', {
+      stock: 60,
+      expiryDate: '2027-01-31',
+      batches: [
+        { id: 'b1', quantity: 10, expiryDate: '2027-01-31' },
+        { id: 'b2', quantity: 50, expiryDate: '2029-12-31' },
+      ],
+    }],
+  ]);
+  class MockTimestamp {
+    private ms: number;
+    constructor(ms: number) { this.ms = ms; }
+    static fromDate(d: Date) { return new MockTimestamp(d.getTime()); }
+    toMillis() { return this.ms; }
+  }
+  const vmSaleAction = {
+    id: 'q-vm-1',
+    type: 'complete-sale',
+    payload: {
+      receiptData: {
+        id: 'rec-vm-1',
+        businessId: 'biz-vm',
+        receiptNumber: 'VM-001',
+        createdAt: new Date().toISOString(),
+        createdBy: 'u-vm',
+        cashierName: 'Cashier',
+        total: 20000,
+        subtotal: 20000,
+        paymentMethod: 'Cash',
+        items: [{ productId: 'prod-vm-fefo', name: 'Artemether', quantity: 10, multiplier: 1, price: 2000 }],
+      },
+      productUpdates: [{ id: 'prod-vm-fefo', quantitySold: 10, newStock: 50 }],
+      customerUpdate: null,
+    },
+  };
+  const saleTxCb = loadCallback('saleTransaction', {
+    chunk: [vmSaleAction],
+    businessId: 'biz-vm',
+    user: { uid: 'u-vm', displayName: 'Cashier' },
+    firestore: {},
+    doc: (_db: unknown, col: string, id: string) => `${col}/${id}`,
+    increment: (n: number) => ({ __inc: n }),
+    serverTimestamp: () => ({ __ts: true }),
+    Timestamp: MockTimestamp,
+    safeToDate,
+    hasActiveBatches,
+    deductBatchesFEFO,
+  });
+  const vmTxResult = await saleTxCb({
+    get: async (ref: string) => ({
+      exists: () => mockDocs.has(ref),
+      data: () => mockDocs.get(ref),
+      id: ref.split('/')[1],
+    }),
+    set: (ref: string, data: any) => { vmUpdates.set(ref, data); },
+    update: (ref: string, data: any) => { vmUpdates.set(ref, data); },
+  });
+  assert.equal(vmTxResult.processed.length, 1, 'Extracted saleTransaction must process cleanly in VM');
+  const prodPatch = vmUpdates.get('products/prod-vm-fefo');
+  assert.ok(prodPatch, 'saleTransaction must update product document');
+  assert.equal(prodPatch.expiryDate, '2029-12-31', 'saleTransaction must advance expiryDate via FEFO once earliest batch depletes');
+  assert.equal(prodPatch.batches.length, 1, 'saleTransaction must drop depleted earliest batch');
+  assert.equal(prodPatch.batches[0].quantity, 50);
   checks++;
 
   return {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { safeToDate } from '../../src/lib/utils';
+import { deductBatchesFEFO, hasActiveBatches } from '../../src/lib/batches';
 import { resolveQueuedProductUpdate } from '../../src/lib/product-write-guards';
 import { loadCallback, productionSourceHash } from './source-functions';
 
@@ -145,7 +146,7 @@ export async function createSaleHarness(caseName: string) {
           return reference(collection, documentId);
         },
         increment: FieldValue.increment, serverTimestamp: FieldValue.serverTimestamp,
-        Timestamp, safeToDate,
+        Timestamp, safeToDate, hasActiveBatches, deductBatchesFEFO,
       });
       let attempts = 0;
       const result = await firestore.runTransaction(async transaction => {
