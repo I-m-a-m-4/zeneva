@@ -75,6 +75,8 @@ import { format, subMonths, subDays, startOfMonth, parseISO } from 'date-fns';
 import { LineChart, Line, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 import { isCoreFeatureBlocked } from '@/lib/plan';
 import { diffChangedProductFields } from '@/lib/product-write-guards';
+import { createBatchId, toExpiryIsoDate } from '@/lib/batches';
+import { ProductBatchesCard } from '@/components/inventory/product-batches-card';
 import { apiBase } from '@/lib/platform';
 import { UpgradeOverlay } from '@/components/shared/upgrade-overlay';
 import {
@@ -223,6 +225,8 @@ function EditProductContent() {
     const [stockLogs, setStockLogs] = React.useState<AuditLog[]>([]);
     const [isLogsLoading, setIsLogsLoading] = React.useState(true);
     const [quantityToAddInput, setQuantityToAddInput] = React.useState<string>('');
+    const [newBatchExpiryDate, setNewBatchExpiryDate] = React.useState<string>('');
+    const [newBatchNumber, setNewBatchNumber] = React.useState<string>('');
     const [isVisualStockDialogOpen, setIsVisualStockDialogOpen] = React.useState(false);
     const [showPackUnits, setShowPackUnits] = React.useState(false);
     
@@ -1142,6 +1146,12 @@ function EditProductContent() {
                 serialNumbers: rawSerials,
             };
 
+            // When a product tracks multiple expiry batches, `expiryDate` is automatically
+            // synchronized to the earliest active batch — never overwrite it from the top field.
+            if (Array.isArray(product.batches) && product.batches.length > 0) {
+                delete candidateValues.expiryDate;
+            }
+
             // Only send fields that ACTUALLY changed compared to `product`.
             // Sending the entire form snapshot (`price`, `stock`, etc.) causes a stale
             // or delayed offline save to silently clobber later price updates and sales
@@ -1165,14 +1175,19 @@ function EditProductContent() {
             // `inventory_transactions` + `auditLogs` rows atomically using Firestore's live stock.
             if (submittedStock !== product.stock) {
                 const adjustment = submittedStock - (product.stock || 0);
+                const cleanBatchExpiry = adjustment > 0 ? toExpiryIsoDate(newBatchExpiryDate) : undefined;
+                const cleanBatchLot = adjustment > 0 && newBatchNumber.trim() ? newBatchNumber.trim() : undefined;
                 addToQueue({
                     type: 'adjust-stock',
                     payload: {
                         productId: product.id,
                         productName: values.name || product.name,
                         delta: adjustment,
+                        ...(cleanBatchExpiry ? { batchExpiryDate: cleanBatchExpiry } : {}),
+                        ...(cleanBatchLot ? { batchNumber: cleanBatchLot } : {}),
+                        ...(cleanBatchExpiry || cleanBatchLot ? { batchId: createBatchId(cleanBatchLot || cleanBatchExpiry) } : {}),
                     }
-                }, `Full Edit Page stock adjustment for ${values.name || product.name} (${adjustment > 0 ? '+' : ''}${adjustment})`);
+                }, `Full Edit Page stock adjustment for ${values.name || product.name} (${adjustment > 0 ? '+' : ''}${adjustment})${cleanBatchExpiry ? ` [Exp ${cleanBatchExpiry}]` : ''}`);
             }
 
             // 4. Log price and cost movements as a before/after pair.
@@ -1835,14 +1850,21 @@ function EditProductContent() {
                                         <FormField
                                             control={form.control}
                                             name="expiryDate"
-                                            render={({ field }) => (
+                                            render={({ field }) => {
+                                                const hasMultiBatches = Array.isArray(product?.batches) && product.batches.length > 0;
+                                                return (
                                                 <FormItem className="flex flex-col pt-2">
-                                                    <FormLabel>{t('inventory.expiryDate')}</FormLabel>
+                                                    <FormLabel>
+                                                        {hasMultiBatches ? 'Earliest Batch Expiry' : t('inventory.expiryDate')}
+                                                    </FormLabel>
                                                     <FormControl>
                                                         <Input
                                                             type="date"
-                                                            disabled={!canManageProduct}
+                                                            disabled={!canManageProduct || hasMultiBatches}
                                                             value={(() => {
+                                                                if (hasMultiBatches) {
+                                                                    return toExpiryIsoDate(product?.expiryDate) || '';
+                                                                }
                                                                 if (!field.value) return '';
                                                                 try {
                                                                     const raw = field.value;
@@ -1858,9 +1880,15 @@ function EditProductContent() {
                                                             }}
                                                         />
                                                     </FormControl>
+                                                    {hasMultiBatches && (
+                                                        <FormDescription className="text-[11px]">
+                                                            Auto-synced to earliest active batch below.
+                                                        </FormDescription>
+                                                    )}
                                                     <FormMessage />
                                                 </FormItem>
-                                            )}
+                                                );
+                                            }}
                                         />
                                     )}
                                     {categoryType === 'product' && (
@@ -1979,6 +2007,41 @@ function EditProductContent() {
                                                                 "Enter initial stock quantity."
                                                             )}
                                                         </FormDescription>
+                                                        {product && addedAmount > 0 && canManageProduct && (
+                                                            <div className="mt-3 pt-3 border-t border-border/50 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                                <div className="space-y-1">
+                                                                    <Label htmlFor="restock-new-batch-expiry" className="text-xs font-medium">
+                                                                        Expiry Date for New +{addedAmount} Units <span className="text-muted-foreground font-normal">(Optional)</span>
+                                                                    </Label>
+                                                                    <Input
+                                                                        id="restock-new-batch-expiry"
+                                                                        type="date"
+                                                                        value={newBatchExpiryDate}
+                                                                        onChange={(e) => setNewBatchExpiryDate(e.target.value)}
+                                                                        disabled={!canManageProduct}
+                                                                        className="h-9 text-xs"
+                                                                    />
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    <Label htmlFor="restock-new-batch-lot" className="text-xs font-medium">
+                                                                        Batch / Lot # <span className="text-muted-foreground font-normal">(Optional)</span>
+                                                                    </Label>
+                                                                    <Input
+                                                                        id="restock-new-batch-lot"
+                                                                        placeholder="e.g. LOT-2026-B"
+                                                                        value={newBatchNumber}
+                                                                        onChange={(e) => setNewBatchNumber(e.target.value)}
+                                                                        disabled={!canManageProduct}
+                                                                        className="h-9 text-xs"
+                                                                    />
+                                                                </div>
+                                                                {newBatchExpiryDate && currentStock > 0 && toExpiryIsoDate(product.expiryDate) && toExpiryIsoDate(product.expiryDate) !== newBatchExpiryDate && (
+                                                                    <p className="sm:col-span-2 text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-md px-2.5 py-1.5">
+                                                                        Your existing <strong>{currentStock}</strong> units (exp {toExpiryIsoDate(product.expiryDate)}) stay tracked separately from this new +{addedAmount} batch (exp {newBatchExpiryDate}). POS deducts earliest expiry first (FEFO).
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                         <FormMessage />
                                                     </FormItem>
                                                 )
@@ -2086,6 +2149,14 @@ function EditProductContent() {
                                 </div>
                             </CardContent>
                         </Card>
+
+                        {categoryType === 'product' && product && (
+                            <ProductBatchesCard
+                                product={localProduct || product}
+                                canManageProduct={canManageProduct}
+                                isReadOnly={isReadOnly}
+                            />
+                        )}
 
                         {categoryType === 'product' && (industryConfig.hasSerialNumbers || form.watch('isSerializable') || product.isSerializable) && (
                             <Card className="border-blue-500/20 bg-blue-50/5 dark:bg-blue-950/10">

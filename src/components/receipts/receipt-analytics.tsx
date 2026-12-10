@@ -34,10 +34,16 @@ import { Button } from '@/components/ui/button';
 import { cn, safeToDate } from '@/lib/utils';
 import { useI18n } from '@/context/i18n-context';
 import { receiptNetTotal, receiptRefundedAmount } from '@/lib/refunds';
+import {
+  hasReceiptBalanceDue,
+  receiptAmountPaid,
+  receiptBalanceDue,
+  receiptNetCollected,
+} from '@/lib/payments';
 import type { Customer, Receipt, UserProfile } from '@/types';
 
 export type ReceiptPaymentFilter = 'all' | 'Cash' | 'Bank Transfer' | 'Card' | 'Split';
-export type ReceiptSpecialFilter = 'all' | 'discounted' | 'flagged' | 'wholesale' | 'refunded';
+export type ReceiptSpecialFilter = 'all' | 'discounted' | 'flagged' | 'wholesale' | 'refunded' | 'partial';
 
 export interface SplitPaymentLeg {
   method: string;
@@ -126,16 +132,23 @@ export function buildReceiptWhatsAppUrl(input: {
     (receipt.items?.length || 0) > 6 ? `\n• +${(receipt.items?.length || 0) - 6} more item(s)` : '';
 
   const publicUrl = `https://zeneva.space/receipts/details?id=${receipt.id}`;
+  const hasDue = hasReceiptBalanceDue(receipt);
+  const paidAmt = receiptAmountPaid(receipt);
+  const dueAmt = receiptBalanceDue(receipt);
+  const fmtMoney = (v: number) =>
+    `${currencySymbol}${v.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   const lines = [
     `*Receipt #${rNumber}* — ${businessName || 'Zeneva Store'}`,
     dateStr ? `Date: ${dateStr}` : '',
     '',
     itemsPreview + moreLine,
     '',
-    `*Total Paid: ${currencySymbol}${(Number(receipt.total) || 0).toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}* (${formatPaymentMethodLabel(receipt)})`,
+    hasDue
+      ? `*Total: ${fmtMoney(Number(receipt.total) || 0)}*\n*Amount Paid: ${fmtMoney(paidAmt)}* (${formatPaymentMethodLabel(receipt)})\n*Balance Due: ${fmtMoney(dueAmt)}*`
+      : `*Total Paid: ${fmtMoney(Number(receipt.total) || 0)}* (${formatPaymentMethodLabel(receipt)})`,
     `View digital receipt: ${publicUrl}`,
   ].filter((l) => l !== '');
 
@@ -182,28 +195,50 @@ export function computeChannelTotals(receipts: Receipt[]): ChannelTotals {
   };
 
   for (const r of receipts) {
+    const collected = receiptNetCollected(r);
+    if (Array.isArray(r.payments) && r.payments.length > 0) {
+      const rawPaid = receiptAmountPaid(r);
+      const scale = rawPaid > 0 ? collected / rawPaid : 0;
+      const seenMethods = new Set<string>();
+      for (const leg of r.payments) {
+        const amt = Math.max(0, Number(leg?.amount) || 0) * scale;
+        if (amt <= 0) continue;
+        creditLeg(String(leg.method || 'Cash'), amt);
+        seenMethods.add(String(leg.method || 'Cash').toLowerCase());
+      }
+      if (r.paymentMethod === 'Split' || seenMethods.size > 1) {
+        out.splitCount += 1;
+      } else if (seenMethods.has('cash')) {
+        out.cashCount += 1;
+      } else if (seenMethods.has('bank transfer')) {
+        out.transferCount += 1;
+      } else if (seenMethods.has('card')) {
+        out.cardCount += 1;
+      }
+      continue;
+    }
+
     const gross = Number(r.total) || 0;
-    const total = receiptNetTotal(r);
-    const scale = gross > 0 ? total / gross : 0;
+    const scale = gross > 0 ? collected / gross : 0;
     if (r.paymentMethod === 'Split') {
       out.splitCount += 1;
       const splits = normalizeSplitPayments(r);
       if (splits.length > 0) {
         splits.forEach((s) => creditLeg(s.method, s.amount * scale));
       } else {
-        out.other += total;
+        out.other += collected;
       }
     } else if (r.paymentMethod === 'Cash') {
-      out.cash += total;
+      out.cash += collected;
       out.cashCount += 1;
     } else if (r.paymentMethod === 'Bank Transfer') {
-      out.transfer += total;
+      out.transfer += collected;
       out.transferCount += 1;
     } else if (r.paymentMethod === 'Card') {
-      out.card += total;
+      out.card += collected;
       out.cardCount += 1;
     } else {
-      out.other += total;
+      out.other += collected;
     }
   }
 

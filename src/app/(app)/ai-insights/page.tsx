@@ -35,6 +35,7 @@ import {
   validateProposal,
   buildSaleFromProposal,
   buildRefundFromProposal,
+  buildPaymentFromProposal,
   buildExpenseFromProposal,
 } from '@/components/ai-insights/proposal-guard';
 import { trackFeature } from '@/lib/product-telemetry';
@@ -831,6 +832,22 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
         const qId = addToQueue(
           { type: 'refund-receipt', payload: built.payload },
           `Zen AI: refund on #${built.receiptNumber}`,
+        );
+        if (!qId) return;
+      } else if (action.action === 'RECORD_PAYMENT') {
+        const built = buildPaymentFromProposal(action, {
+          receipts,
+          businessId,
+          userId: user?.uid,
+          userName: currentUserProfile?.name || user?.displayName || user?.email || 'Staff',
+        });
+        if (!built.ok) {
+          toast({ title: 'Payment not recorded', description: built.reason, variant: 'destructive' });
+          return;
+        }
+        const qId = addToQueue(
+          { type: 'record-payment', payload: built.payload },
+          `Zen AI: payment on #${built.receiptNumber}`,
         );
         if (!qId) return;
       } else if (action.action === 'MARK_INVOICE_PAID') {

@@ -12,7 +12,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useBusiness } from '@/context/pos-context';
 import { useUser, useFirestore } from '@/firebase';
 import { collection, doc, writeBatch, serverTimestamp, DocumentReference, DocumentSnapshot } from 'firebase/firestore';
-import { Loader2 } from 'lucide-react';
+import { CheckCircle2, FileText, Loader2, PlusCircle, Printer } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid'; // To generate a unique receipt number
 import { sendReceiptEmail } from '@/lib/email';
 import { Switch } from '@/components/ui/switch';
@@ -25,6 +25,8 @@ import { trackFeature } from '@/lib/product-telemetry';
 import { formatNumber, formatDateTime } from '@/lib/i18n/format';
 import { qualifyReferralOnSale } from '@/actions/referral';
 import { getSynchronizedNow } from '@/lib/server-time';
+import { buildInitialPosPaymentState, computeCustomerAccountSummary } from '@/lib/payments';
+import type { Receipt } from '@/types';
 import {
     formatCartItemDisplayName,
     getProductCartBaseUnits,
@@ -37,13 +39,14 @@ import {
 function ReviewPageContent() {
     const router = useRouter();
     const { toast } = useToast();
-    const { cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, currencySymbol, resetPOS, products, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
+    const { cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, isPartialPaymentsEnabled, isPartialPayment, partialPaymentAmount, currencySymbol, resetPOS, products, receipts, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
     const firestore = useFirestore();
     const business = useBusiness();
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
     const { user } = useUser();
     const { t, locale } = useI18n();
     const [isCompleting, setIsCompleting] = React.useState(false);
+    const [completedReceipt, setCompletedReceipt] = React.useState<Receipt | null>(null);
     const [shouldSendEmail, setShouldSendEmail] = React.useState(false);
     const searchParams = useSearchParams();
     const isAutoPrompted = searchParams.get('auto') === 'true';
@@ -86,8 +89,26 @@ function ReviewPageContent() {
         return isNaN(parsed.getTime()) ? null : parsed;
     }, [backdate, backdateTime]);
 
+    const effectivePartialPayment =
+        isPartialPaymentsEnabled &&
+        isPartialPayment &&
+        partialPaymentAmount > 0 &&
+        partialPaymentAmount < total - 0.01;
+
     // Create a temporary receipt object for display before saving
-    const displayReceipt = React.useMemo(() => ({
+    const displayReceipt = React.useMemo(() => {
+        const previewPaymentState = effectivePartialPayment
+            ? buildInitialPosPaymentState({
+                total,
+                amountPaid: partialPaymentAmount,
+                paymentMethod: paymentMethod as Receipt['paymentMethod'],
+                splitPayments,
+                paymentIdPrefix: 'preview_pay',
+                actor: { id: user?.uid, name: currentUserProfile?.name || user?.displayName || 'Staff' },
+                now: backdatedAt || getSynchronizedNow(),
+            })
+            : null;
+        return {
         id: 'temp-id',
         businessId: business?.id || 'temp-biz-id',
         receiptNumber: stableReceiptNumber,
@@ -117,9 +138,30 @@ function ReviewPageContent() {
         priceTier: pricingTier || 'retail',
         paymentMethod: paymentMethod as 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split',
         splitPayments: paymentMethod === 'Split' ? splitPayments : undefined,
-        status: (paymentMethod === 'Invoice' ? 'unpaid' : 'paid') as 'pending' | 'unpaid' | 'paid',
+        status: (previewPaymentState
+            ? previewPaymentState.status
+            : (paymentMethod === 'Invoice' ? 'unpaid' : 'paid')) as Receipt['status'],
+        ...(previewPaymentState
+            ? {
+                amountPaid: previewPaymentState.amountPaid,
+                balanceDue: previewPaymentState.balanceDue,
+                payments: previewPaymentState.payments,
+                lastPaymentAt: previewPaymentState.lastPaymentAt,
+            }
+            : {}),
         createdAt: backdatedAt || getSynchronizedNow(), // Synchronized server-clock time
-    }), [stableReceiptNumber, business?.id, cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments, backdatedAt]);
+        };
+    }, [stableReceiptNumber, business?.id, cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments, backdatedAt, effectivePartialPayment, partialPaymentAmount, user?.uid, user?.displayName, currentUserProfile?.name]);
+
+    const activeAccountSummary = React.useMemo(
+        () =>
+            computeCustomerAccountSummary({
+                customerId: completedReceipt?.customer?.id || selectedCustomer?.id,
+                receipts,
+                currentReceipt: completedReceipt || (displayReceipt as any),
+            }),
+        [completedReceipt, selectedCustomer?.id, receipts, displayReceipt],
+    );
 
     const isAutoPromptedRef = React.useRef(false);
     const [showUpgradeOverlay, setShowUpgradeOverlay] = React.useState(false);
@@ -293,7 +335,26 @@ function ReviewPageContent() {
         const secureTax = secureSubtotal * (business.settings?.defaultTaxRate || 0) / 100;
         const secureTotal = secureSubtotal + secureTax - discount;
         const profit = secureTotal - secureTotalCost;
-        const status = paymentMethod === 'Invoice' ? 'unpaid' : 'paid';
+        const saleDate = backdatedAt || getSynchronizedNow();
+        const usePartialCheckout =
+            isPartialPaymentsEnabled &&
+            isPartialPayment &&
+            partialPaymentAmount > 0 &&
+            partialPaymentAmount < secureTotal - 0.01;
+        const partialState = usePartialCheckout
+            ? buildInitialPosPaymentState({
+                total: secureTotal,
+                amountPaid: partialPaymentAmount,
+                paymentMethod: paymentMethod as Receipt['paymentMethod'],
+                splitPayments,
+                paymentIdPrefix: `pay_init_${newReceiptId.slice(0, 8)}`,
+                actor: { id: activeProfile?.id || user.uid, name: activeProfile?.name || user.displayName || 'Staff' },
+                now: saleDate,
+            })
+            : null;
+        const status: Receipt['status'] = partialState
+            ? partialState.status
+            : (paymentMethod === 'Invoice' ? 'unpaid' : 'paid');
 
         const wasScanned = cart.some(c => c.addedViaBarcode);
         const receiptMethod = autoPrint ? 'printed' : (shouldSendEmail ? 'digital' : 'none');
@@ -333,7 +394,20 @@ function ReviewPageContent() {
             paymentMethod,
             ...(paymentMethod === 'Split' && splitPayments.length > 0 ? { splitPayments } : {}),
             status,
-            createdAt: backdatedAt || getSynchronizedNow(),
+            ...(partialState
+                ? {
+                    amountPaid: partialState.amountPaid,
+                    balanceDue: partialState.balanceDue,
+                    payments: partialState.payments,
+                    lastPaymentAt: partialState.lastPaymentAt,
+                }
+                : paymentMethod === 'Invoice'
+                    ? { amountPaid: 0, balanceDue: Math.round(Math.max(0, secureTotal) * 100) / 100 }
+                    : {}),
+            ...(activeAccountSummary.previousBalance > 0
+                ? { previousCustomerBalance: activeAccountSummary.previousBalance }
+                : {}),
+            createdAt: saleDate,
             isBackdated: !!backdatedAt,
             createdBy: user.uid,
             cashierName: activeProfile?.name || user.displayName || 'Staff',
@@ -509,41 +583,36 @@ function ReviewPageContent() {
         }
 
         // 5. Cleanup & Navigation
+        // Freeze the finalized receipt in local state so printing NEVER races against
+        // a premature route change or resetPOS() wiping the receipt mid-dialog.
+        setCompletedReceipt(receiptData as unknown as Receipt);
+
         if (autoPrint && !hasPrintedRef.current) {
             hasPrintedRef.current = true;
-            setTimeout(() => {
-                const handleAfterPrint = () => {
-                    window.removeEventListener('afterprint', handleAfterPrint);
-                    router.push('/sales/pos/select-products');
-                    resetPOS();
-                };
-                window.addEventListener('afterprint', handleAfterPrint);
+            const handleAfterPrint = () => {
+                window.removeEventListener('afterprint', handleAfterPrint);
+                resetPOS();
+                router.push('/sales/pos/select-products');
+            };
+            window.addEventListener('afterprint', handleAfterPrint);
 
-                try {
-                    if (typeof window !== 'undefined' && window.print) {
-                        window.print();
-                    } else {
-                        handleAfterPrint();
-                    }
-                } catch (printError) {
-                    console.warn("Printing failed or unsupported on this device:", printError);
-                    handleAfterPrint();
-                }
-
-                // Fallback for browsers (especially mobile and standalone PWAs) that don't reliably fire afterprint
-                const isMobile = typeof window !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+            requestAnimationFrame(() => {
                 setTimeout(() => {
-                    window.removeEventListener('afterprint', handleAfterPrint);
-                    // Check if we haven't already navigated (resetPOS clears cart)
-                    if (cart.length > 0) {
-                        router.push('/sales/pos/select-products');
-                        resetPOS();
+                    try {
+                        if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                            window.print();
+                        } else {
+                            handleAfterPrint();
+                        }
+                    } catch (printError) {
+                        console.warn("Printing failed or unsupported on this device:", printError);
+                        window.removeEventListener('afterprint', handleAfterPrint);
                     }
-                }, isMobile ? 1500 : 3000); // 1.5s on mobile, 3s on desktop fallback instead of 60s
-            }, 500);
+                }, 180);
+            });
         } else if (!autoPrint) {
-            router.push('/sales/pos/select-products');
             resetPOS();
+            router.push('/sales/pos/select-products');
         }
 
         toast({
@@ -580,7 +649,7 @@ function ReviewPageContent() {
             toast({ variant: 'destructive', title: t('errors.genericTitle'), description: t('pos.completeSaleFailed') });
         }
 
-    }, [business, user, cart, pricingTier, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
+    }, [business, user, cart, pricingTier, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, isPartialPaymentsEnabled, isPartialPayment, partialPaymentAmount, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
 
     // **Auto-Submit Logic**
     // We only want to trigger this ONCE when auto-prompted
@@ -601,7 +670,7 @@ function ReviewPageContent() {
         );
     }
 
-    if (cart.length === 0 && !isCompleting) {
+    if (cart.length === 0 && !isCompleting && !completedReceipt) {
         return (
             <div className="text-center">
                 <p>{t('pos.cartEmpty')}</p>
@@ -612,18 +681,119 @@ function ReviewPageContent() {
         )
     }
 
+    const activeReceipt = completedReceipt || (displayReceipt as any);
+
     return (
         <div className="grid md:grid-cols-3 gap-8">
             <div className="md:col-span-2">
-                <h2 className="text-2xl font-bold mb-4 font-headline no-print">{t('pos.reviewYourSale')}</h2>
-                <ReceiptDetails ref={receiptContentRef} receipt={displayReceipt as any} business={business} currencySymbol={currencySymbol} amountReceived={amountReceived} showAdminDetails={isAdmin} />
+                <h2 className="text-2xl font-bold mb-4 font-headline no-print">
+                    {completedReceipt ? t('pos.saleRecorded') : t('pos.reviewYourSale')}
+                </h2>
+                <ReceiptDetails
+                    ref={receiptContentRef}
+                    receipt={activeReceipt}
+                    business={business}
+                    currencySymbol={currencySymbol}
+                    isInvoice={activeReceipt.paymentMethod === 'Invoice'}
+                    previousBalance={activeAccountSummary.previousBalance}
+                    amountReceived={amountReceived}
+                    showAdminDetails={isAdmin}
+                />
             </div>
             <div className="no-print">
+                {completedReceipt ? (
+                    <div className="p-5 rounded-lg bg-card border space-y-4">
+                        <div className="flex items-center gap-2.5 text-emerald-600">
+                            <CheckCircle2 className="h-6 w-6 shrink-0" />
+                            <div>
+                                <h3 className="text-lg font-bold text-foreground">{t('pos.saleRecorded')}</h3>
+                                <p className="text-xs text-muted-foreground font-mono">#{completedReceipt.receiptNumber}</p>
+                            </div>
+                        </div>
+                        {activeAccountSummary.previousBalance > 0 && (
+                            <div className="rounded-lg border border-orange-500/30 bg-orange-500/[0.06] p-3 text-xs space-y-1">
+                                <p className="font-semibold text-orange-800 dark:text-orange-300">
+                                    Customer Account Balance (B/F)
+                                </p>
+                                <div className="flex justify-between text-muted-foreground">
+                                    <span>Previous Unpaid Debt</span>
+                                    <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.previousBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                </div>
+                                <div className="flex justify-between text-muted-foreground">
+                                    <span>This Sale Unpaid</span>
+                                    <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.currentBalanceDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                </div>
+                                <div className="flex justify-between font-bold text-destructive border-t border-orange-500/20 pt-1">
+                                    <span>Total Balance Owed</span>
+                                    <span className="font-mono">{currencySymbol}{activeAccountSummary.totalAccountBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                </div>
+                            </div>
+                        )}
+                        <p className="text-sm text-muted-foreground">
+                            Your sale has been saved. Use the buttons below to print another copy or start the next sale.
+                        </p>
+                        <div className="flex flex-col gap-2 pt-1">
+                            <Button
+                                size="lg"
+                                variant="outline"
+                                className="w-full h-11"
+                                onClick={() => {
+                                    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                                        window.print();
+                                    }
+                                }}
+                            >
+                                <Printer className="me-2 h-4 w-4" /> {completedReceipt.paymentMethod === 'Invoice' ? 'Print Invoice' : 'Print Receipt'}
+                            </Button>
+                            {completedReceipt.paymentMethod !== 'Invoice' && activeAccountSummary.previousBalance > 0 && (
+                                <Button
+                                    size="lg"
+                                    variant="outline"
+                                    className="w-full h-10 text-xs border-orange-500/40 text-orange-700 dark:text-orange-300 hover:bg-orange-500/10"
+                                    asChild
+                                >
+                                    <Link href={`/invoice/details?id=${completedReceipt.id}`}>
+                                        <FileText className="me-2 h-4 w-4" /> View / Print Invoice (with Old Balance)
+                                    </Link>
+                                </Button>
+                            )}
+                            <Button
+                                size="lg"
+                                className="w-full h-12 text-base"
+                                onClick={() => {
+                                    resetPOS();
+                                    router.push('/sales/pos/select-products');
+                                }}
+                            >
+                                <PlusCircle className="me-2 h-4 w-4" /> {t('pos.startNewSale')}
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
                 <div className="p-4 rounded-lg bg-card border space-y-4">
                     <h3 className="text-lg font-semibold">{t('pos.readyToComplete')}</h3>
                     <p className="text-sm text-muted-foreground">
                         {t('pos.readyToCompleteBody')}
                     </p>
+                    {activeAccountSummary.previousBalance > 0 && (
+                        <div className="rounded-lg border border-orange-500/30 bg-orange-500/[0.06] p-3 text-xs space-y-1">
+                            <p className="font-semibold text-orange-800 dark:text-orange-300">
+                                {selectedCustomer?.name || 'Customer'} has existing debt
+                            </p>
+                            <div className="flex justify-between text-muted-foreground">
+                                <span>Previous Unpaid Debt</span>
+                                <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.previousBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                            <div className="flex justify-between text-muted-foreground">
+                                <span>This Sale Unpaid</span>
+                                <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.currentBalanceDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                            <div className="flex justify-between font-bold text-destructive border-t border-orange-500/20 pt-1">
+                                <span>Total Balance After Sale</span>
+                                <span className="font-mono">{currencySymbol}{activeAccountSummary.totalAccountBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                        </div>
+                    )}
 
                     {isAdmin && (
                         <>
@@ -721,6 +891,7 @@ function ReviewPageContent() {
                         </Button>
                     </div>
                 </div>
+                )}
             </div>
 
             <UpgradeOverlay open={showUpgradeOverlay} onOpenChange={setShowUpgradeOverlay} />

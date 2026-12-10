@@ -194,7 +194,7 @@ export default function FeatureGate({
                 <Link href="/billing">Get {requiredPlan === 'business' ? 'Business' : 'Pro'}</Link>
             </Button>
             <div className="text-[11px] text-muted-foreground font-medium">
-                Starting at <span className="font-semibold text-foreground">{currency === 'NGN' ? (requiredPlan === 'business' ? '₦30,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo</span>.
+                Starting at <span className="font-semibold text-foreground">{currency === 'NGN' ? (requiredPlan === 'business' ? '₦33,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo</span>.
             </div>
         </div>
     </div>
@@ -218,7 +218,7 @@ export default function FeatureGate({
                 <Link href="/billing">Upgrade</Link>
             </Button>
             <div className="text-[10px] text-muted-foreground">
-                {currency === 'NGN' ? (requiredPlan === 'business' ? '₦30,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo
+                {currency === 'NGN' ? (requiredPlan === 'business' ? '₦33,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo
             </div>
         </div>
     </div>
@@ -314,7 +314,7 @@ export function FeatureGateUpgradeCard({
                 <Link href="/billing">Get {requiredPlan === 'business' ? 'Business' : 'Pro'} Plan</Link>
             </Button>
             <div className="text-xs text-muted-foreground font-semibold">
-                Starting at <span className="font-extrabold text-foreground">{currency === 'NGN' ? (requiredPlan === 'business' ? '₦30,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo</span>.
+                Starting at <span className="font-extrabold text-foreground">{currency === 'NGN' ? (requiredPlan === 'business' ? '₦33,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo</span>.
             </div>
         </div>
     </div>

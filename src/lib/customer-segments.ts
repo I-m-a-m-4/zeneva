@@ -34,6 +34,7 @@
  */
 
 import { safeToDate } from '@/lib/utils';
+import { receiptBalanceDue } from '@/lib/payments';
 import type { Customer, Receipt } from '@/types';
 
 /** Matches the rating's window so the two features cannot disagree. */
@@ -213,11 +214,9 @@ export function computeCustomerSegments(input: {
       if (!entry.first || at < entry.first) entry.first = at;
       if (!entry.last || at > entry.last) entry.last = at;
     }
-    const status = r.status ?? 'paid';
-    const isUnpaid = r.paymentMethod === 'Invoice' && status === 'unpaid';
-    const isPending = r.paymentMethod === 'Invoice' && status === 'pending';
-    if (isUnpaid || isPending) {
-      entry.outstanding += Number(r.total) || 0;
+    const due = receiptBalanceDue(r);
+    if (due > 0) {
+      entry.outstanding += due;
     }
   }
 

@@ -2,6 +2,7 @@
 'use client';
 
 import * as React from 'react';
+import dynamic from 'next/dynamic';
 import { hasUserPermission } from '@/lib/permissions';
 import Link from "next/link";
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -41,13 +42,17 @@ import {
   Archive,
   ArchiveRestore,
   QrCode,
-  CalendarClock
+  CalendarClock,
+  X
 } from "lucide-react";
-import { ReorderInvoiceModal } from '@/components/inventory/reorder-invoice-modal';
 import { formatStockBreakdown } from '@/lib/uom';
 import { ExpiryTrackerTab } from '@/components/inventory/expiry-tracker-tab';
 import { daysUntilExpiry, parseExpiryDate, summarizeInventoryExpiry } from '@/lib/expiry';
-import InventoryDepletionCard from '@/components/reports/inventory-depletion-card';
+import { useIncrementalList } from '@/hooks/use-incremental-list';
+import { IncrementalListSentinel } from '@/components/shared/incremental-list-sentinel';
+
+const ReorderInvoiceModal = dynamic(() => import('@/components/inventory/reorder-invoice-modal').then(m => m.ReorderInvoiceModal), { ssr: false });
+const InventoryDepletionCard = dynamic(() => import('@/components/reports/inventory-depletion-card'), { ssr: false });
 import {
   ResponsiveContainer,
   BarChart,
@@ -106,9 +111,9 @@ import { useFirestore } from '@/firebase';
 import { collection, doc, writeBatch, serverTimestamp, query, where, orderBy, limit, startAfter, onSnapshot, count, getAggregateFromServer, getDocs, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import type { Product, UserProfile } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
-import SmartImportDialog from '@/components/inventory/smart-import/smart-import-dialog';
-import { ProductStockHistoryChart } from '@/components/inventory/product-stock-history-chart';
-import CostPriceDialog from '@/components/inventory/cost-price-dialog';
+const SmartImportDialog = dynamic(() => import('@/components/inventory/smart-import/smart-import-dialog'), { ssr: false });
+const ProductStockHistoryChart = dynamic(() => import('@/components/inventory/product-stock-history-chart').then(m => m.ProductStockHistoryChart), { ssr: false });
+const CostPriceDialog = dynamic(() => import('@/components/inventory/cost-price-dialog'), { ssr: false });
 import { Checkbox } from '@/components/ui/checkbox';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
@@ -120,21 +125,28 @@ import { usePOS } from '@/context/pos-context';
 import { hasProFeatures, isCoreFeatureBlocked } from '@/lib/plan';
 import { useI18n } from '@/context/i18n-context';
 import { useBranch } from '@/context/branch-context';
-import { cn, safeToDate, smartSearchMatch } from '@/lib/utils';
+import { cn, safeToDate } from '@/lib/utils';
+import { buildProductSearchIndex, matchesIndexedProduct, prepareSearchQuery } from '@/lib/product-search';
+import {
+  extractAvailableCategories,
+  extractAvailableUnits,
+  productMatchesUnitFilter,
+  UNSET_UNIT_FILTER,
+} from '@/lib/inventory-filters';
 import { apiBase } from '@/lib/platform';
 import { trackFeature } from '@/lib/product-telemetry';
 import { logExportEvent } from '@/lib/export-telemetry';
-import GlobalStockHistory from '@/components/inventory/global-stock-history';
+const GlobalStockHistory = dynamic(() => import('@/components/inventory/global-stock-history'), { ssr: false });
 import Papa from 'papaparse';
 import { logAuditEvent } from '@/lib/audit';
-import BulkEditDialog from '@/components/inventory/bulk-edit-dialog';
-import { BulkImageEditor } from '@/components/inventory/bulk-image-editor';
-import BarcodeDialog from '@/components/inventory/barcode-dialog';
-import { BarcodeScanner } from '@/components/inventory/barcode-scanner';
-import { VisualProductScanner } from '@/components/pos/visual-product-scanner';
+const BulkEditDialog = dynamic(() => import('@/components/inventory/bulk-edit-dialog'), { ssr: false });
+const BulkImageEditor = dynamic(() => import('@/components/inventory/bulk-image-editor').then(m => m.BulkImageEditor), { ssr: false });
+const BarcodeDialog = dynamic(() => import('@/components/inventory/barcode-dialog'), { ssr: false });
+const BarcodeScanner = dynamic(() => import('@/components/inventory/barcode-scanner').then(m => m.BarcodeScanner), { ssr: false });
+const VisualProductScanner = dynamic(() => import('@/components/pos/visual-product-scanner').then(m => m.VisualProductScanner), { ssr: false });
 import { ImageDialog } from "@/components/shared/image-dialog";
 import { CatalogUnavailable } from "@/components/shared/catalog-unavailable";
-import { DeletedProductsDialog } from '@/components/inventory/deleted-products-dialog';
+const DeletedProductsDialog = dynamic(() => import('@/components/inventory/deleted-products-dialog').then(m => m.DeletedProductsDialog), { ssr: false });
 import { InventoryBodySkeleton } from './skeleton';
 
 
@@ -333,6 +345,8 @@ function InventoryPageContent() {
   const [bulkEditInitialMode, setBulkEditInitialMode] = React.useState<'grid' | 'ai'>('grid');
   const [bulkEditInitialInstruction, setBulkEditInitialInstruction] = React.useState<string>('');
   const [searchTerm, setSearchTerm] = React.useState('');
+  const deferredSearchTerm = React.useDeferredValue(searchTerm);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [quickEditProduct, setQuickEditProduct] = React.useState<Product | null>(null);
   const [quickRestockProduct, setQuickRestockProduct] = React.useState<Product | null>(null);
   const [barcodeProduct, setBarcodeProduct] = React.useState<Product | null>(null);
@@ -356,18 +370,39 @@ function InventoryPageContent() {
     );
   };
 
+  // Pre-indexed O(1) lookup maps so rendering 60+ rows never runs O(N^2) scans over the full catalog.
+  const productById = React.useMemo(() => {
+    const map = new Map<string, Product>();
+    (products || []).forEach((p) => {
+      if (p?.id) map.set(p.id, p);
+    });
+    return map;
+  }, [products]);
+
+  const variantsByParentId = React.useMemo(() => {
+    const map = new Map<string, Product[]>();
+    (products || []).forEach((p) => {
+      if (p?.parentId) {
+        const list = map.get(p.parentId);
+        if (list) list.push(p);
+        else map.set(p.parentId, [p]);
+      }
+    });
+    return map;
+  }, [products]);
+
   const getVariantInfo = React.useCallback((parent: Product) => {
-    const isParent = parent.type === 'variant' || (products || []).some(p => p.parentId === parent.id);
+    const variants = variantsByParentId.get(parent.id) || [];
+    const isParent = parent.type === 'variant' || variants.length > 0;
     if (!isParent) {
       return {
         isVariantParent: false,
         totalStock: parent.stock || 0,
         priceDisplay: `${currencySymbol}${parent.price?.toLocaleString() || 0}`,
-        variants: []
+        variants: [] as Product[]
       };
     }
 
-    const variants = (products || []).filter(p => p.parentId === parent.id);
     const totalStock = variants.length > 0 
       ? variants.reduce((sum, v) => sum + (v.stock || 0), 0)
       : (parent.stock || 0);
@@ -388,7 +423,7 @@ function InventoryPageContent() {
       priceDisplay,
       variants
     };
-  }, [products, currencySymbol]);
+  }, [variantsByParentId, currencySymbol]);
 
   const searchParams = useSearchParams();
   const initialSortBy = (searchParams.get('sortBy') as any) || 'name';
@@ -409,6 +444,7 @@ function InventoryPageContent() {
       : 'all'
   );
   const [categoryFilter, setCategoryFilter] = React.useState('all');
+  const [unitFilter, setUnitFilter] = React.useState('all');
   const [archiveFilter, setArchiveFilter] = React.useState<'active' | 'archived' | 'all'>('active');
   const [sortBy, setSortBy] = React.useState<'name' | 'stock-desc' | 'stock-asc' | 'newest'>((searchParams.get('sortBy') as any) || DEFAULT_SORT_BY);
 
@@ -492,25 +528,37 @@ function InventoryPageContent() {
   const canExportData = hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
 
   // Get IDs of products queued for deletion
-  const queuedDeletionIds = React.useMemo(() => {
-    return queuedActions
-      .filter(a => a.type === 'delete-product' && (a.status === 'pending' || a.status === 'processing' || a.status === 'synced'))
-      .flatMap(a => a.payload.productIds as string[]);
-
+  const queuedDeletionSet = React.useMemo(() => {
+    return new Set(
+      queuedActions
+        .filter(a => a.type === 'delete-product' && (a.status === 'pending' || a.status === 'processing' || a.status === 'synced'))
+        .flatMap(a => a.payload.productIds as string[]),
+    );
   }, [queuedActions]);
+
+  const productSearchIndex = React.useMemo(
+    () => buildProductSearchIndex(products),
+    [products],
+  );
+
+  const availableCategories = React.useMemo(
+    () => extractAvailableCategories(products, business?.settings?.productCategories),
+    [products, business?.settings?.productCategories],
+  );
+
+  const availableUnits = React.useMemo(
+    () => extractAvailableUnits(products),
+    [products],
+  );
 
   const filteredProducts = React.useMemo(() => {
     // Local products only
     let base = [...(products || [])];
     
-    // Apply local search filter with smart hyphen/space-tolerant search
-    if (searchTerm.trim()) {
-      base = base.filter(p => 
-        smartSearchMatch(p.name, searchTerm) || 
-        smartSearchMatch(p.sku, searchTerm) ||
-        smartSearchMatch(p.barcode, searchTerm) ||
-        smartSearchMatch(p.category, searchTerm)
-      );
+    // Apply pre-indexed instant local search filter (zero per-keystroke regex passes)
+    const preparedQuery = prepareSearchQuery(deferredSearchTerm);
+    if (preparedQuery) {
+      base = base.filter(p => matchesIndexedProduct(productSearchIndex, p, preparedQuery));
     }
 
     
@@ -518,7 +566,7 @@ function InventoryPageContent() {
     let combined = [...(optimisticProducts || []), ...base];
     
     // 2. Filter out queued deletions and child variants (child variants sit inside parent expandable sub-rows)
-    let valid = combined.filter(p => !queuedDeletionIds.includes(p.id) && !p.parentId);
+    let valid = combined.filter(p => !queuedDeletionSet.has(p.id) && !p.parentId);
 
     // Filter by catalog archive status (default 'active' hides archived/discontinued products)
     if (archiveFilter === 'active') {
@@ -527,9 +575,15 @@ function InventoryPageContent() {
       valid = valid.filter(p => !!p.isArchived);
     }
 
-  // 3. Category
+  // 3. Category (case-insensitive match)
     if (categoryFilter !== 'all') {
-      valid = valid.filter(p => p.category === categoryFilter);
+      const catTarget = categoryFilter.trim().toLowerCase();
+      valid = valid.filter(p => (p.category || '').trim().toLowerCase() === catTarget);
+    }
+
+  // 3b. Unit (matches baseUnit or any UoM conversion such as Card, Pack, Sachet, Carton)
+    if (unitFilter !== 'all') {
+      valid = valid.filter(p => productMatchesUnitFilter(p, unitFilter));
     }
 
     // 4. Stock Status — services are skipped, see `isService`.
@@ -569,7 +623,7 @@ function InventoryPageContent() {
     });
 
     return valid;
-  }, [products, optimisticProducts, queuedDeletionIds, searchTerm, categoryFilter, stockFilter, archiveFilter, sortBy]);
+  }, [products, productSearchIndex, optimisticProducts, queuedDeletionSet, deferredSearchTerm, categoryFilter, unitFilter, stockFilter, archiveFilter, sortBy]);
 
   const healthMetrics = React.useMemo(() => {
     if (!products) return { missingImages: 0, outOfStock: 0, lowStock: 0, negativeStock: 0, missingCostPrice: 0, total: 0, score: 0, availabilityScore: 0, completenessScore: 0, accuracyScore: 0, costCompletenessScore: 0 };
@@ -607,7 +661,8 @@ function InventoryPageContent() {
   const expirySummary = React.useMemo(() => summarizeInventoryExpiry(products || []), [products]);
 
   const analyticsData = React.useMemo(() => {
-    if (!products || products.length === 0) {
+    // Only compute heavy multi-month product x receipt analytics when the Analytics tab is active.
+    if (activeTab !== 'analytics' || !products || products.length === 0) {
       return {
         totalItems: 0,
         totalUnits: 0,
@@ -805,7 +860,7 @@ function InventoryPageContent() {
       expiringSoon,
       stockFlow
     };
-  }, [products, receipts, analyticsPeriod]);
+  }, [activeTab, products, receipts, analyticsPeriod]);
 
   const displayedProducts = React.useMemo(() => {
     if (activeTab === 'all') return filteredProducts;
@@ -824,6 +879,17 @@ function InventoryPageContent() {
       return p.stock === 0 || (p.stock !== undefined && p.stock > 0 && p.stock <= 5) || (p.stock !== undefined && p.stock < 0);
     });
   }, [filteredProducts, activeTab, healthFilter]);
+
+  const {
+    visibleItems: visibleProducts,
+    hasMore: hasMoreInventoryProducts,
+    loadMore: loadMoreInventoryProducts,
+    sentinelRef: loadMoreSentinelRef,
+  } = useIncrementalList(displayedProducts, {
+    initialCount: 60,
+    step: 60,
+    resetKey: `${deferredSearchTerm}|${categoryFilter}|${unitFilter}|${stockFilter}|${archiveFilter}|${sortBy}|${activeTab}|${healthFilter}|${viewLayout}`,
+  });
 
   const handleSelectAll = (checked: boolean | 'indeterminate') => {
     if (checked === true) {
@@ -1020,7 +1086,12 @@ function InventoryPageContent() {
     }
   };
 
-  const activeFilterCount = (stockFilter !== 'all' ? 1 : 0) + (categoryFilter !== 'all' ? 1 : 0) + (sortBy !== DEFAULT_SORT_BY ? 1 : 0) + (archiveFilter !== 'active' ? 1 : 0);
+  const activeFilterCount =
+    (stockFilter !== 'all' ? 1 : 0) +
+    (categoryFilter !== 'all' ? 1 : 0) +
+    (unitFilter !== 'all' ? 1 : 0) +
+    (sortBy !== DEFAULT_SORT_BY ? 1 : 0) +
+    (archiveFilter !== 'active' ? 1 : 0);
 
   const handleToggleArchive = (product: Product) => {
     if (!business || !currentUserProfile) return;
@@ -1078,20 +1149,36 @@ function InventoryPageContent() {
         <div className="flex flex-col flex-1">
           <div className="relative flex items-center gap-2">
             <div className="relative flex-1 group">
-              <Search className="absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary transition-colors" />
+              <Search className="absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary transition-colors pointer-events-none" />
               <Input
-                type="search"
+                ref={searchInputRef}
+                type="text"
                 placeholder={t('inventory.searchProducts')}
-                className="w-full rounded-lg bg-background ps-8 ring-offset-background focus-visible:ring-primary h-10"
+                className="w-full rounded-lg bg-background ps-8 pe-9 ring-offset-background focus-visible:ring-primary h-10"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     performSearch(searchTerm);
+                  } else if (e.key === 'Escape' && searchTerm) {
+                    e.preventDefault();
+                    setSearchTerm('');
                   }
                 }}
               />
-
+              {searchTerm && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchTerm('');
+                    searchInputRef.current?.focus();
+                  }}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
             <Button 
                variant="secondary" 
@@ -1105,80 +1192,6 @@ function InventoryPageContent() {
           </div>
         </div>
         <div className="hidden md:flex items-center gap-2">
-            {selectedProductIds.length > 0 && canManageStock && (
-               <>
-                 <Button
-                   variant="outline"
-                   size="sm"
-                   className="h-9 gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                   disabled={isReadOnlyStore}
-                   title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-                   onClick={() => {
-                     if (isReadOnlyStore) return;
-                     setBulkEditInitialMode('grid');
-                     setBulkEditInitialInstruction('');
-                     setIsBulkEditDialogOpen(true);
-                   }}
-                 >
-                   <Edit className="h-3.5 w-3.5" />
-                   <span className="sm:whitespace-nowrap">
-                     {t('inventory.bulkEditCount', { count: selectedProductIds.length })}
-                   </span>
-                 </Button>
-                 <Button
-                   variant="outline"
-                   size="sm"
-                   className="h-9 gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                   disabled={isReadOnlyStore}
-                   title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-                   onClick={() => {
-                     if (isReadOnlyStore) return;
-                     setBulkImageEditorMode('selected');
-                     setIsBulkImageEditorOpen(true);
-                   }}
-                 >
-                   <ImageOff className="h-3.5 w-3.5" />
-                   <span className="sm:whitespace-nowrap">
-                     Fetch Images
-                   </span>
-                 </Button>
-                 <Button
-                   variant="default"
-                   size="sm"
-                   className="h-9 gap-1 bg-gradient-to-r from-primary to-primary/90 text-primary-foreground hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed"
-                   disabled={isReadOnlyStore}
-                   title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-                   onClick={() => {
-                     if (isReadOnlyStore) return;
-                     setBulkEditInitialMode('ai');
-                     setBulkEditInitialInstruction('');
-                     setIsBulkEditDialogOpen(true);
-                   }}
-                 >
-                   <Sparkles className="h-3.5 w-3.5" />
-                   <span className="sm:whitespace-nowrap">
-                     AI Bulk Edit
-                   </span>
-                 </Button>
-                 <Button
-                   variant="destructive"
-                   size="sm"
-                   className="h-9 gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                   disabled={isReadOnlyStore}
-                   title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-                   onClick={() => {
-                     if (isReadOnlyStore) return;
-                     setIsDeleteDialogOpen(true);
-                   }}
-                 >
-                   <Trash2 className="h-3.5 w-3.5" />
-                   <span className="sm:whitespace-nowrap">
-                     {t('inventory.deleteCount', { count: selectedProductIds.length })}
-                   </span>
-                 </Button>
-               </>
-             )}
-
             <div className="flex items-center rounded-md border p-0.5 bg-muted/20 mr-1">
               <Button
                 variant={viewLayout === 'list' ? 'secondary' : 'ghost'}
@@ -1228,13 +1241,42 @@ function InventoryPageContent() {
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>{t('inventory.category')}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger className="flex items-center justify-between gap-2">
+                    <span>{t('inventory.category')}</span>
+                    {categoryFilter !== 'all' && (
+                      <span className="ms-auto text-[11px] font-medium text-primary truncate max-w-[90px]">
+                        {categoryFilter}
+                      </span>
+                    )}
+                  </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
                     <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
                       <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
-                      {business?.settings?.productCategories?.map((cat: string) => (
+                      {availableCategories.map((cat: string) => (
                         <DropdownMenuRadioItem key={cat} value={cat}>{cat}</DropdownMenuRadioItem>
                       ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="flex items-center justify-between gap-2">
+                    <span>Unit</span>
+                    {unitFilter !== 'all' && (
+                      <span className="ms-auto text-[11px] font-medium text-primary truncate max-w-[90px]">
+                        {unitFilter === UNSET_UNIT_FILTER ? 'Unset' : unitFilter}
+                      </span>
+                    )}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-52 max-h-72 overflow-y-auto">
+                    <DropdownMenuRadioGroup value={unitFilter} onValueChange={setUnitFilter}>
+                      <DropdownMenuRadioItem value="all">All Units</DropdownMenuRadioItem>
+                      {availableUnits.map((u: string) => (
+                        <DropdownMenuRadioItem key={u} value={u}>{u}</DropdownMenuRadioItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuRadioItem value={UNSET_UNIT_FILTER} className="text-muted-foreground">
+                        No Unit Set
+                      </DropdownMenuRadioItem>
                     </DropdownMenuRadioGroup>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
@@ -1271,7 +1313,7 @@ function InventoryPageContent() {
                 {activeFilterCount > 0 && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => { setStockFilter('all'); setCategoryFilter('all'); setArchiveFilter('active'); setSortBy(DEFAULT_SORT_BY); }} className="text-destructive focus:text-destructive focus:bg-destructive/10">
+                    <DropdownMenuItem onSelect={() => { setStockFilter('all'); setCategoryFilter('all'); setUnitFilter('all'); setArchiveFilter('active'); setSortBy(DEFAULT_SORT_BY); }} className="text-destructive focus:text-destructive focus:bg-destructive/10">
                       {t('inventory.clearFilters')}
                     </DropdownMenuItem>
                   </>
@@ -1508,13 +1550,42 @@ function InventoryPageContent() {
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
                     <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>{t('inventory.category')}</DropdownMenuSubTrigger>
+                      <DropdownMenuSubTrigger className="flex items-center justify-between gap-2">
+                        <span>{t('inventory.category')}</span>
+                        {categoryFilter !== 'all' && (
+                          <span className="ms-auto text-[11px] font-medium text-primary truncate max-w-[80px]">
+                            {categoryFilter}
+                          </span>
+                        )}
+                      </DropdownMenuSubTrigger>
                       <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
                         <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
                           <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
-                          {business?.settings?.productCategories?.map((cat: string) => (
+                          {availableCategories.map((cat: string) => (
                             <DropdownMenuRadioItem key={cat} value={cat}>{cat}</DropdownMenuRadioItem>
                           ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger className="flex items-center justify-between gap-2">
+                        <span>Unit</span>
+                        {unitFilter !== 'all' && (
+                          <span className="ms-auto text-[11px] font-medium text-primary truncate max-w-[80px]">
+                            {unitFilter === UNSET_UNIT_FILTER ? 'Unset' : unitFilter}
+                          </span>
+                        )}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="w-52 max-h-72 overflow-y-auto">
+                        <DropdownMenuRadioGroup value={unitFilter} onValueChange={setUnitFilter}>
+                          <DropdownMenuRadioItem value="all">All Units</DropdownMenuRadioItem>
+                          {availableUnits.map((u: string) => (
+                            <DropdownMenuRadioItem key={u} value={u}>{u}</DropdownMenuRadioItem>
+                          ))}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuRadioItem value={UNSET_UNIT_FILTER} className="text-muted-foreground">
+                            No Unit Set
+                          </DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
@@ -1615,10 +1686,149 @@ function InventoryPageContent() {
         </Tabs>
       </div>
 
+      {/* Prominent Group Selection Action Bar (visible on all screen sizes whenever items are marked) */}
+      {selectedProductIds.length > 0 && canManageStock && (
+        <div className="mb-4 rounded-xl border border-primary/30 bg-primary/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+            <Badge className="bg-primary text-primary-foreground font-mono text-xs">
+              {selectedProductIds.length}
+            </Badge>
+            <span>
+              product{selectedProductIds.length === 1 ? '' : 's'} selected
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 text-xs gap-1.5"
+              disabled={isReadOnlyStore}
+              title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : 'Edit category, unit, price, stock & expiry for all marked items'}
+              onClick={() => {
+                if (isReadOnlyStore) return;
+                setBulkEditInitialMode('grid');
+                setBulkEditInitialInstruction('');
+                setIsBulkEditDialogOpen(true);
+              }}
+            >
+              <Edit className="h-3.5 w-3.5" />
+              <span>Group Edit ({selectedProductIds.length})</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+              disabled={isReadOnlyStore}
+              onClick={() => {
+                if (isReadOnlyStore) return;
+                setBulkEditInitialMode('ai');
+                setBulkEditInitialInstruction('');
+                setIsBulkEditDialogOpen(true);
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>AI Bulk Edit</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5"
+              disabled={isReadOnlyStore}
+              onClick={() => {
+                if (isReadOnlyStore) return;
+                setBulkImageEditorMode('selected');
+                setIsBulkImageEditorOpen(true);
+              }}
+            >
+              <ImageOff className="h-3.5 w-3.5" />
+              <span>Fetch Images</span>
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="h-8 text-xs gap-1.5"
+              disabled={isReadOnlyStore}
+              onClick={() => {
+                if (isReadOnlyStore) return;
+                setIsDeleteDialogOpen(true);
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t('inventory.deleteCount', { count: selectedProductIds.length })}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs text-muted-foreground"
+              onClick={() => setSelectedProductIds([])}
+            >
+              <X className="h-3.5 w-3.5 me-1" />
+              Clear
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Active Filter Chips */}
+      {(categoryFilter !== 'all' || unitFilter !== 'all' || stockFilter !== 'all' || archiveFilter !== 'active') && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-muted-foreground font-medium me-1">Active filters:</span>
+          {categoryFilter !== 'all' && (
+            <Badge variant="secondary" className="gap-1 pe-1">
+              <span>Category: {categoryFilter}</span>
+              <button type="button" onClick={() => setCategoryFilter('all')} className="hover:text-foreground rounded p-0.5 cursor-pointer" aria-label="Clear category filter">
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          )}
+          {unitFilter !== 'all' && (
+            <Badge variant="secondary" className="gap-1 pe-1 bg-primary/10 text-primary border border-primary/25">
+              <span>Unit: {unitFilter === UNSET_UNIT_FILTER ? 'No Unit Set' : unitFilter}</span>
+              <button type="button" onClick={() => setUnitFilter('all')} className="hover:text-foreground rounded p-0.5 cursor-pointer" aria-label="Clear unit filter">
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          )}
+          {stockFilter !== 'all' && (
+            <Badge variant="secondary" className="gap-1 pe-1">
+              <span>Stock: {stockFilter}</span>
+              <button type="button" onClick={() => setStockFilter('all')} className="hover:text-foreground rounded p-0.5 cursor-pointer" aria-label="Clear stock filter">
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          )}
+          {archiveFilter !== 'active' && (
+            <Badge variant="secondary" className="gap-1 pe-1">
+              <span>Status: {archiveFilter}</span>
+              <button type="button" onClick={() => setArchiveFilter('active')} className="hover:text-foreground rounded p-0.5 cursor-pointer" aria-label="Clear archive filter">
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setStockFilter('all');
+              setCategoryFilter('all');
+              setUnitFilter('all');
+              setArchiveFilter('active');
+              setSortBy(DEFAULT_SORT_BY);
+            }}
+            className="text-xs text-muted-foreground hover:text-destructive underline underline-offset-2 ms-1 cursor-pointer"
+          >
+            Clear all
+          </button>
+        </div>
+      )}
+
       {activeTab === 'expiry' && (
         <ExpiryTrackerTab
           products={products || []}
-          searchTerm={searchTerm}
+          searchTerm={deferredSearchTerm}
           currencySymbol={currencySymbol}
           canManageStock={canManageStock}
           canViewCostPrice={canViewCostPrice}
@@ -1939,7 +2149,11 @@ function InventoryPageContent() {
                       >
                         <div>
                           <p className="font-semibold">{p.name}</p>
-                          <p className="text-[11px] text-muted-foreground">Stock: {p.stock || 0} units</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {Array.isArray(p.batches) && p.batches.length > 1
+                              ? `Earliest batch: ${p.batches[0]?.quantity ?? 0} ${p.baseUnit || 'units'} (${p.stock || 0} total)`
+                              : `Stock: ${p.stock || 0} ${p.baseUnit || 'units'}`}
+                          </p>
                         </div>
                         <div className="text-right">
                           <Badge variant={daysRemaining <= 7 ? 'destructive' : 'secondary'} className="text-[10px]">
@@ -2277,6 +2491,7 @@ function InventoryPageContent() {
           ) : (
             displayedProducts && displayedProducts.length > 0 ? (
               viewLayout === 'list' ? (
+                <>
                 <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
@@ -2297,7 +2512,7 @@ function InventoryPageContent() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {displayedProducts.map((product) => {
+                  {visibleProducts.map((product) => {
                     const variantInfo = getVariantInfo(product);
                     const isExpanded = expandedParentIds.includes(product.id);
 
@@ -2320,7 +2535,7 @@ function InventoryPageContent() {
                           </TableCell>
                           <TableCell className="cursor-pointer" onClick={() => !(product as any).isOptimistic && router.push(`/inventory/details?id=${product.id}`)}>
                             {(() => {
-                              const effectiveImageUrl = product.imageUrl || (product.parentId ? products?.find(p => p.id === product.parentId)?.imageUrl : undefined);
+                              const effectiveImageUrl = product.imageUrl || (product.parentId ? productById.get(product.parentId)?.imageUrl : undefined);
                               return effectiveImageUrl ? (
                                 <div 
                                   className="relative h-12 w-12 sm:h-16 sm:w-16" 
@@ -2580,6 +2795,16 @@ function InventoryPageContent() {
                 })}
                 </TableBody>
               </Table>
+              {hasMoreInventoryProducts && (
+                <IncrementalListSentinel
+                  sentinelRef={loadMoreSentinelRef}
+                  visibleCount={visibleProducts.length}
+                  totalCount={displayedProducts.length}
+                  label="products"
+                  onLoadMore={loadMoreInventoryProducts}
+                />
+              )}
+              </>
               ) : (
                 <div className="flex flex-col min-h-0 h-full">
                   <div className="px-5 py-3 border-b flex items-center gap-3 bg-muted/10 sticky top-0 z-10">
@@ -2593,10 +2818,10 @@ function InventoryPageContent() {
                     </label>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 p-4">
-                    {displayedProducts.map((product) => {
+                    {visibleProducts.map((product) => {
                     const variantInfo = getVariantInfo(product);
                     const isExpanded = expandedParentIds.includes(product.id);
-                    const effectiveImageUrl = product.imageUrl || (product.parentId ? products?.find(p => p.id === product.parentId)?.imageUrl : undefined);
+                    const effectiveImageUrl = product.imageUrl || (product.parentId ? productById.get(product.parentId)?.imageUrl : undefined);
                     const isOptimistic = (product as any).isOptimistic;
                     
                     return (
@@ -2768,6 +2993,15 @@ function InventoryPageContent() {
                     );
                   })}
                  </div>
+                 {hasMoreInventoryProducts && (
+                   <IncrementalListSentinel
+                     sentinelRef={loadMoreSentinelRef}
+                     visibleCount={visibleProducts.length}
+                     totalCount={displayedProducts.length}
+                     label="products"
+                     onLoadMore={loadMoreInventoryProducts}
+                   />
+                 )}
                 </div>
               )
             ) : isCatalogUnavailable ? (
@@ -2802,7 +3036,7 @@ function InventoryPageContent() {
                     ? t('inventory.healthyHint')
                     : (searchTerm ? t('inventory.searchHint') : t('inventory.startAddingHint'))}
                 </p>
-                {activeTab === 'all' && (!searchTerm && stockFilter === 'all' && categoryFilter === 'all') && (
+                {activeTab === 'all' && (!searchTerm && stockFilter === 'all' && categoryFilter === 'all' && unitFilter === 'all') && (
                   <div className="flex gap-2">
                     {isReadOnlyStore ? (
                       <Button disabled className="disabled:opacity-40 disabled:cursor-not-allowed" title="Plan expired (Read-only mode)">

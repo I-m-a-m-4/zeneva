@@ -41,6 +41,11 @@ export function CachedImage({ src, className, alt, fallback, ...props }: CachedI
       return;
     }
 
+    if (sanitizedSrc.startsWith('http') && ImageManager.isKnownUnreachable(sanitizedSrc)) {
+      setError(true);
+      return;
+    }
+
     setError(false);
     setUseFallbackUrl(false);
     setDisplaySrc(sanitizedSrc);
@@ -105,7 +110,10 @@ export function CachedImage({ src, className, alt, fallback, ...props }: CachedI
         fill
         sizes={props.sizes || "(max-width: 768px) 100vw, 33vw"}
         className={cn("transition-opacity duration-300", className)}
-        onError={() => setError(true)}
+        onError={() => {
+          ImageManager.markUnreachable(sanitizedSrc);
+          setError(true);
+        }}
       />
     );
   }

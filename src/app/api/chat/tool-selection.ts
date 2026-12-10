@@ -107,6 +107,7 @@ const PROPOSE_SALE_TOOLS = [
   'getRecentTransactions',
   'proposeSale',
   'proposeRefund',
+  'proposeRecordPayment',
   'proposeMarkInvoicePaid',
 ] as const;
 
@@ -114,6 +115,7 @@ const PROPOSE_FINANCE_TOOLS = [
   'getRecentTransactions',
   'getUnpaidInvoices',
   'proposeRefund',
+  'proposeRecordPayment',
   'proposeMarkInvoicePaid',
   'proposeRecordExpense',
 ] as const;
@@ -136,7 +138,7 @@ const GENERAL_EXECUTIVE_TOOLS = [
 ] as const;
 
 const WRITE_ACTION_RE =
-  /\b(add|set|update|change|adjust|raise|increase|lower|decrease|drop|discount|mark\s?up|mark\b.{0,40}\bpaid|settle|clear\s+(?:debt|invoice)|restock|re-?stock|top\s?up|ring\s?up|record\s+(?:an?\s+)?(?:sale|expense|refund)|log\s+(?:an?\s+)?(?:sale|expense|refund)|spent|paid\s+for|refund|return(?:ed)?|reimburse|credit\s*note|sell|sold\s+\d|propose|estimate\s+cost|fill\s+cost|cost\s+price|wholesale\s+price|award|deduct|give\s+\d*\s*points?|remove\s+\d*\s*points?|loyalty\s+points?|threshold|reorder\s+level|minimum\s+stock|new\s+price)\b/i;
+  /\b(add|set|update|change|adjust|raise|increase|lower|decrease|drop|discount|mark\s?up|mark\b.{0,40}\bpaid|settle|clear\s+(?:debt|invoice|balance)|part[- ]?pay|partial\s+payment|installment|deposit|balance\s+payment|pay\s+\d|paid\s+\d|restock|re-?stock|top\s?up|ring\s?up|record\s+(?:an?\s+)?(?:sale|expense|refund|payment)|log\s+(?:an?\s+)?(?:sale|expense|refund|payment)|spent|paid\s+for|refund|return(?:ed)?|reimburse|credit\s*note|sell|sold\s+\d|propose|estimate\s+cost|fill\s+cost|cost\s+price|wholesale\s+price|award|deduct|give\s+\d*\s*points?|remove\s+\d*\s*points?|loyalty\s+points?|threshold|reorder\s+level|minimum\s+stock|new\s+price)\b/i;
 
 export function selectActiveTools(
   promptText: string,
@@ -229,7 +231,7 @@ export function selectActiveTools(
     if (/\b(sell|sold|sale|ring\s?up|record\s+a?\s*sale|checkout|order|receipt|paid|cash|transfer|pos|wholesale|pack|carton)\b/.test(combined)) {
       add(PROPOSE_SALE_TOOLS);
     }
-    if (/\b(refund|return|returned|reimburse|credit\s*note|expense|spent|fuel|rent|diesel|logistics|utilities|salary|salaries|invoice|mark\s+(?:as\s+)?paid|settle|paid\s+for)\b/.test(combined)) {
+    if (/\b(refund|return|returned|reimburse|credit\s*note|expense|spent|fuel|rent|diesel|logistics|utilities|salary|salaries|invoice|balance|part[- ]?pay|partial|installment|deposit|owing|owes|debt|debtor|mark\s+(?:as\s+)?paid|settle|paid\s+for|payment)\b/.test(combined)) {
       add(PROPOSE_FINANCE_TOOLS);
     }
     if (/\b(loyalty|point|points|reward|customer|vip)\b/.test(combined)) {
@@ -242,6 +244,7 @@ export function selectActiveTools(
       !chosen.has('proposeSale') &&
       !chosen.has('proposeRefund') &&
       !chosen.has('proposeRecordExpense') &&
+      !chosen.has('proposeRecordPayment') &&
       !chosen.has('proposeMarkInvoicePaid') &&
       !chosen.has('proposeLoyaltyAdjustment')
     ) {

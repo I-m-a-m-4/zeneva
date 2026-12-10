@@ -2,13 +2,13 @@
 import ReceiptDetails from "@/components/receipts/receipt-details";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { Download, Printer, Share2, Loader2, PlusCircle, CheckCircle, ArrowLeft, Trash2 } from "lucide-react";
+import { Download, Printer, Share2, Loader2, PlusCircle, CheckCircle, ArrowLeft, Trash2, Wallet } from "lucide-react";
 import { useSearchParams, notFound, useRouter } from "next/navigation";
 import * as React from "react";
 import { useRef, Suspense } from "react";
 // Dynamic imports for browser-only libraries handled in the function to avoid SSR initialization errors
 import { useDoc, useFirestore, useMemoFirebase } from "@/firebase";
-import { doc, updateDoc, runTransaction } from "firebase/firestore";
+import { doc, runTransaction } from "firebase/firestore";
 import type { Receipt, BusinessInstance } from "@/types";
 import { usePOS } from "@/context/pos-context";
 import { isCoreFeatureBlocked } from "@/lib/plan";
@@ -17,6 +17,8 @@ import { CURRENCY_SYMBOLS } from "@/lib/constants";
 import { logAuditEvent } from "@/lib/audit";
 import { exportDocumentToPdf } from "@/lib/document-pdf";
 import { safeToDate } from "@/lib/utils";
+import { computeCustomerAccountSummary, hasReceiptBalanceDue, isCreditOrInvoiceReceipt } from "@/lib/payments";
+import { RecordPaymentDialog } from "@/components/invoices/record-payment-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import Link from 'next/link';
 import NProgress from 'nprogress';
@@ -33,6 +35,7 @@ function InvoiceContent() {
     const { data: firestoreInvoice, isLoading: isInvoiceLoading } = useDoc<Receipt>(invoiceRef);
 
     const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
+    const [isPaymentDialogOpen, setIsPaymentDialogOpen] = React.useState(false);
     const [isVoiding, setIsVoiding] = React.useState(false);
     const [isDownloading, setIsDownloading] = React.useState(false);
 
@@ -65,6 +68,11 @@ function InvoiceContent() {
         businessOwnerId: business?.ownerId,
     });
 
+    const accountSummary = React.useMemo(
+        () => computeCustomerAccountSummary({ receipts, currentReceipt: invoice }),
+        [receipts, invoice],
+    );
+
     const isLoading = isInvoiceLoading || (invoice && !business && isBusinessLoading);
 
     if (!mounted || (isLoading && !invoice) || !firestore) {
@@ -75,8 +83,8 @@ function InvoiceContent() {
         notFound();
     }
 
-    // If this record is NOT an invoice, redirect to receipts
-    if (invoice.paymentMethod !== 'Invoice') {
+    // Allow invoices, partially-paid credit sales, and customer bills carrying a brought-forward balance.
+    if (!isCreditOrInvoiceReceipt(invoice) && accountSummary.previousBalance <= 0.009) {
         router.replace(`/receipts/details?id=${invoice.id}`);
         return null;
     }
@@ -110,8 +118,7 @@ function InvoiceContent() {
         }
     };
 
-    const handleMarkPaid = async () => {
-        if (!firestore || !invoice) return;
+    const handleMarkPaid = () => {
         if (isReadOnlyStore) {
             toast({
                 title: 'Plan Expired (Read-Only Mode)',
@@ -120,14 +127,7 @@ function InvoiceContent() {
             });
             return;
         }
-        try {
-            await updateDoc(doc(firestore, 'receipts', invoice.id), {
-                status: 'paid'
-            });
-            toast({ variant: 'success', title: 'Payment Recorded', description: 'The invoice has been marked as paid.' });
-        } catch (error: any) {
-            toast({ variant: 'destructive', title: 'Error', description: 'Could not update payment status.' });
-        }
+        setIsPaymentDialogOpen(true);
     };
 
     const handleShare = async () => {
@@ -272,15 +272,15 @@ function InvoiceContent() {
 
             <div
                 ref={receiptScrollerRef}
-                className="invoice-preview-scroll w-full max-w-2xl max-h-[calc(100vh-280px)] overflow-y-auto"
+                className="invoice-preview-scroll w-full max-w-2xl max-h-[calc(100vh-280px)] overflow-y-auto print:max-h-none print:overflow-visible"
             >
-                <div ref={receiptContentRef} className="rounded-lg bg-card overflow-hidden">
-                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+                <div ref={receiptContentRef} className="rounded-lg bg-card overflow-hidden print:rounded-none print:overflow-visible">
+                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} previousBalance={accountSummary.previousBalance} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
                 </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3 no-print">
-                {user && invoice.status && invoice.status !== 'paid' && (
+                {user && hasReceiptBalanceDue(invoice) && (
                     <Button 
                         onClick={handleMarkPaid} 
                         disabled={isReadOnlyStore}
@@ -288,7 +288,7 @@ function InvoiceContent() {
                         variant="default" 
                         className="bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                        <CheckCircle className="mr-2 h-4 w-4" /> Mark as Paid
+                        <Wallet className="mr-2 h-4 w-4" /> Record Payment
                     </Button>
                 )}
                 {user && canVoid && (
@@ -318,6 +318,13 @@ function InvoiceContent() {
                     <Share2 className="mr-2 h-4 w-4" /> Share
                 </Button>
             </div>
+
+            <RecordPaymentDialog
+                receipt={invoice}
+                open={isPaymentDialogOpen}
+                onOpenChange={setIsPaymentDialogOpen}
+                via="invoices"
+            />
 
             {/* Void Invoice Confirmation Dialog */}
             <Dialog open={isVoidDialogOpen} onOpenChange={(open) => !open && !isVoiding && setIsVoidDialogOpen(false)} modal={false}>

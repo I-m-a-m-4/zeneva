@@ -193,6 +193,10 @@
     overscroll-behavior: none;
   }
 
+  html.is-desktop-tauri {
+    --tauri-title-height: 2.25rem;
+  }
+
   body.is-desktop {
     overflow: hidden;
   }
@@ -358,63 +362,138 @@
 
   @media print {
 
+    @page {
+      margin: 0 !important;
+      padding: 0 !important;
+      size: auto;
+    }
+
+    html,
+    body,
+    body.is-desktop,
+    body.is-desktop-tauri,
+    .tauri-window {
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      width: auto !important;
+      overflow: visible !important;
+      position: static !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: white !important;
+      background-color: white !important;
+      color: black !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    /* When a receipt or invoice (.print-receipt) is on screen, hide EVERY unrelated
+       element (sidebar, titlebar, spacers, background tables behind slide-over drawers,
+       Radix backdrops, banners, toasts) so nothing bleeds through or adds blank pages. */
+    body:has(.print-receipt) *:not(:has(.print-receipt)):not(.print-receipt):not(.print-receipt *) {
+      display: none !important;
+    }
+
+    /* Flatten every ancestor wrapper above .print-receipt (TauriWrapper h-screen overflow-hidden,
+       app layout flex shells, Radix SheetContent fixed right-0 max-w-lg, scroll wrappers) so the
+       document sits in normal static flow at (0, 0) and paginates seamlessly across any length. */
+    body:has(.print-receipt) :has(.print-receipt) {
+      display: block !important;
+      position: static !important;
+      inset: auto !important;
+      top: auto !important;
+      right: auto !important;
+      bottom: auto !important;
+      left: auto !important;
+      width: 100% !important;
+      max-width: none !important;
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      overflow: visible !important;
+      transform: none !important;
+      animation: none !important;
+      transition: none !important;
+      background: transparent !important;
+      visibility: visible !important;
+    }
+
+    /* Always honor explicit .no-print (including admin-only indicators inside .print-receipt). */
     .no-print,
     .no-print * {
       display: none !important;
     }
 
-    body {
-      background-color: white !important;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    @page {
-      margin: 0 !important;
-      padding: 0 !important;
-      size: auto;
-      /* Allow the browser to determine height, but we'll constrain width */
-    }
-
+    /* Thermal receipt (58mm & 80mm compatible — shrinks cleanly to printer paper width
+       and anchors at x=0 so thermal drivers with wider virtual sheets never clip off-head). */
     .print-receipt {
       display: block !important;
-      position: absolute !important;
-      top: 0 !important;
-      left: 0 !important;
+      position: static !important;
+      box-sizing: border-box !important;
       width: 100% !important;
       max-width: 80mm !important;
+      height: auto !important;
       margin: 0 !important;
-      padding: 2mm 4mm !important;
+      padding: 2mm 2.5mm !important;
+      overflow: visible !important;
       box-shadow: none !important;
       border: none !important;
+      border-radius: 0 !important;
       background: white !important;
       color: black !important;
-      page-break-after: avoid;
     }
 
     .print-receipt * {
       color: black !important;
+      box-shadow: none !important;
     }
 
-    .print-receipt .watermark {
-      display: block !important;
-      opacity: 0.08 !important;
-      color: #aaa !important;
+    /* Keep individual line items & summary blocks intact across page breaks
+       without trapping the entire receipt on page 1. */
+    .print-receipt .print-keep-together,
+    .print-receipt tr {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+
+    /* Monochrome thermal printers turn faint watermarks and shaded footers into speckled noise. */
+    .print-receipt:not(.print-invoice) .watermark {
+      display: none !important;
+    }
+
+    .print-receipt:not(.print-invoice) .print-thermal-clean-bg {
+      background: transparent !important;
+      background-color: transparent !important;
     }
 
     .print-receipt .text-destructive {
-      color: #dc2626 !important;
-      /* Keep destructive text red for emphasis */
+      color: #b91c1c !important;
     }
 
+    /* A4 / Letter invoice layout */
     .print-receipt.print-invoice {
-      max-width: 210mm !important;
-      padding: 12mm !important;
+      max-width: 196mm !important;
+      width: 100% !important;
+      margin: 0 auto !important;
+      padding: 8mm 10mm !important;
+    }
+
+    .print-receipt.print-invoice .watermark {
+      display: flex !important;
+      opacity: 0.06 !important;
+      color: #999 !important;
     }
 
     .invoice-preview-scroll {
       overflow: visible !important;
       max-height: none !important;
+      height: auto !important;
     }
   }
 

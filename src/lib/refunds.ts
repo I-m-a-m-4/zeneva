@@ -279,7 +279,21 @@ export function buildRefundPlan(params: {
   }
 
   const remainingTotal = receiptNetTotal(receipt);
-  if (isReceiptFullyRefunded(receipt) || remainingTotal <= 0) {
+  // If this sale was only partially paid, never refund more cash than the customer actually paid.
+  const receiptTotalGross = Math.max(0, num(receipt.total));
+  const paymentsList = Array.isArray(receipt.payments) ? receipt.payments : [];
+  const recordedPaid =
+    paymentsList.length > 0
+      ? Math.min(receiptTotalGross, paymentsList.reduce((acc, entry) => acc + Math.max(0, num(entry?.amount)), 0))
+      : typeof receipt.amountPaid === 'number' && Number.isFinite(receipt.amountPaid)
+        ? Math.max(0, Math.min(receiptTotalGross, receipt.amountPaid))
+        : null;
+  const paidCap =
+    recordedPaid !== null && (receipt.status === 'partially_paid' || recordedPaid < receiptTotalGross - 0.01)
+      ? round2(Math.max(0, recordedPaid - receiptRefundedAmount(receipt)))
+      : remainingTotal;
+  const maxRefundableCash = Math.min(remainingTotal, paidCap);
+  if (isReceiptFullyRefunded(receipt) || maxRefundableCash <= 0) {
     return { ok: false, reason: 'This sale has already been fully refunded.' };
   }
 
@@ -387,10 +401,10 @@ export function buildRefundPlan(params: {
     }
   }
 
-  // Exact remaining total on full refund prevents ₦0.01 rounding leftovers.
+  // Exact remaining total on full refund prevents ₦0.01 rounding leftovers (and never refunds unpaid debt).
   const refundAmount = isReturningAllRemaining
-    ? remainingTotal
-    : round2(Math.min(remainingTotal, rawSum));
+    ? maxRefundableCash
+    : round2(Math.min(maxRefundableCash, rawSum));
 
   if (refundAmount <= 0) {
     return { ok: false, reason: 'Calculated refund amount must be greater than zero.' };

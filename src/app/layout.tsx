@@ -244,9 +244,9 @@ const jsonLd = {
         {
           '@type': 'Offer',
           name: 'Business Plan',
-          price: '30000',
+          price: '33000',
           priceCurrency: 'NGN',
-          description: '₦30,000 / $30 per month (₦300,000 / $300 yearly). Unlimited staff accounts, multi-branch stock transfers, peer-median forensics, and 600 Zen AI credits/month.',
+          description: '₦33,000 / $30 per month (₦336,600 / $300 yearly). Unlimited staff accounts, multi-branch stock transfers, peer-median forensics, and 600 Zen AI credits/month.',
           url: `${siteUrl}/pricing`,
         },
       ],

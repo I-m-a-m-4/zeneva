@@ -22,6 +22,7 @@
 
 import { describeBulkOp, groupWrites, previewBulkOp } from '@/lib/import/bulk-ops';
 import { buildRefundPlan, REFUND_METHODS } from '@/lib/refunds';
+import { buildPaymentPlan, hasReceiptBalanceDue, normalizePaymentRecordMethod, receiptBalanceDue } from '@/lib/payments';
 import { normalizeMultiplier, resolveCatalogUnitPrice } from '@/lib/uom';
 import type { ExpenseCategory, ExpenseDeductionSource, ExpensePaymentMethod, PricingTier, RefundMethod } from '@/types';
 
@@ -274,8 +275,35 @@ export function validateProposal(
       }
       if (Array.isArray(receipts)) {
         const live = receipts.find((r) => r?.id === action.receiptId);
-        if (live && live.status !== 'unpaid' && live.status !== 'pending') {
-          return fail(`Invoice #${action.receiptNumber || live.id.slice(0, 8)} is already marked ${live.status || 'paid'}.`);
+        if (live && !hasReceiptBalanceDue(live)) {
+          return fail(`Invoice #${action.receiptNumber || live.id.slice(0, 8)} is already settled (${live.status || 'paid'}).`);
+        }
+      }
+      return { ok: true };
+    }
+
+    case 'RECORD_PAYMENT': {
+      if (!action.receiptId || typeof action.receiptId !== 'string') {
+        return fail('This payment proposal is missing its receipt ID.');
+      }
+      if (!isFiniteNumber(action.amount) || action.amount <= 0) {
+        return fail('Payment amount must be greater than zero.');
+      }
+      if (action.amount > MAX_SALE_TOTAL) {
+        return fail('That payment amount is beyond the allowed ceiling — record it from the Invoices page.');
+      }
+      if (Array.isArray(receipts)) {
+        const live = receipts.find((r) => r?.id === action.receiptId);
+        if (live) {
+          const liveBalance = receiptBalanceDue(live);
+          if (liveBalance <= 0.01) {
+            return fail(`#${action.receiptNumber || live.id.slice(0, 8)} is already fully paid.`);
+          }
+          if (action.amount > liveBalance + 0.01) {
+            return fail(
+              `This balance changed since Zen AI drew the card — remaining balance is now ${liveBalance.toFixed(2)}, not ${Number(action.amount).toFixed(2)}.`,
+            );
+          }
         }
       }
       return { ok: true };
@@ -685,6 +713,68 @@ export function buildExpenseFromProposal(
       paidBy: userName || userId,
       createdByName: userName || 'Staff',
       recordedVia: 'zen-ai',
+    },
+  };
+}
+
+type PaymentBuildOk = {
+  ok: true;
+  receiptNumber: string;
+  payload: {
+    businessId: string;
+    receiptId: string;
+    receiptNumber: string;
+    paymentRecord: any;
+  };
+};
+export type PaymentBuildResult = PaymentBuildOk | GuardFail;
+
+/** Build a validated `record-payment` queue payload from an approved `RECORD_PAYMENT` proposal. */
+export function buildPaymentFromProposal(
+  action: any,
+  {
+    receipts,
+    businessId,
+    userId,
+    userName,
+  }: {
+    receipts: any[] | null | undefined;
+    businessId?: string | null;
+    userId?: string | null;
+    userName?: string | null;
+  },
+): PaymentBuildResult {
+  if (!userId) return fail('You are signed out. Sign in again to record a payment.');
+  if (!businessId) return fail('Your business is still loading. Try again in a moment.');
+  if (!action?.receiptId) return fail('Payment proposal is missing its receipt ID.');
+
+  const liveReceipt = receipts?.find((r) => r?.id === action.receiptId);
+  if (!liveReceipt) {
+    return fail('That receipt is not loaded in your local ledger. Open Invoices to record the payment directly.');
+  }
+
+  const paymentId = `pay_${(globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`).slice(0, 12)}`;
+  const plan = buildPaymentPlan({
+    receipt: liveReceipt,
+    amount: Number(action.amount),
+    method: normalizePaymentRecordMethod(action.paymentMethod),
+    note: action.note ? String(action.note) : undefined,
+    paymentId,
+    actor: { id: userId, name: userName || 'Staff' },
+    via: 'zen-ai',
+  });
+
+  if (!plan.ok) return fail(plan.reason);
+
+  const receiptNumber = liveReceipt.receiptNumber || liveReceipt.id.slice(0, 8);
+  return {
+    ok: true,
+    receiptNumber,
+    payload: {
+      businessId,
+      receiptId: liveReceipt.id,
+      receiptNumber,
+      paymentRecord: plan.paymentRecord,
     },
   };
 }

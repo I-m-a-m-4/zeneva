@@ -5,14 +5,14 @@ import PricingContent from './pricing-content';
 export const metadata: Metadata = {
   title: 'Pricing Plans | Zeneva POS & Inventory Management',
   description:
-    'Transparent POS and inventory management pricing for Nigerian and global retailers. Start at ₦0/$0 on Starter, or scale with Pro (₦13,000/$10/mo) and Business (₦30,000/$30/mo) — billed monthly or yearly.',
+    'Transparent POS and inventory management pricing for Nigerian and global retailers. Start at ₦0/$0 on Starter, or scale with Pro (₦13,000/$10/mo) and Business (₦33,000/$30/mo) — billed monthly or yearly.',
   alternates: {
     canonical: '/pricing',
   },
   openGraph: {
     title: 'Zeneva Pricing - Scale Your Retail Business',
     description:
-      'Start at ₦0/$0 on Starter, or upgrade to Pro (₦13,000/$10/mo) and Business (₦30,000/$30/mo) for multi-branch retail, RBAC, and Zen AI.',
+      'Start at ₦0/$0 on Starter, or upgrade to Pro (₦13,000/$10/mo) and Business (₦33,000/$30/mo) for multi-branch retail, RBAC, and Zen AI.',
     url: 'https://zeneva.space/pricing',
     siteName: 'Zeneva',
     images: [
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Zeneva Pricing - Scale Your Retail Business',
     description:
-      'Starter (₦0/$0), Pro (₦13,000/$10/mo), and Business (₦30,000/$30/mo) POS & inventory plans for retail stores.',
+      'Starter (₦0/$0), Pro (₦13,000/$10/mo), and Business (₦33,000/$30/mo) POS & inventory plans for retail stores.',
     images: ['https://zeneva.space/zeneva-og-image.png?v=5'],
   },
 };
@@ -146,13 +146,13 @@ const pricingJsonLd = {
         {
           '@type': 'Offer',
           name: 'Business Plan — Monthly (Nigeria)',
-          price: '30000',
+          price: '33000',
           priceCurrency: 'NGN',
           availability: 'https://schema.org/InStock',
           url: 'https://zeneva.space/pricing',
           priceSpecification: {
             '@type': 'UnitPriceSpecification',
-            price: '30000',
+            price: '33000',
             priceCurrency: 'NGN',
             billingDuration: 1,
             unitCode: 'MON',
@@ -163,18 +163,18 @@ const pricingJsonLd = {
         {
           '@type': 'Offer',
           name: 'Business Plan — Yearly (Nigeria)',
-          price: '300000',
+          price: '336600',
           priceCurrency: 'NGN',
           availability: 'https://schema.org/InStock',
           url: 'https://zeneva.space/pricing',
           priceSpecification: {
             '@type': 'UnitPriceSpecification',
-            price: '300000',
+            price: '336600',
             priceCurrency: 'NGN',
             billingDuration: 1,
             unitCode: 'ANN',
           },
-          description: 'Annual billing for Zeneva Business in Nigeria (save ₦60,000 per year).',
+          description: 'Annual billing for Zeneva Business in Nigeria (15% off — save ₦59,400 per year).',
         },
         {
           '@type': 'Offer',

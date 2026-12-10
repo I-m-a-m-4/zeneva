@@ -92,9 +92,9 @@ export default function MarketingHeader() {
                   {t('landing.flashSale')}
                 </span>
                 <span className="font-medium tracking-tight text-xs sm:text-sm flex items-center gap-1.5 sm:gap-2 whitespace-nowrap overflow-hidden text-ellipsis min-w-0">
-                  <span className="truncate">{t('landing.premiumFor')} <span className="font-bold text-black">₦300,000/yr</span></span>
-                  <span className="text-black/50 line-through text-[10px] sm:text-xs shrink-0 hidden sm:inline">₦360,000</span>
-                  <span className="text-emerald-600 font-bold text-[10px] sm:text-xs tracking-tight shrink-0 hidden lg:inline">{t('landing.save', { amount: '₦60,000' })}</span>
+                  <span className="truncate">{t('landing.premiumFor')} <span className="font-bold text-black">₦336,600/yr</span></span>
+                  <span className="text-black/50 line-through text-[10px] sm:text-xs shrink-0 hidden sm:inline">₦396,000</span>
+                  <span className="text-emerald-600 font-bold text-[10px] sm:text-xs tracking-tight shrink-0 hidden lg:inline">{t('landing.save', { amount: '₦59,400' })}</span>
                 </span>
                 <Link href="/pricing" onClick={() => setShowBanner(false)} className="bg-[#1e293b] text-white px-2 sm:px-4 py-1.5 rounded-md font-semibold hover:bg-[#0f172a] transition-all hover:scale-105 active:scale-95 text-[10px] sm:text-xs whitespace-nowrap ml-auto sm:ml-1 shadow-sm shrink-0">
                   {t('landing.claimOffer')}

@@ -483,7 +483,7 @@ service cloud.firestore {
                       fieldsUnchanged(['businessId'].toSet()) &&
                       (
                         hasPermission('manage_inventory') ||
-                        ((hasPermission('record_sales') || hasPermission('void_sales')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt']))
+                        ((hasPermission('record_sales') || hasPermission('void_sales')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'batches', 'expiryDate', 'updatedAt']))
                       ));
       allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
                       isRequestingUserStaff() &&
@@ -521,10 +521,12 @@ service cloud.firestore {
                                 isRequestingUserMemberOf(resource.data.get('businessId', null)) &&
                                 isSubscriptionActive(resource.data.get('businessId', null)) &&
                                 (
-                                  // 1. Invoice "mark as paid" flow (managers with record_sales).
-                                  (isRequestingUserManager() &&
+                                  // 1. Invoice "mark as paid" & partial-payment installment collection
+                                  //    (staff/managers with record_sales). Original items, total, subtotal,
+                                  //    businessId, and createdAt remain strictly immutable.
+                                  (isRequestingUserStaff() &&
                                    hasPermission('record_sales') &&
-                                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])) ||
+                                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'amountPaid', 'balanceDue', 'payments', 'lastPaymentAt', 'updatedAt'])) ||
                                   // 2. Sale refund flow (staff with void_sales). Original items, total,
                                   //    businessId, and createdAt remain strictly immutable.
                                   (isRequestingUserStaff() &&

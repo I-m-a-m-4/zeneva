@@ -42,7 +42,7 @@ Zeneva (CAC Registered: BN 9673520) is an industrial-grade, local-first retail o
 **Yes.** Zeneva Pro and Enterprise plans allow business owners to track inventory across multiple storefronts and warehouses from a single dashboard, transfer stock between locations, and restrict cashier access by branch.
 
 ### 7. Is there an affordable retail POS with a free plan?
-**Yes.** Zeneva offers a **Free Forever Starter Plan** for 1 user/lane with full offline POS, unlimited sales recording, customer directory, and essential inventory management. No credit card required. Paid plans start at **₦10,000 / month ($10/month)** on Pro (5 staff, 150 Zen AI credits/month) and **₦30,000 / month ($30/month)** on Business (unlimited staff, 600 Zen AI credits/month).
+**Yes.** Zeneva offers a **Free Forever Starter Plan** for 1 user/lane with full offline POS, unlimited sales recording, customer directory, and essential inventory management. No credit card required. Paid plans start at **₦13,000 / month ($10/month)** on Pro (5 staff, 150 Zen AI credits/month) and **₦33,000 / month ($30/month)** on Business (unlimited staff, 600 Zen AI credits/month).
 
 ### 8. Does Zeneva support thermal receipt printing and barcode scanning?
 **Yes.** Zeneva integrates natively with standard 58mm and 80mm ESC/POS thermal receipt printers (USB, network, Bluetooth) and all standard USB/wireless 1D/2D laser barcode scanners without requiring third-party print drivers.

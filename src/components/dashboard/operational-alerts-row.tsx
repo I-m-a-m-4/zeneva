@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeToDate } from '@/lib/utils';
 import { summarizeInventoryExpiry } from '@/lib/expiry';
+import { receiptBalanceDue } from '@/lib/payments';
 import { useI18n } from '@/context/i18n-context';
 import type { Customer, Product, Receipt } from '@/types';
 
@@ -63,11 +64,7 @@ export function OperationalAlertsRow({
 
     for (const r of receipts || []) {
       if (!r) continue;
-      const effectiveStatus = r.status || (r.paymentMethod === 'Invoice' ? 'unpaid' : 'paid');
-      const isOwing = effectiveStatus === 'unpaid' || effectiveStatus === 'pending';
-      if (!isOwing) continue;
-
-      const amount = Number(r.total) || 0;
+      const amount = receiptBalanceDue(r);
       if (amount <= 0) continue;
 
       const cid = r.customer?.id || r.customerId;

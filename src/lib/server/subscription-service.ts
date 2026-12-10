@@ -1,7 +1,7 @@
 import { adminFirestore, adminAuth } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { notifyAdminsOfSubscription } from './notifications';
-import { FOUNDING_PRO_MONTHLY_NGN, PLAN_MONTHLY_PRICE } from '@/lib/plan';
+import { FOUNDING_PRO_MONTHLY_NGN, LEGACY_BUSINESS_MONTHLY_NGN, PLAN_MONTHLY_PRICE } from '@/lib/plan';
 
 export type SubscriptionVerificationParams = {
   reference: string;
@@ -31,14 +31,19 @@ const PRICES: Record<string, { ngn: number; usd: number }> = {
  * Founding Merchants (e.g. UV Electric) and merchants paying from older
  * installed desktop builds never have real payments rejected.
  *
- * All 12 discounted cycle totals are mutually disjoint:
+ * Business NGN accepts both the current standard rate (₦33,000) and the
+ * legacy Desktop v3.5.10–v3.5.18 rate (₦30,000) during app rollout so
+ * merchants paying from older desktop installs never have payments rejected.
+ *
+ * All 16 discounted cycle totals are mutually disjoint:
  *   Pro ₦13k: 13,000 | 37,050 | 70,200 | 132,600
  *   Pro ₦10k: 10,000 | 28,500 | 54,000 | 102,000
+ *   Biz ₦33k: 33,000 | 94,050 | 178,200 | 336,600
  *   Biz ₦30k: 30,000 | 85,500 | 162,000 | 306,000
  */
 const ACCEPTED_MONTHLY_PRICES: Record<string, { ngn: number[]; usd: number[] }> = {
   pro: { ngn: [PLAN_MONTHLY_PRICE.pro.NGN, FOUNDING_PRO_MONTHLY_NGN], usd: [PLAN_MONTHLY_PRICE.pro.USD] },
-  business: { ngn: [PLAN_MONTHLY_PRICE.business.NGN], usd: [PLAN_MONTHLY_PRICE.business.USD] },
+  business: { ngn: [PLAN_MONTHLY_PRICE.business.NGN, LEGACY_BUSINESS_MONTHLY_NGN], usd: [PLAN_MONTHLY_PRICE.business.USD] },
 };
 
 const CYCLES: Record<string, { months: number; discount: number }> = {
@@ -233,7 +238,7 @@ export async function verifyAndApplySubscription(
   const currencyKey = currency === 'USD' ? 'usd' : 'ngn';
   let targetPlan = (params.planId || metaPlan || '').toLowerCase();
   if (targetPlan !== 'pro' && targetPlan !== 'business') {
-    // First match exact cycle totals across Pro (13k & 10k) and Business (30k)
+    // First match exact cycle totals across Pro (13k & 10k) and Business (33k & 30k)
     // so multi-month Pro payments (e.g. ₦37,050 / ₦70,200 / ₦132,600) are never
     // misclassified as Business when webhook metadata omits `planId`.
     const cycleValues = Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>;

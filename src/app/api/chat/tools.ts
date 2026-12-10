@@ -30,6 +30,13 @@ import {
   REFUND_METHODS,
 } from '@/lib/refunds';
 import { normalizeMultiplier, resolveCatalogUnitPrice } from '@/lib/uom';
+import {
+  hasReceiptBalanceDue,
+  normalizePaymentRecordMethod,
+  receiptAmountPaid,
+  receiptBalanceDue,
+  receiptPaymentStatus,
+} from '@/lib/payments';
 import type { PricingTier, RefundMethod } from '@/types';
 
 /**
@@ -1300,22 +1307,59 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
     }),
 
     getExpiringProducts: tool({
-      description: 'Products whose expiry date falls within the next N days, or already expired.',
+      description: 'Products (and individual expiry batches when tracked) whose expiry date falls within the next N days, or already expired.',
       inputSchema: z.object({ withinDays: z.number().min(1).max(365).default(30) }),
       execute: async ({ withinDays }) => {
         try {
           const now = Date.now();
           const horizon = now + withinDays * DAY_MS;
-          const rows = (await allProducts())
-            .filter((p) => p.expiryDate && toMillis(p.expiryDate) > 0)
-            .map((p) => ({ p, at: toMillis(p.expiryDate) }))
-            .filter((x) => x.at <= horizon)
+          const rawRows: Array<{
+            p: any;
+            at: number;
+            qty: number;
+            unitCost: number;
+            batchNumber?: string;
+            batchExpiryIso?: string;
+          }> = [];
+          for (const p of await allProducts()) {
+            const activeBatches = Array.isArray(p.batches)
+              ? p.batches.filter((b: any) => b && (Number(b.quantity) || 0) > 0 && b.expiryDate && toMillis(b.expiryDate) > 0)
+              : [];
+            if (activeBatches.length > 0) {
+              for (const b of activeBatches) {
+                const at = toMillis(b.expiryDate);
+                if (at > 0 && at <= horizon) {
+                  rawRows.push({
+                    p,
+                    at,
+                    qty: Number(b.quantity) || 0,
+                    unitCost: Number(b.costPrice ?? p.costPrice ?? p.price ?? 0) || 0,
+                    batchNumber: b.batchNumber || undefined,
+                    batchExpiryIso: new Date(at).toISOString(),
+                  });
+                }
+              }
+            } else if (p.expiryDate && toMillis(p.expiryDate) > 0) {
+              const at = toMillis(p.expiryDate);
+              if (at <= horizon) {
+                rawRows.push({
+                  p,
+                  at,
+                  qty: Number(p.stock) || 0,
+                  unitCost: Number(p.costPrice ?? p.price ?? 0) || 0,
+                });
+              }
+            }
+          }
+          const rows = rawRows
             .sort((a, b) => a.at - b.at)
             .map((x) => ({
               ...slimProduct(x.p),
+              ...(x.batchExpiryIso ? { expiryDate: x.batchExpiryIso, stock: x.qty } : {}),
+              ...(x.batchNumber ? { batchNumber: x.batchNumber } : {}),
               daysRemaining: Math.ceil((x.at - now) / DAY_MS),
               expired: x.at < now,
-              valueAtRisk: round2((x.p.stock ?? 0) * (x.p.costPrice ?? x.p.price ?? 0)),
+              valueAtRisk: round2(x.qty * x.unitCost),
             }));
           return {
             type: 'PRODUCT_LIST',
@@ -2266,27 +2310,29 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
     }),
 
     getUnpaidInvoices: tool({
-      description: 'Outstanding receipts that are unpaid or pending — money owed to the business.',
+      description: 'Outstanding invoices and partially paid sales with a remaining balance owed to the business.',
       inputSchema: z.object({ days: z.number().min(7).max(365).default(90) }),
       execute: async ({ days }) => {
         try {
           const rows = (await receiptsSince(days))
-            .filter((r) => r.paymentMethod === 'Invoice' && (r.status === 'unpaid' || r.status === 'pending'))
+            .filter((r) => hasReceiptBalanceDue(r))
             .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
-          const owed = rows.reduce((s, r) => s + (r.total ?? 0), 0);
+          const owed = rows.reduce((s, r) => s + receiptBalanceDue(r), 0);
           return {
             type: 'TABLE',
-            title: 'Outstanding payments',
+            title: 'Outstanding balances & unpaid invoices',
             currency,
             totalOwed: round2(owed),
             count: rows.length,
-            columns: ['Age (days)', 'Receipt', 'Customer', 'Amount', 'Status'],
+            columns: ['Age (days)', 'Receipt', 'Customer', 'Total', 'Paid', 'Balance Due', 'Status'],
             rows: rows.slice(0, 25).map((r) => ({
               'Age (days)': Math.floor((Date.now() - toMillis(r.createdAt)) / DAY_MS),
               Receipt: r.receiptNumber ?? r.id.slice(0, 8),
-              Customer: r.customer?.name ?? 'Walk-in',
-              Amount: round2(r.total ?? 0),
-              Status: r.status,
+              Customer: r.customer?.name ?? r.customerName ?? 'Walk-in',
+              Total: round2(r.total ?? 0),
+              Paid: round2(receiptAmountPaid(r)),
+              'Balance Due': round2(receiptBalanceDue(r)),
+              Status: receiptPaymentStatus(r),
             })),
           };
         } catch (e: any) { return fail('Failed to load unpaid invoices', e); }
@@ -3280,19 +3326,19 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
 
     proposeMarkInvoicePaid: tool({
       description:
-        'Propose marking an unpaid or pending customer invoice as Paid. Streams an approval card. Does NOT write to the database.',
+        'Propose marking an unpaid, pending, or partially paid customer invoice/sale as fully Paid. Streams an approval card. Does NOT write to the database.',
       inputSchema: z.object({
         receiptQuery: z.string().describe('Invoice/receipt number, receipt ID, or customer name.'),
-        confirmedByOwner: z.boolean().describe('True only if the owner confirmed payment was received.'),
+        confirmedByOwner: z.boolean().describe('True only if the owner confirmed full remaining payment was received.'),
       }),
       execute: async (p) => {
         try {
           if (!p.confirmedByOwner) {
-            return { error: 'Confirm with the owner that full payment has been received before proposing to mark the invoice paid.' };
+            return { error: 'Confirm with the owner that full remaining payment has been received before proposing to mark the invoice paid.' };
           }
           const qLower = p.receiptQuery.trim().toLowerCase().replace(/^#/, '');
           const unpaid = (await receiptsSince(365))
-            .filter((r) => r.status === 'unpaid' || r.status === 'pending')
+            .filter((r) => hasReceiptBalanceDue(r))
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
 
           let match = unpaid.find((r) => {
@@ -3309,22 +3355,23 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             } else if (byCustomer.length > 1) {
               return {
                 type: 'TABLE',
-                title: `Multiple unpaid invoices for "${p.receiptQuery}"`,
+                title: `Multiple open balances for "${p.receiptQuery}"`,
                 currency,
-                columns: ['Receipt', 'Customer', 'Amount', 'Status'],
+                columns: ['Receipt', 'Customer', 'Total', 'Balance Due', 'Status'],
                 rows: byCustomer.slice(0, 8).map((r) => ({
                   Receipt: r.receiptNumber ?? r.id.slice(0, 8),
                   Customer: r.customer?.name ?? r.customerName ?? 'Walk-in',
-                  Amount: round2(r.total ?? 0),
-                  Status: r.status,
+                  Total: round2(r.total ?? 0),
+                  'Balance Due': round2(receiptBalanceDue(r)),
+                  Status: receiptPaymentStatus(r),
                 })),
-                note: 'Ask the owner which exact invoice number they want to mark paid.',
+                note: 'Ask the owner which exact receipt/invoice number they want to mark paid.',
               };
             }
           }
 
           if (!match) {
-            return { error: `No unpaid invoice matching "${p.receiptQuery}" was found.` };
+            return { error: `No unpaid or partially paid receipt matching "${p.receiptQuery}" was found.` };
           }
 
           const rNum = match.receiptNumber || match.id.slice(0, 8);
@@ -3335,13 +3382,109 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             receiptId: match.id,
             receiptNumber: rNum,
             customerName: match.customer?.name || match.customerName || 'Walk-in',
-            amount: round2(match.total ?? 0),
+            amount: round2(receiptBalanceDue(match)),
             createdAt: new Date(toMillis(match.createdAt)).toISOString(),
-            reason: `Mark invoice #${rNum} as Paid`,
+            reason: `Mark #${rNum} as Paid`,
             status: 'PENDING_APPROVAL',
             currency,
           };
         } catch (e: any) { return fail('Failed to prepare invoice settlement', e); }
+      },
+    }),
+
+    proposeRecordPayment: tool({
+      description:
+        'Propose recording a partial installment or full balance payment against an unpaid invoice or partially paid sale. Streams an approval card. Does NOT write to the database.',
+      inputSchema: z.object({
+        receiptQuery: z.string().describe('Receipt/invoice number, receipt ID, or customer name.'),
+        amount: z.number().positive().optional().describe('Amount received now. Omit to pay the entire remaining balance.'),
+        paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Card']).default('Cash'),
+        note: z.string().optional().describe('Optional payment note or transfer reference.'),
+        confirmedByOwner: z.boolean().describe('True only if the owner confirmed this payment was received.'),
+      }),
+      execute: async (p) => {
+        try {
+          if (!p.confirmedByOwner) {
+            return { error: 'Confirm the payment amount and method with the owner before proposing to record it.' };
+          }
+          const qLower = p.receiptQuery.trim().toLowerCase().replace(/^#/, '');
+          const openRows = (await receiptsSince(365))
+            .filter((r) => hasReceiptBalanceDue(r))
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+
+          let match = openRows.find((r) => {
+            const rn = String(r.receiptNumber || '').toLowerCase().replace(/^#/, '');
+            return rn === qLower || r.id.toLowerCase() === qLower || r.id.toLowerCase().startsWith(qLower);
+          });
+
+          if (!match) {
+            const byCustomer = openRows.filter((r) =>
+              String(r.customer?.name || r.customerName || '').toLowerCase().includes(qLower),
+            );
+            if (byCustomer.length === 1) {
+              match = byCustomer[0];
+            } else if (byCustomer.length > 1) {
+              return {
+                type: 'TABLE',
+                title: `Multiple open balances for "${p.receiptQuery}"`,
+                currency,
+                columns: ['Receipt', 'Customer', 'Total', 'Paid', 'Balance Due'],
+                rows: byCustomer.slice(0, 8).map((r) => ({
+                  Receipt: r.receiptNumber ?? r.id.slice(0, 8),
+                  Customer: r.customer?.name ?? r.customerName ?? 'Walk-in',
+                  Total: round2(r.total ?? 0),
+                  Paid: round2(receiptAmountPaid(r)),
+                  'Balance Due': round2(receiptBalanceDue(r)),
+                })),
+                note: 'Ask the owner which exact receipt/invoice number this payment applies to.',
+              };
+            }
+          }
+
+          if (!match) {
+            return { error: `No open balance matching "${p.receiptQuery}" was found.` };
+          }
+
+          const currentPaid = receiptAmountPaid(match);
+          const currentBalance = receiptBalanceDue(match);
+          const payAmount = p.amount !== undefined ? round2(p.amount) : currentBalance;
+          if (payAmount <= 0) {
+            return { error: 'Payment amount must be greater than zero.' };
+          }
+          if (payAmount > currentBalance + 0.01) {
+            return {
+              error: `Amount (${payAmount.toLocaleString()}) exceeds the remaining balance due (${currentBalance.toLocaleString()}) on #${match.receiptNumber || match.id.slice(0, 8)}.`,
+            };
+          }
+
+          const applied = payAmount >= currentBalance - 0.01 ? currentBalance : payAmount;
+          const remainingAfter = round2(Math.max(0, currentBalance - applied));
+          const isFullSettlement = remainingAfter <= 0.01;
+          const method = normalizePaymentRecordMethod(p.paymentMethod);
+          const rNum = match.receiptNumber || match.id.slice(0, 8);
+
+          return {
+            type: 'PROPOSAL',
+            action: 'RECORD_PAYMENT',
+            proposalId: `prop_pay_${match.id}_${Math.round(applied * 100)}`,
+            receiptId: match.id,
+            receiptNumber: rNum,
+            customerName: match.customer?.name || match.customerName || 'Walk-in',
+            saleTotal: round2(match.total ?? 0),
+            alreadyPaid: round2(currentPaid),
+            currentBalance: round2(currentBalance),
+            amount: applied,
+            remainingAfter: isFullSettlement ? 0 : remainingAfter,
+            isFullSettlement,
+            paymentMethod: method,
+            note: p.note?.trim() || '',
+            reason: isFullSettlement
+              ? `Settle remaining ${currency}${applied.toLocaleString()} balance on #${rNum} via ${method}`
+              : `Record ${currency}${applied.toLocaleString()} partial payment on #${rNum} via ${method} (${currency}${remainingAfter.toLocaleString()} left)`,
+            status: 'PENDING_APPROVAL',
+            currency,
+          };
+        } catch (e: any) { return fail('Failed to prepare payment proposal', e); }
       },
     }),
 

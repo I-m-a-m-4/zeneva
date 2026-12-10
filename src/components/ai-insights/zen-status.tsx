@@ -66,6 +66,7 @@ const TOOL_LINES: Record<string, string> = {
   proposeLowStockThreshold: 'Drafting threshold change',
   proposeSale: 'Ringing up the sale',
   proposeRefund: 'Preparing sale refund',
+  proposeRecordPayment: 'Drafting payment record',
   proposeMarkInvoicePaid: 'Drafting invoice settlement',
   proposeRecordExpense: 'Drafting expense record',
   searchWebForImages: 'Searching web for images',

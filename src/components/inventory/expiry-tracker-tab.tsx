@@ -28,6 +28,8 @@ import {
 } from '@/components/ui/table';
 import { CachedImage } from '@/components/shared/cached-image';
 import { cn, smartSearchMatch } from '@/lib/utils';
+import { useIncrementalList } from '@/hooks/use-incremental-list';
+import { IncrementalListSentinel } from '@/components/shared/incremental-list-sentinel';
 import { downloadCsv } from '@/lib/csv';
 import { formatStockBreakdown } from '@/lib/uom';
 import {
@@ -133,7 +135,8 @@ export function ExpiryTrackerTab({
           smartSearchMatch(p.name, q) ||
           smartSearchMatch(p.sku, q) ||
           smartSearchMatch(p.barcode, q) ||
-          smartSearchMatch(p.category, q);
+          smartSearchMatch(p.category, q) ||
+          (entry.batchNumber ? smartSearchMatch(entry.batchNumber, q) : false);
         if (!matches) return false;
       }
       return true;
@@ -146,10 +149,21 @@ export function ExpiryTrackerTab({
     [visibleEntries, inStockOnly],
   );
 
+  const {
+    visibleItems: visibleExpiryEntries,
+    hasMore: hasMoreExpiryEntries,
+    loadMore: loadMoreExpiryEntries,
+    sentinelRef: expirySentinelRef,
+  } = useIncrementalList(finalEntries, {
+    initialCount: 60,
+    step: 60,
+    resetKey: `${filterMode}|${inStockOnly}|${searchTerm}`,
+  });
+
   const handleExportExpiryCsv = () => {
     if (!canExportData || finalEntries.length === 0) return;
     const rows: (string | number)[][] = [
-      ['Product Name', 'SKU', 'Category', 'Expiry Date', 'Status', 'Days Left', 'Stock On Hand', 'Unit Price', 'Retail Value at Risk'],
+      ['Product Name', 'SKU', 'Category', 'Batch / Lot #', 'Expiry Date', 'Status', 'Days Left', 'Batch Stock On Hand', 'Unit Price', 'Retail Value at Risk'],
     ];
     for (const entry of finalEntries) {
       const p = entry.product;
@@ -157,6 +171,7 @@ export function ExpiryTrackerTab({
         p.name,
         p.sku || '',
         p.category || '',
+        entry.batchNumber || (entry.isBatchEntry ? 'Tracked Batch' : ''),
         entry.expiryDate ? entry.expiryDate.toISOString().split('T')[0] : 'No Expiry Date',
         BUCKET_META[entry.bucket].label,
         entry.daysLeft ?? '',
@@ -173,9 +188,10 @@ export function ExpiryTrackerTab({
     const meta = BUCKET_META[entry.bucket];
     const breakdown = formatStockBreakdown(entry.stock, p.baseUnit, p.uomConversions);
 
+    const rowKey = entry.batchId ? `${p.id}:${entry.batchId}` : p.id;
     return (
       <TableRow
-        key={p.id}
+        key={rowKey}
         className={cn('hover:bg-muted/50 cursor-pointer transition-colors', meta.rowTint)}
         onClick={() => onOpenDetails(p.id)}
       >
@@ -189,10 +205,30 @@ export function ExpiryTrackerTab({
           </div>
         </TableCell>
         <TableCell>
-          <div className="font-medium text-sm text-foreground">{p.name}</div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-medium text-sm text-foreground">{p.name}</span>
+            {entry.batchNumber && (
+              <Badge variant="outline" className="text-[10px] font-mono h-4 px-1.5 bg-primary/5 border-primary/25 text-primary">
+                {entry.batchNumber}
+              </Badge>
+            )}
+            {entry.isBatchEntry && !entry.batchNumber && (entry.otherBatchesCount || 0) > 0 && (
+              <Badge variant="outline" className="text-[10px] h-4 px-1.5 bg-muted/70 text-muted-foreground">
+                Batch
+              </Badge>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 flex-wrap">
             {p.sku && <span className="font-mono bg-muted px-1 rounded">{p.sku}</span>}
             {p.category && <span>{p.category}</span>}
+            {(entry.otherBatchesStock || 0) > 0 && (
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                +{entry.otherBatchesStock?.toLocaleString()} {p.baseUnit || 'units'} in other batch
+                {entry.nextLaterBatchExpiryDate
+                  ? ` (next exp ${entry.nextLaterBatchExpiryDate.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })})`
+                  : ''}
+              </span>
+            )}
           </div>
         </TableCell>
         <TableCell className="whitespace-nowrap">
@@ -440,7 +476,7 @@ export function ExpiryTrackerTab({
               title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
               onClick={() =>
                 onBulkDiscountExpiring(
-                  finalEntries.map((e) => e.product.id),
+                  Array.from(new Set(finalEntries.map((e) => e.product.id))),
                   'Reduce selling price by 20% for these expiring clearance products',
                 )
               }
@@ -525,8 +561,17 @@ export function ExpiryTrackerTab({
                   <TableHead className="text-right font-semibold">Actions</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>{finalEntries.map(renderEntryRow)}</TableBody>
+              <TableBody>{visibleExpiryEntries.map(renderEntryRow)}</TableBody>
             </Table>
+          )}
+          {hasMoreExpiryEntries && (
+            <IncrementalListSentinel
+              sentinelRef={expirySentinelRef}
+              visibleCount={visibleExpiryEntries.length}
+              totalCount={finalEntries.length}
+              label="items"
+              onLoadMore={loadMoreExpiryEntries}
+            />
           )}
         </CardContent>
       </Card>

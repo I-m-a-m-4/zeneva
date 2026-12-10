@@ -255,8 +255,8 @@ const PLATFORMS: { icon: IconType; label: string; detail: string }[] = [
  */
 const PLANS = [
   { name: 'Starter', price: 'Free', products: '50 products', staff: '1 staff account', ai: '3 Zen AI credits a month' },
-  { name: 'Pro', price: 'NGN 10,000 / $10 a month', products: '1,500 products', staff: '5 staff accounts', ai: '150 Zen AI credits a month', featured: true },
-  { name: 'Business', price: 'NGN 30,000 / $30 a month', products: 'Unlimited products', staff: 'Unlimited staff', ai: '600 Zen AI credits a month' },
+  { name: 'Pro', price: 'NGN 13,000 / $10 a month', products: 'Unlimited products', staff: '5 staff accounts', ai: '150 Zen AI credits a month', featured: true },
+  { name: 'Business', price: 'NGN 33,000 / $30 a month', products: 'Unlimited products', staff: 'Unlimited staff', ai: '600 Zen AI credits a month' },
 ];
 
 /**

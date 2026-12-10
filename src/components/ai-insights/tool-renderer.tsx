@@ -1558,6 +1558,7 @@ export function ProposalCard({ result, onApprove, onReject }: {
     THRESHOLD_CHANGE: <TrendingUp className="w-4 h-4 text-amber-500" />,
     RECORD_SALE: <ReceiptText className="w-4 h-4 text-orange-500" />,
     REFUND_SALE: <RotateCcw className="w-4 h-4 text-amber-600" />,
+    RECORD_PAYMENT: <Wallet className="w-4 h-4 text-emerald-600" />,
     MARK_INVOICE_PAID: <FileCheck2 className="w-4 h-4 text-emerald-600" />,
     RECORD_EXPENSE: <Wallet className="w-4 h-4 text-rose-500" />,
     COST_PRICES: <Coins className="w-4 h-4 text-teal-500" />,
@@ -1570,6 +1571,7 @@ export function ProposalCard({ result, onApprove, onReject }: {
     THRESHOLD_CHANGE: 'Low-stock threshold',
     RECORD_SALE: result.priceTier === 'wholesale' ? 'Record wholesale sale' : 'Record a sale',
     REFUND_SALE: result.isFullRefund ? 'Full sale refund' : 'Partial sale refund',
+    RECORD_PAYMENT: result.isFullSettlement ? 'Settle remaining balance' : 'Record partial payment',
     MARK_INVOICE_PAID: 'Mark invoice paid',
     RECORD_EXPENSE: 'Record expense',
     COST_PRICES: 'Cost prices',
@@ -1580,6 +1582,7 @@ export function ProposalCard({ result, onApprove, onReject }: {
   const isRejected = result.status === 'REJECTED';
   const isSale = result.action === 'RECORD_SALE';
   const isRefund = result.action === 'REFUND_SALE';
+  const isRecordPayment = result.action === 'RECORD_PAYMENT';
   const isMarkPaid = result.action === 'MARK_INVOICE_PAID';
   const isExpense = result.action === 'RECORD_EXPENSE';
   const isCostList = result.action === 'COST_PRICES';
@@ -1711,6 +1714,31 @@ export function ProposalCard({ result, onApprove, onReject }: {
                 {result.restock ? `Restock (+${Number(result.restockUnits ?? 0)} base units)` : 'No restock (damaged/unsellable)'}
               </span>
             </div>
+          </div>
+        </div>
+      ) : isRecordPayment ? (
+        <div className="p-2.5 bg-emerald-500/10 rounded-lg border border-emerald-500/30 text-xs space-y-1.5 mb-3">
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Receipt / Invoice</span>
+            <span className="font-mono font-semibold text-foreground">#{result.receiptNumber}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Customer</span>
+            <span className="font-medium text-foreground truncate">{result.customerName}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Method</span>
+            <span className="font-medium text-foreground">{result.paymentMethod || 'Cash'}</span>
+          </div>
+          <div className="flex justify-between font-bold text-sm pt-1 border-t border-emerald-500/20 text-emerald-700 dark:text-emerald-400">
+            <span>Payment Amount</span>
+            <span className="tabular-nums">{cash(result.amount)}</span>
+          </div>
+          <div className="flex justify-between text-muted-foreground">
+            <span>Remaining Balance</span>
+            <span className="font-semibold text-foreground tabular-nums">
+              {Number(result.remainingAfter ?? 0) <= 0.01 ? `${cash(0)} (Paid in full)` : cash(result.remainingAfter)}
+            </span>
           </div>
         </div>
       ) : isMarkPaid ? (

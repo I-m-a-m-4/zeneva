@@ -35,7 +35,7 @@ import Calculator from '@/components/shared/calculator';
 import ZenAIWidget from '@/components/shared/zen-ai-widget';
 import { FeatureUpdateModal } from '@/components/shared/feature-update-modal';
 import { GiftModal } from '@/components/shared/gift-modal';
-import { usePOS } from '@/context/pos-context';
+import { usePOSCatalog } from '@/context/pos-context';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeToDate, getCountryFromIP } from '@/lib/utils';
 import { isPaidPlan, getTrialDaysRemaining, isPaidPlanExpired, isCoreFeatureBlocked, isTrialActive, isFoundingMerchantEmail } from '@/lib/plan';
@@ -223,7 +223,7 @@ export default function AuthenticatedLayout({
     isImpersonating,
     stopImpersonation,
     isDesktopApp: posIsDesktop,
-  } = usePOS();
+  } = usePOSCatalog();
 
   // Track how long this user is actively using the app
   useSessionTracker(user?.uid);
@@ -1796,9 +1796,9 @@ export default function AuthenticatedLayout({
                 </DropdownMenu>
               </SidebarFooter>
             </Sidebar>
-            <div className="flex-1 flex flex-col overflow-hidden bg-background relative">
+            <div className="flex-1 flex flex-col overflow-hidden bg-background relative print:overflow-visible print:h-auto">
               {isReadOnly && (
-                <div className="bg-red-500/10 border-b border-red-500/30 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-20 animate-in fade-in">
+                <div className="no-print bg-red-500/10 border-b border-red-500/30 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-20 animate-in fade-in">
                   <div className="flex items-center gap-2 text-red-700 dark:text-red-400 text-xs sm:text-sm font-medium min-w-0">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
                     <span className="truncate sm:whitespace-normal">
@@ -1811,7 +1811,7 @@ export default function AuthenticatedLayout({
                 </div>
               )}
               {showTrialWarning && !isTrialWarningDismissed && (
-                <div className="bg-orange-50 dark:bg-orange-950/20 border-b border-orange-200 dark:border-orange-800/40 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-20 animate-in fade-in">
+                <div className="no-print bg-orange-50 dark:bg-orange-950/20 border-b border-orange-200 dark:border-orange-800/40 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-20 animate-in fade-in">
                   <div className="flex items-center gap-2 text-orange-800 dark:text-orange-300 text-xs sm:text-sm font-medium min-w-0">
                     <Clock className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
                     <span className="truncate sm:whitespace-normal">

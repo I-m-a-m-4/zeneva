@@ -3,9 +3,11 @@ import ReceiptDetails from "@/components/receipts/receipt-details";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useSearchParams, notFound, useRouter } from "next/navigation";
-import { ArrowLeft, Download, Printer, RotateCcw, Share2, Loader2, PlusCircle, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Printer, RotateCcw, Share2, Loader2, PlusCircle, Trash2, Wallet } from "lucide-react";
 import { ProcessRefundDialog } from "@/components/receipts/process-refund-dialog";
+import { RecordPaymentDialog } from "@/components/invoices/record-payment-dialog";
 import { isReceiptFullyRefunded } from "@/lib/refunds";
+import { hasReceiptBalanceDue } from "@/lib/payments";
 import * as React from "react";
 import { useRef, Suspense } from "react";
 import {
@@ -66,6 +68,7 @@ function ReceiptContent() {
   const [mounted, setMounted] = React.useState(false);
   const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
   const [isRefundDialogOpen, setIsRefundDialogOpen] = React.useState(false);
+  const [isPaymentDialogOpen, setIsPaymentDialogOpen] = React.useState(false);
   const [isVoiding, setIsVoiding] = React.useState(false);
   const [hasVoided, setHasVoided] = React.useState(false);
   const [isDownloading, setIsDownloading] = React.useState(false);
@@ -351,14 +354,23 @@ function ReceiptContent() {
 
       <div
         ref={receiptScrollerRef}
-        className="invoice-preview-scroll max-h-[calc(100vh-280px)] overflow-y-auto"
+        className="invoice-preview-scroll max-h-[calc(100vh-280px)] overflow-y-auto print:max-h-none print:overflow-visible"
       >
-        <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden">
+        <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden print:border-none print:rounded-none print:overflow-visible">
           <ReceiptDetails receipt={receipt} business={business} currencySymbol={currencySymbol} isInvoice={isInvoice} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-3 no-print">
+        {user && hasReceiptBalanceDue(receipt) && (
+          <Button
+            onClick={() => setIsPaymentDialogOpen(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white"
+            disabled={isVoiding}
+          >
+            <Wallet className="mr-2 h-4 w-4" /> Record Payment
+          </Button>
+        )}
         {user && (
           <Button asChild variant="outline">
             <Link href="/sales/pos/select-products"><PlusCircle className="mr-2 h-4 w-4" /> New Sale</Link>
@@ -395,6 +407,13 @@ function ReceiptContent() {
         receipt={receipt}
         open={isRefundDialogOpen}
         onOpenChange={setIsRefundDialogOpen}
+      />
+
+      <RecordPaymentDialog
+        receipt={receipt}
+        open={isPaymentDialogOpen}
+        onOpenChange={setIsPaymentDialogOpen}
+        via="receipts"
       />
 
       <Dialog open={isVoidDialogOpen} onOpenChange={(open) => !open && !isVoiding && setIsVoidDialogOpen(false)}>

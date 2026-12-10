@@ -2,6 +2,7 @@
 'use client';
 
 import * as React from 'react';
+import dynamic from 'next/dynamic';
 import { hasUserPermission } from '@/lib/permissions';
 import {
   Card,
@@ -40,7 +41,9 @@ import { useFirestore } from '@/firebase';
 import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
-import CustomerImportDialog from '@/components/customers/smart-import/customer-import-dialog';
+const CustomerImportDialog = dynamic(() => import('@/components/customers/smart-import/customer-import-dialog'), { ssr: false });
+import { useIncrementalList } from '@/hooks/use-incremental-list';
+import { IncrementalListSentinel } from '@/components/shared/incremental-list-sentinel';
 import { useRouter } from 'next/navigation';
 import { useBranch } from '@/context/branch-context';
 import NProgress from 'nprogress';
@@ -55,7 +58,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { CustomerAnalyticsTab } from '@/components/customers/customer-analytics-tab';
+const CustomerAnalyticsTab = dynamic(() => import('@/components/customers/customer-analytics-tab').then(m => m.CustomerAnalyticsTab), { ssr: false });
 import { cn } from '@/lib/utils';
 import { downloadCsv } from '@/lib/csv';
 import { logExportEvent } from '@/lib/export-telemetry';
@@ -173,12 +176,12 @@ export default function CustomersPage() {
   const [isFixingHealth, setIsFixingHealth] = React.useState(false);
 
   const [searchTerm, setSearchTerm] = React.useState('');
+  const deferredSearchTerm = React.useDeferredValue(searchTerm);
   const [sortBy, setSortBy] = React.useState<'recent' | 'spent' | 'loyalty' | 'name'>('spent');
   const [searchedCustomers, setSearchedCustomers] = React.useState<Customer[] | null>(null);
   const [isSearching, setIsSearching] = React.useState(false);
   const [segmentFilter, setSegmentFilter] = React.useState<SegmentKey | 'all'>('all');
   const [tagFilter, setTagFilter] = React.useState<string>('all');
-  const [page, setPage] = React.useState(0);
 
   // Sync optional `?segment=` query parameter (e.g., `/customers?segment=owing`)
   React.useEffect(() => {
@@ -451,12 +454,13 @@ export default function CustomersPage() {
       });
     }
 
-    let filtered = searchTerm.trim()
+    const q = deferredSearchTerm.trim().toLowerCase();
+    let filtered = q
       ? base.filter(c =>
-          c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          c.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          c.phone?.includes(searchTerm) ||
-          c.code?.toLowerCase().includes(searchTerm.toLowerCase())
+          c.name.toLowerCase().includes(q) ||
+          c.email?.toLowerCase().includes(q) ||
+          c.phone?.toLowerCase().includes(q) ||
+          c.code?.toLowerCase().includes(q)
         )
       : base;
 
@@ -509,26 +513,19 @@ export default function CustomersPage() {
     });
 
     return filtered;
-  }, [searchTerm, displayCustomers, allCustomersUnfiltered, sortBy, searchedCustomers, receipts, segmentFilter, tagFilter, segmentData, activeTab, healthFilter, healthReport]);
+  }, [deferredSearchTerm, displayCustomers, allCustomersUnfiltered, sortBy, searchedCustomers, receipts, segmentFilter, tagFilter, segmentData, activeTab, healthFilter, healthReport]);
 
-  // Switching tab or health filter changes what is listed, so the page has to
-  // reset with it — same reason as the filters below.
-  React.useEffect(() => {
-    setPage(0);
-  }, [activeTab, healthFilter]);
-
-  // Any change to what is being filtered has to reset the page, or a narrowed
-  // result set leaves the reader stranded on a page that no longer exists.
-  React.useEffect(() => {
-    setPage(0);
-  }, [searchTerm, segmentFilter, tagFilter, sortBy]);
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount - 1);
-  const visible = React.useMemo(
-    () => filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE),
-    [filtered, safePage],
-  );
+  // Progressive scroll-loading (matches POS & Inventory — no manual prev/next arrow buttons).
+  const {
+    visibleItems: visible,
+    hasMore: hasMoreCustomers,
+    loadMore: loadMoreCustomers,
+    sentinelRef: customersSentinelRef,
+  } = useIncrementalList(filtered, {
+    initialCount: 50,
+    step: 50,
+    resetKey: `${deferredSearchTerm}|${segmentFilter}|${tagFilter}|${sortBy}|${activeTab}|${healthFilter}`,
+  });
 
   const currencySymbol = React.useMemo(() => {
     const code = business?.settings?.currency || 'NGN';
@@ -1010,6 +1007,7 @@ export default function CustomersPage() {
               </TableBody>
             </Table>
           ) : filtered && filtered.length > 0 ? (
+            <>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -1127,6 +1125,16 @@ export default function CustomersPage() {
                 })}
               </TableBody>
             </Table>
+            {hasMoreCustomers && (
+              <IncrementalListSentinel
+                sentinelRef={customersSentinelRef}
+                visibleCount={visible.length}
+                totalCount={filtered.length}
+                label="customers"
+                onLoadMore={loadMoreCustomers}
+              />
+            )}
+          </>
           ) : (
             <div className="flex flex-col items-center justify-center h-full text-center p-12 border-2 border-dashed rounded-lg">
               <User className="h-12 w-12 text-muted-foreground" />
@@ -1153,13 +1161,12 @@ export default function CustomersPage() {
         </CardContent>
         {filtered && filtered.length > 0 && (
           <CardFooter className="flex flex-col border-t py-4 gap-4">
-            <div className="flex items-center justify-between w-full text-xs text-muted-foreground">
+            <div className="flex flex-col sm:flex-row items-center justify-between w-full gap-2 text-xs text-muted-foreground">
               <div className="flex items-center gap-2">
                 <span>{t('customers.matched', { count: filtered.length })}</span>
-                {pageCount > 1 && (
+                {visible.length < filtered.length && (
                   <span>
-                    · showing {safePage * PAGE_SIZE + 1}–
-                    {Math.min(filtered.length, (safePage + 1) * PAGE_SIZE)}
+                    · showing {visible.length.toLocaleString()} of {filtered.length.toLocaleString()}
                   </span>
                 )}
               </div>
@@ -1176,33 +1183,6 @@ export default function CustomersPage() {
                   >
                     {t('customers.clearFilters')}
                   </Button>
-                )}
-                {pageCount > 1 && (
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      className="h-7 w-7"
-                      disabled={safePage === 0}
-                      onClick={() => setPage(p => Math.max(0, p - 1))}
-                      aria-label="Previous page"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </Button>
-                    <span className="px-1 tabular-nums">
-                      {safePage + 1} / {pageCount}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      className="h-7 w-7"
-                      disabled={safePage >= pageCount - 1}
-                      onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
-                      aria-label="Next page"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
                 )}
               </div>
             </div>

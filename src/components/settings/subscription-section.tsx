@@ -56,8 +56,8 @@ const getPlans = (t: (key: string) => string): PlanDef[] => [
     },
     {
         name: t('pricing.bizName'),
-        price: 30000,
-        priceUSD: 30,
+        price: PLAN_MONTHLY_PRICE.business.NGN,
+        priceUSD: PLAN_MONTHLY_PRICE.business.USD,
         features: [
             t('pricing.bizF1'),
             t('pricing.bizF2'),

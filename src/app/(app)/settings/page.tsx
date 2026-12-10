@@ -33,7 +33,8 @@ import { BusinessInstance, UserProfile } from '@/types';
 import { ALL_CURRENCIES, CURRENCY_SYMBOLS } from '@/lib/constants';
 import { Combobox } from '@/components/ui/combobox';
 import { AppConfig } from '@/lib/config';
-import { isNewerVersion, openExternal } from '@/lib/platform';
+import { isNewerVersion, openExternal, openStoreUpdates } from '@/lib/platform';
+import { requestUpdateCheck, requestUpdateRestart, useUpdateStatus } from '@/lib/update-status';
 
 const CURRENCY_COUNTRY_CODES: Record<string, string> = {
     USD: 'us', EUR: 'eu', GBP: 'gb', NGN: 'ng', PKR: 'pk', MUR: 'mu', GHS: 'gh', KES: 'ke', ZAR: 'za',
@@ -174,6 +175,7 @@ function SettingsPageContent() {
     const [isMobile, setIsMobile] = React.useState(false);
     const [currentVersion, setCurrentVersion] = React.useState<string>(AppConfig.version);
     const [isCheckingUpdates, setIsCheckingUpdates] = React.useState(false);
+    const updateStatus = useUpdateStatus();
     const isNative = isTauri; // Derived from isTauri state
 
     React.useEffect(() => {
@@ -247,6 +249,7 @@ function SettingsPageContent() {
 
     // POS Settings
     const [allowPosPriceOverride, setAllowPosPriceOverride] = React.useState(false);
+    const [allowPartialPayments, setAllowPartialPayments] = React.useState(false);
     const [allowCashierExpenseLogging, setAllowCashierExpenseLogging] = React.useState(false);
     const [allowManagerCostPriceView, setAllowManagerCostPriceView] = React.useState(false);
     const [requireAdminApprovalForVoids, setRequireAdminApprovalForVoids] = React.useState(false);
@@ -317,6 +320,7 @@ function SettingsPageContent() {
             }
 
             if (!isFieldDirty('settings.allowPosPriceOverride')) setAllowPosPriceOverride(business.settings?.allowPosPriceOverride || false);
+            if (!isFieldDirty('settings.allowPartialPayments')) setAllowPartialPayments(business.settings?.allowPartialPayments === true);
             if (!isFieldDirty('settings.allowCashierExpenseLogging')) setAllowCashierExpenseLogging(business.settings?.allowCashierExpenseLogging || false);
             if (!isFieldDirty('settings.allowManagerCostPriceView')) setAllowManagerCostPriceView(business.settings?.allowManagerCostPriceView || false);
             if (!isFieldDirty('settings.requireAdminApprovalForVoids')) setRequireAdminApprovalForVoids(business.settings?.requireAdminApprovalForVoids || false);
@@ -694,43 +698,41 @@ function SettingsPageContent() {
     };
 
     const handleCheckUpdates = async () => {
+        if (updateStatus.phase === 'ready') {
+            requestUpdateRestart();
+            return;
+        }
+        if (updateStatus.phase === 'downloading' || updateStatus.phase === 'checking' || isCheckingUpdates) {
+            return;
+        }
+
         setIsCheckingUpdates(true);
         try {
-            // 1. If in Tauri native shell, attempt Tauri built-in updater check first
-            if (isTauri) {
-                try {
-                    const { check } = await import('@tauri-apps/plugin-updater');
-                    const update = await check();
-                    if (update) {
-                        toast({
-                            title: t('settings.toastUpdateAvailable') || 'Update Available',
-                            description: `Downloading Zeneva v${update.version}...`,
-                        });
-                        await update.downloadAndInstall();
-                        const { relaunch } = await import('@tauri-apps/plugin-process');
-                        const { prepareForRestart } = await import('@tauri-apps/plugin-process').then(async () => {
-                            return await import('@/lib/sqlite-sync');
-                        });
-                        toast({
-                            title: 'Update Downloaded',
-                            description: 'Click here or restart Zeneva to apply the update.',
-                            action: (
-                                <Button size="sm" onClick={async () => {
-                                    try {
-                                        await prepareForRestart();
-                                    } catch {}
-                                    await relaunch();
-                                }}>
-                                    Restart Now
-                                </Button>
-                            ),
-                        });
-                        setIsCheckingUpdates(false);
-                        return;
-                    }
-                } catch (tauriErr) {
-                    console.warn('Tauri native updater check skipped, querying GitHub Releases:', tauriErr);
+            // 1. On desktop Tauri shell, route through the shared TauriUpdater engine so
+            //    progress (0–100%) and the Restart button stay 100% synced between the
+            //    Title Bar and Settings, and SQLite prepareForRestart() always runs before install.
+            if (isTauri && !isMobile) {
+                const result = await requestUpdateCheck({ manual: true });
+                if (result.status === 'ready') {
+                    toast({
+                        title: `Zeneva v${result.version || ''} Ready`.trim(),
+                        description: 'Update downloaded safely. Click Restart & Update here or in the title bar to apply.',
+                        action: (
+                            <Button size="sm" onClick={() => requestUpdateRestart()}>
+                                Restart Now
+                            </Button>
+                        ),
+                    });
+                    return;
                 }
+                if (result.status === 'up-to-date') {
+                    toast({
+                        title: t('settings.toastUpToDate') || 'Up to Date',
+                        description: `Zeneva v${currentVersion} is currently the latest version.`,
+                    });
+                    return;
+                }
+                console.warn('Tauri shared updater returned error/unavailable, falling back to GitHub Releases:', result.error);
             }
 
             // 2. Query GitHub Releases (checks I-m-a-m-4/zeneva then I-m-a-m-4/zeneva-releases)
@@ -2220,30 +2222,95 @@ function SettingsPageContent() {
                                     {t('settings.updatesDescription')}
                                 </CardDescription>
                             </CardHeader>
-                            <CardContent>
-                                <div className="flex items-center justify-between p-4 rounded-lg border bg-background">
+                            <CardContent className="space-y-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg border bg-background">
                                     <div className="space-y-1">
-                                        <p className="text-sm font-medium">{t('settings.currentVersion')}</p>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <p className="text-sm font-medium">{t('settings.currentVersion')}</p>
+                                            {!isMobile && (
+                                                <Badge variant="secondary" className="text-[10px] font-semibold">
+                                                    {updateStatus.isStoreInstall ? 'Microsoft Store' : 'Auto-updating Desktop'}
+                                                </Badge>
+                                            )}
+                                        </div>
                                         <p className="text-2xl font-bold text-primary">v{currentVersion}</p>
-                                    </div>
-                                    <Button
-                                        onClick={handleCheckUpdates}
-                                        disabled={isCheckingUpdates}
-                                        variant="outline"
-                                        className="border-primary text-primary hover:bg-primary hover:text-white"
-                                    >
-                                        {isCheckingUpdates ? (
-                                            <Loader2 className="me-2 h-4 w-4 animate-spin" />
-                                        ) : (
-                                            <RefreshCw className="me-2 h-4 w-4" />
+                                        {updateStatus.phase === 'downloading' && (
+                                            <div className="pt-1 space-y-1 max-w-xs">
+                                                <p className="text-xs font-medium text-muted-foreground tabular-nums">
+                                                    Downloading v{updateStatus.version} · {updateStatus.progress}%
+                                                </p>
+                                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                                    <div
+                                                        className="h-full bg-primary transition-[width] duration-300"
+                                                        style={{ width: `${updateStatus.progress}%` }}
+                                                    />
+                                                </div>
+                                            </div>
                                         )}
-                                        {t('settings.checkUpdates')}
-                                    </Button>
+                                        {updateStatus.phase === 'ready' && (
+                                            <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                                Zeneva v{updateStatus.version} downloaded and ready to install.
+                                            </p>
+                                        )}
+                                        {updateStatus.phase === 'up-to-date' && (
+                                            <p className="text-xs text-muted-foreground">
+                                                You are running the latest version.
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {updateStatus.isStoreInstall && !isMobile && updateStatus.phase !== 'ready' && (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                onClick={() => void openStoreUpdates()}
+                                            >
+                                                <Download className="me-2 h-4 w-4" />
+                                                Open Store Updates
+                                            </Button>
+                                        )}
+                                        {updateStatus.phase === 'ready' ? (
+                                            <Button
+                                                type="button"
+                                                onClick={() => requestUpdateRestart()}
+                                                disabled={updateStatus.restarting}
+                                                className="bg-primary text-primary-foreground hover:bg-primary/90"
+                                            >
+                                                {updateStatus.restarting ? (
+                                                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                                                ) : (
+                                                    <RefreshCw className="me-2 h-4 w-4" />
+                                                )}
+                                                {updateStatus.restarting ? 'Restarting...' : `Restart & Update (v${updateStatus.version})`}
+                                            </Button>
+                                        ) : (
+                                            <Button
+                                                type="button"
+                                                onClick={handleCheckUpdates}
+                                                disabled={isCheckingUpdates || updateStatus.phase === 'checking' || updateStatus.phase === 'downloading'}
+                                                variant="outline"
+                                                className="border-primary text-primary hover:bg-primary hover:text-white"
+                                            >
+                                                {isCheckingUpdates || updateStatus.phase === 'checking' || updateStatus.phase === 'downloading' ? (
+                                                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                                                ) : (
+                                                    <RefreshCw className="me-2 h-4 w-4" />
+                                                )}
+                                                {updateStatus.phase === 'downloading'
+                                                    ? `Downloading ${updateStatus.progress}%`
+                                                    : isCheckingUpdates || updateStatus.phase === 'checking'
+                                                        ? 'Checking...'
+                                                        : t('settings.checkUpdates')}
+                                            </Button>
+                                        )}
+                                    </div>
                                 </div>
                             </CardContent>
                             <CardFooter>
                                 <p className="text-xs text-muted-foreground italic">
-                                    {t('settings.updatesNote')}
+                                    {updateStatus.isStoreInstall && !isMobile
+                                        ? 'Microsoft Store sometimes caches the listing for hours after an update is approved. Click "Open Store Updates" and hit "Get updates" in the Store Library, or click "Check for Updates" to download the latest signed release directly with live progress.'
+                                        : t('settings.updatesNote')}
                                 </p>
                             </CardFooter>
                         </Card>
@@ -2290,6 +2357,21 @@ function SettingsPageContent() {
                                     onCheckedChange={(checked) => {
                                         setAllowPosPriceOverride(checked);
                                         queueAutoSave({ 'settings.allowPosPriceOverride': checked }, 800);
+                                    }}
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-between rounded-lg border p-4">
+                                <div className="space-y-0.5 pe-4">
+                                    <Label htmlFor="allow-partial-payments-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Partial Payments &amp; Credit Balances</Label>
+                                    <p className="text-sm text-muted-foreground">When enabled, cashiers can record a part-payment at checkout (e.g. customer pays part now and owes the balance) and collect follow-up installments from Invoices, Receipts, or Customer profiles.</p>
+                                </div>
+                                <Switch
+                                    id="allow-partial-payments-switch"
+                                    checked={allowPartialPayments}
+                                    onCheckedChange={(checked) => {
+                                        setAllowPartialPayments(checked);
+                                        queueAutoSave({ 'settings.allowPartialPayments': checked }, 800);
                                     }}
                                 />
                             </div>

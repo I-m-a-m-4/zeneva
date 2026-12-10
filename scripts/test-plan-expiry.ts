@@ -14,6 +14,7 @@ import {
   aiMonthlyLimit,
   PLAN_MONTHLY_PRICE,
   FOUNDING_PRO_MONTHLY_NGN,
+  LEGACY_BUSINESS_MONTHLY_NGN,
   isFoundingMerchantEmail,
   isFoundingMerchant,
   proMonthlyPriceNgn,
@@ -122,9 +123,12 @@ assert('lapsed pro staff limit drops to 1', staffLimit(lapsedProBiz), 1);
 assert('paid pro gets Pro features & 5 staff', hasProFeatures(activeProBiz) && staffLimit(activeProBiz) === 5, true);
 assert('lifetime gets Business features & unlimited staff', hasBusinessFeatures(lifetimeBiz) && staffLimit(lifetimeBiz) >= 1000000, true);
 
-// 8. Pro ₦13,000 Pricing & Founding Merchant ₦10,000 Lock
+// 8. Pro ₦13,000 & Business ₦33,000 Pricing + Founding Merchant ₦10,000 Lock
 assert('standard Pro NGN is 13,000', PLAN_MONTHLY_PRICE.pro.NGN, 13_000);
 assert('standard Pro USD stays 10', PLAN_MONTHLY_PRICE.pro.USD, 10);
+assert('standard Business NGN is 33,000', PLAN_MONTHLY_PRICE.business.NGN, 33_000);
+assert('standard Business USD stays 30', PLAN_MONTHLY_PRICE.business.USD, 30);
+assert('Legacy Business NGN rollout fallback is 30,000', LEGACY_BUSINESS_MONTHLY_NGN, 30_000);
 assert('Founding Pro NGN lock is 10,000', FOUNDING_PRO_MONTHLY_NGN, 10_000);
 assert('UV Electric email is Founding Merchant', isFoundingMerchantEmail('umahivictor2100@gmail.com'), true);
 assert('Founding email match is case-insensitive', isFoundingMerchantEmail('Urahi?nope@x.com'), false);

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { adminFirestore } from '@/firebase/admin';
 import { notifyAdminsOfSubscription } from '@/lib/server/notifications';
+import { PLAN_MONTHLY_PRICE } from '@/lib/plan';
 import { recordFailedPaymentAndRecover, markPaymentRecovered } from '@/lib/server/gtm-intelligence';
 
 /**
@@ -202,10 +203,10 @@ export async function POST(req: Request) {
               // Fallback pricing if amount is missing or zero
               if (calculatedAmount <= 0) {
                 if (currency === 'USD') {
-                  calculatedAmount = planId === 'business' ? 30 * monthsToAdd : 10 * monthsToAdd;
+                  calculatedAmount = (planId === 'business' ? PLAN_MONTHLY_PRICE.business.USD : PLAN_MONTHLY_PRICE.pro.USD) * monthsToAdd;
                 } else {
                   currency = 'NGN';
-                  calculatedAmount = planId === 'business' ? 30000 * monthsToAdd : 10000 * monthsToAdd;
+                  calculatedAmount = (planId === 'business' ? PLAN_MONTHLY_PRICE.business.NGN : PLAN_MONTHLY_PRICE.pro.NGN) * monthsToAdd;
                 }
               }
 

@@ -172,20 +172,33 @@ export function storeName(channel: UpdateChannel = updateChannel()): string {
 }
 
 /**
- * Opens the store listing. On Windows the ms-windows-store: protocol opens the
- * Store app directly; the https URL is the fallback when that is unavailable.
+ * Opens the Microsoft Store "Downloads & Updates" (Library) page directly on
+ * Windows desktop so users can click "Get updates" instead of landing on the
+ * cached product page that often still says "Open" for hours after approval.
+ */
+export async function openStoreUpdates(): Promise<void> {
+  if (isNativeApp()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('open_microsoft_store_updates');
+      return;
+    } catch {
+      // Fall back to external browser listing if command is unavailable
+    }
+  }
+  await openExternal(MS_STORE_URL);
+}
+
+/**
+ * Opens the store listing (or Downloads & Updates on Windows Store).
  */
 export function openStore(channel: UpdateChannel = updateChannel()): void {
   if (channel === 'microsoft') {
-    try {
-      window.location.href = MS_STORE_PROTOCOL;
-      return;
-    } catch {
-      // fall through to the browser URL
-    }
+    void openStoreUpdates();
+    return;
   }
   const url = storeUrl(channel);
-  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  if (url) void openExternal(url);
 }
 
 /** Deep link that opens the Play Store app directly rather than the browser. */

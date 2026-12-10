@@ -286,6 +286,33 @@ fn launch_standalone_app(app: tauri::AppHandle, path: String) -> Result<(), Stri
     }
 }
 
+/// Opens the Microsoft Store "Downloads & Updates" (Library) page directly so
+/// Store users can hit "Get updates" without getting stuck on the cached
+/// product listing page (which often displays "Open" for hours after Partner
+/// Center publishes a new build).
+///
+/// The URI is hardcoded (no caller input) because `shell:default` only scopes
+/// `http(s):` URLs.
+#[tauri::command]
+fn open_microsoft_store_updates() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", "ms-windows-store://downloadsandupdates"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Could not open Microsoft Store updates: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Only supported on Windows.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let context = tauri::generate_context!();
@@ -312,6 +339,7 @@ pub fn run() {
         remove_store_app,
         standalone_install_status,
         launch_standalone_app,
+        open_microsoft_store_updates,
         win_grid::list_desktop_windows,
         win_grid::read_desktop_grid,
         win_grid::read_desktop_snapshot,

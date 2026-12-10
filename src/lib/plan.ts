@@ -59,7 +59,7 @@ export const STAFF_LIMITS: Record<PlanId, number> = {
  * |----------|---------|-------------|--------------|--------------------|
  * | starter  | 3       | $0.018      | free         | pure cost          |
  * | pro      | 150     | $0.90       | ₦13,000 ≈ $8.67 | 10%             |
- * | business | 600     | $3.60       | ₦30,000 ≈ $20   | 18%             |
+ * | business | 600     | $3.60       | ₦33,000 ≈ $22   | 16%             |
  *
  * These fell from 15/400/1,500, where Pro was 36% of revenue and Business 45% — before
  * Firestore, hosting or support. That is not a margin, and the shops that used the full
@@ -117,8 +117,11 @@ export const AI_IMAGE_DAILY_LIMITS: Record<PlanId, number> = {
 export const PLAN_MONTHLY_PRICE: Record<PlanId, { NGN: number; USD: number }> = {
   starter: { NGN: 0, USD: 0 },
   pro: { NGN: 13_000, USD: 10 },
-  business: { NGN: 30_000, USD: 30 },
+  business: { NGN: 33_000, USD: 30 },
 };
+
+/** Legacy Business monthly NGN rate accepted by server verification during app rollout. */
+export const LEGACY_BUSINESS_MONTHLY_NGN = 30_000;
 
 /**
  * Founding Merchant allow-list (grandfathered Pro rate).

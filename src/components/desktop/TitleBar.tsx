@@ -37,6 +37,7 @@ export function DesktopTitleBar() {
           if (typeof document !== 'undefined') {
             document.documentElement.classList.add('is-desktop-tauri');
             document.documentElement.setAttribute('data-tauri-desktop', 'true');
+            document.documentElement.style.setProperty('--tauri-title-height', '2.25rem');
             document.body.classList.add('is-desktop', 'is-desktop-tauri');
           }
           const win = getCurrentWindow();
@@ -221,7 +222,7 @@ export function DesktopTitleBar() {
           </div>
         )}
 
-        {update.phase !== 'idle' && (
+        {(update.phase === 'downloading' || update.phase === 'ready') && (
           <div
             className="flex items-center gap-2 h-6 pl-2.5 pr-1 rounded-full border border-border/60 bg-muted/50"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}

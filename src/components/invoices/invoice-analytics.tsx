@@ -30,6 +30,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn, safeToDate } from '@/lib/utils';
 import { useI18n } from '@/context/i18n-context';
+import {
+  hasReceiptBalanceDue,
+  receiptAmountPaid,
+  receiptBalanceDue,
+  receiptPaymentStatus,
+} from '@/lib/payments';
 import type { Customer, Receipt } from '@/types';
 
 export type InvoiceAnalyticsPeriod = '30d' | '90d' | '6m' | '1y' | 'all';
@@ -50,15 +56,14 @@ export interface InvoiceDebtorRow {
 export const INVOICE_OVERDUE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function getEffectiveInvoiceStatus(invoice: Receipt): 'paid' | 'unpaid' | 'pending' {
-  const s = invoice.status || (invoice.paymentMethod === 'Invoice' ? 'unpaid' : 'paid');
-  if (s === 'paid' || s === 'pending' || s === 'unpaid') return s;
-  return 'unpaid';
+export function getEffectiveInvoiceStatus(invoice: Receipt): 'paid' | 'partially_paid' | 'unpaid' | 'pending' {
+  const s = receiptPaymentStatus(invoice);
+  if (s === 'paid' || s === 'partially_paid' || s === 'pending' || s === 'unpaid') return s;
+  return 'paid';
 }
 
 export function isInvoiceOverdue(invoice: Receipt, nowMs: number = Date.now()): boolean {
-  const status = getEffectiveInvoiceStatus(invoice);
-  if (status === 'paid') return false;
+  if (!hasReceiptBalanceDue(invoice)) return false;
   const createdMs = invoice.createdAt ? safeToDate(invoice.createdAt).getTime() : NaN;
   if (!Number.isFinite(createdMs) || createdMs <= 0) return false;
   return nowMs - createdMs >= INVOICE_OVERDUE_DAYS * DAY_MS;
@@ -79,9 +84,7 @@ export function buildInvoiceDebtors(
 
   for (const inv of invoices) {
     if (!inv) continue;
-    const status = getEffectiveInvoiceStatus(inv);
-    if (status === 'paid') continue;
-    const amount = Number(inv.total) || 0;
+    const amount = receiptBalanceDue(inv);
     if (amount <= 0) continue;
 
     const cid = inv.customer?.id || inv.customerId;
@@ -132,8 +135,8 @@ interface InvoiceKpiStripProps {
   invoices: Receipt[];
   debtors: InvoiceDebtorRow[];
   currencySymbol: string;
-  activeStatusFilter: 'all' | 'unpaid' | 'pending' | 'overdue' | 'paid';
-  onQuickFilter: (filter: 'all' | 'unpaid' | 'pending' | 'overdue' | 'paid') => void;
+  activeStatusFilter: 'all' | 'unpaid' | 'partially_paid' | 'pending' | 'overdue' | 'paid';
+  onQuickFilter: (filter: 'all' | 'unpaid' | 'partially_paid' | 'pending' | 'overdue' | 'paid') => void;
 }
 
 export function InvoiceKpiStrip({
@@ -157,16 +160,17 @@ export function InvoiceKpiStrip({
 
     for (const inv of invoices) {
       const amt = Number(inv.total) || 0;
-      const status = getEffectiveInvoiceStatus(inv);
+      const paid = receiptAmountPaid(inv);
+      const due = receiptBalanceDue(inv);
       totalInvoiced += amt;
-      if (status === 'paid') {
-        paidAmount += amt;
+      paidAmount += paid;
+      if (due <= 0.01) {
         paidCount += 1;
       } else {
-        outstandingAmount += amt;
+        outstandingAmount += due;
         unpaidCount += 1;
         if (isInvoiceOverdue(inv, nowMs)) {
-          overdueAmount += amt;
+          overdueAmount += due;
           overdueCount += 1;
         }
       }
@@ -375,46 +379,47 @@ export function InvoiceAnalyticsTab({
     let totalOpenCount = 0;
 
     for (const inv of invoices) {
-      const status = getEffectiveInvoiceStatus(inv);
-      if (status === 'paid') continue;
-      const amt = Number(inv.total) || 0;
+      const due = receiptBalanceDue(inv);
+      if (due <= 0.01) continue;
       const createdMs = inv.createdAt ? safeToDate(inv.createdAt).getTime() : nowMs;
       const days = Math.max(0, Math.floor((nowMs - createdMs) / DAY_MS));
-      totalOpenAmount += amt;
+      totalOpenAmount += due;
       totalOpenDays += days;
       totalOpenCount += 1;
 
       if (days <= 7) {
         aging[0].count += 1;
-        aging[0].amount += amt;
+        aging[0].amount += due;
       } else if (days <= 30) {
         aging[1].count += 1;
-        aging[1].amount += amt;
+        aging[1].amount += due;
       } else if (days <= 60) {
         aging[2].count += 1;
-        aging[2].amount += amt;
+        aging[2].amount += due;
       } else {
         aging[3].count += 1;
-        aging[3].amount += amt;
+        aging[3].amount += due;
       }
     }
 
     for (const inv of periodInvoices) {
       const amt = Number(inv.total) || 0;
+      const paid = receiptAmountPaid(inv);
+      const due = receiptBalanceDue(inv);
       const status = getEffectiveInvoiceStatus(inv);
       totalValue += amt;
+      paidValue += paid;
 
-      if (status === 'paid') {
-        paidValue += amt;
+      if (due <= 0.01) {
         paidCount += 1;
       } else if (isInvoiceOverdue(inv, nowMs)) {
-        overdueValue += amt;
+        overdueValue += due;
         overdueCount += 1;
       } else if (status === 'pending') {
-        pendingValue += amt;
+        pendingValue += due;
         pendingCount += 1;
       } else {
-        unpaidCurrentValue += amt;
+        unpaidCurrentValue += due;
         unpaidCurrentCount += 1;
       }
     }
@@ -444,9 +449,8 @@ export function InvoiceAnalyticsTab({
         for (const inv of periodInvoices) {
           const d = safeToDate(inv.createdAt);
           if (d >= start && d < end) {
-            const amt = Number(inv.total) || 0;
-            if (getEffectiveInvoiceStatus(inv) === 'paid') paid += amt;
-            else outstanding += amt;
+            paid += receiptAmountPaid(inv);
+            outstanding += receiptBalanceDue(inv);
           }
         }
         trend.push({ label, paid: Math.round(paid), outstanding: Math.round(outstanding) });
@@ -463,9 +467,8 @@ export function InvoiceAnalyticsTab({
         for (const inv of periodInvoices) {
           const idate = safeToDate(inv.createdAt);
           if (idate.getMonth() === targetM && idate.getFullYear() === targetY) {
-            const amt = Number(inv.total) || 0;
-            if (getEffectiveInvoiceStatus(inv) === 'paid') paid += amt;
-            else outstanding += amt;
+            paid += receiptAmountPaid(inv);
+            outstanding += receiptBalanceDue(inv);
           }
         }
         trend.push({ label, paid: Math.round(paid), outstanding: Math.round(outstanding) });

@@ -17,13 +17,16 @@ import {
 } from "@/components/ui/table";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload, BarChart3, Users, FileDigit, ArrowUpRight, CheckCircle2 } from "lucide-react";
+import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload, BarChart3, Users, FileDigit, ArrowUpRight, CheckCircle2, Wallet } from "lucide-react";
 import type { Receipt } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
 import { isCoreFeatureBlocked } from '@/lib/plan';
 import { hasUserPermission } from '@/lib/permissions';
 import React from "react";
+import dynamic from "next/dynamic";
+import { useIncrementalList } from "@/hooks/use-incremental-list";
+import { IncrementalListSentinel } from "@/components/shared/incremental-list-sentinel";
 import { Badge } from "@/components/ui/badge";
 import RefreshButton from "@/components/shared/refresh-button";
 import Link from "next/link";
@@ -40,7 +43,7 @@ import { cn, safeToDate } from "@/lib/utils";
 import { logAuditEvent } from "@/lib/audit";
 import { useI18n } from "@/context/i18n-context";
 import { InvoicingPromoBanner } from "@/components/invoices/invoicing-promo-banner";
-import SalesImportDialog from "@/components/sales/smart-import/sales-import-dialog";
+const SalesImportDialog = dynamic(() => import("@/components/sales/smart-import/sales-import-dialog"), { ssr: false });
 import {
     InvoiceAnalyticsTab,
     InvoiceKpiStrip,
@@ -48,6 +51,13 @@ import {
     getEffectiveInvoiceStatus,
     isInvoiceOverdue,
 } from "@/components/invoices/invoice-analytics";
+import { RecordPaymentDialog } from "@/components/invoices/record-payment-dialog";
+import {
+    hasReceiptBalanceDue,
+    isCreditOrInvoiceReceipt,
+    receiptAmountPaid,
+    receiptBalanceDue,
+} from "@/lib/payments";
 
 function InvoiceRowSkeleton() {
     return (
@@ -72,17 +82,19 @@ export default function InvoicesPage() {
         currentUserProfile: currentUser,
         user,
         voidReceipt,
+        recordReceiptPayment,
         isReadOnly
     } = usePOS();
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
     const { t } = useI18n();
     const isLoading = receipts === null;
     const [activeTab, setActiveTab] = React.useState<'all' | 'debtors' | 'analytics'>('all');
-    const [statusFilter, setStatusFilter] = React.useState<'all' | 'unpaid' | 'pending' | 'overdue' | 'paid'>('all');
+    const [statusFilter, setStatusFilter] = React.useState<'all' | 'unpaid' | 'partially_paid' | 'pending' | 'overdue' | 'paid'>('all');
     const [searchTerm, setSearchTerm] = React.useState('');
     const [debtorSearchTerm, setDebtorSearchTerm] = React.useState('');
     const [updatingId, setUpdatingId] = React.useState<string | null>(null);
     const [invoiceToDelete, setInvoiceToDelete] = React.useState<Receipt | null>(null);
+    const [invoiceToPay, setInvoiceToPay] = React.useState<Receipt | null>(null);
     const [selectedInvoices, setSelectedInvoices] = React.useState<Set<string>>(new Set());
     const [isDeleting, setIsDeleting] = React.useState(false);
     const [isBulkVoidDialogOpen, setIsBulkVoidDialogOpen] = React.useState(false);
@@ -100,6 +112,7 @@ export default function InvoicesPage() {
         if (
             statusParam === 'all' ||
             statusParam === 'unpaid' ||
+            statusParam === 'partially_paid' ||
             statusParam === 'pending' ||
             statusParam === 'overdue' ||
             statusParam === 'paid'
@@ -120,8 +133,7 @@ export default function InvoicesPage() {
         businessOwnerId: business?.ownerId,
     });
 
-    const handleMarkPaid = async (id: string) => {
-        if (!firestore) return;
+    const handleMarkPaid = async (invoice: Receipt) => {
         if (isReadOnlyStore) {
             toast({
                 title: 'Plan Expired (Read-Only Mode)',
@@ -130,13 +142,17 @@ export default function InvoicesPage() {
             });
             return;
         }
-        setUpdatingId(id);
+        const due = receiptBalanceDue(invoice);
+        if (due <= 0.01) return;
+        setUpdatingId(invoice.id);
         try {
-            await updateDoc(doc(firestore, 'receipts', id), {
-                status: 'paid'
+            await recordReceiptPayment({
+                receipt: invoice,
+                amount: due,
+                method: 'Cash',
+                note: 'Marked fully paid',
+                via: 'invoices',
             });
-            toast({ variant: 'success', title: t('invoices.paidTitle'), description: t('invoices.paidDescription') });
-            triggerRefresh();
         } catch (error) {
             toast({ variant: 'destructive', title: t('common.error'), description: t('invoices.paidFailed') });
         } finally {
@@ -144,11 +160,11 @@ export default function InvoicesPage() {
         }
     };
 
-    // All invoices (unfiltered by search/status) for KPI summary, Debtors list, and Analytics
+    // All invoices + credit/partially-paid sales for KPI summary, Debtors list, and Analytics
     const allInvoices = React.useMemo(() => {
         if (!receipts) return [];
         return receipts
-            .filter(r => r && r.paymentMethod === 'Invoice')
+            .filter(r => r && isCreditOrInvoiceReceipt(r))
             .sort((a, b) => {
                 const dateA = safeToDate(a.createdAt);
                 const dateB = safeToDate(b.createdAt);
@@ -161,8 +177,11 @@ export default function InvoicesPage() {
         [allInvoices, customers, t]
     );
 
+    const deferredSearchTerm = React.useDeferredValue(searchTerm);
+    const deferredDebtorSearchTerm = React.useDeferredValue(debtorSearchTerm);
+
     const filteredDebtors = React.useMemo(() => {
-        const q = debtorSearchTerm.trim().toLowerCase();
+        const q = deferredDebtorSearchTerm.trim().toLowerCase();
         if (!q) return debtors;
         return debtors.filter(
             (d) =>
@@ -170,12 +189,12 @@ export default function InvoicesPage() {
                 d.email.toLowerCase().includes(q) ||
                 d.phone.toLowerCase().includes(q)
         );
-    }, [debtors, debtorSearchTerm]);
+    }, [debtors, deferredDebtorSearchTerm]);
 
     // Filter invoices for the main table by status + search term
     const invoices = React.useMemo(() => {
         const nowMs = Date.now();
-        const searchLower = searchTerm.toLowerCase();
+        const searchLower = deferredSearchTerm.toLowerCase();
         return allInvoices
             .filter(r => {
                 if (statusFilter !== 'all') {
@@ -198,9 +217,31 @@ export default function InvoicesPage() {
                     receiptId.toLowerCase().includes(searchLower) ||
                     customerName.includes(searchLower);
             });
-    }, [allInvoices, searchTerm, statusFilter]);
+    }, [allInvoices, deferredSearchTerm, statusFilter]);
 
-    const handleQuickKpiFilter = React.useCallback((nextFilter: 'all' | 'unpaid' | 'pending' | 'overdue' | 'paid') => {
+    const {
+        visibleItems: visibleInvoices,
+        hasMore: hasMoreInvoices,
+        loadMore: loadMoreInvoices,
+        sentinelRef: invoicesSentinelRef,
+    } = useIncrementalList(invoices, {
+        initialCount: 60,
+        step: 60,
+        resetKey: `${deferredSearchTerm}|${statusFilter}|${activeTab}`,
+    });
+
+    const {
+        visibleItems: visibleDebtors,
+        hasMore: hasMoreDebtors,
+        loadMore: loadMoreDebtors,
+        sentinelRef: debtorsSentinelRef,
+    } = useIncrementalList(filteredDebtors, {
+        initialCount: 60,
+        step: 60,
+        resetKey: `${deferredDebtorSearchTerm}|${activeTab}`,
+    });
+
+    const handleQuickKpiFilter = React.useCallback((nextFilter: 'all' | 'unpaid' | 'partially_paid' | 'pending' | 'overdue' | 'paid') => {
         setStatusFilter(nextFilter);
         setActiveTab('all');
     }, []);
@@ -425,8 +466,11 @@ export default function InvoicesPage() {
     };
 
     const getStatusBadge = (receipt: Receipt) => {
-        const status = receipt.status || (receipt.paymentMethod === 'Invoice' ? 'unpaid' : 'paid');
+        const status = getEffectiveInvoiceStatus(receipt);
 
+        if (status === 'partially_paid') {
+            return <Badge variant="outline" className="bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 border-orange-300">Part Paid</Badge>;
+        }
         if (status === 'pending') {
             return <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">{t('invoices.statusPending')}</Badge>;
         }
@@ -536,6 +580,7 @@ export default function InvoicesPage() {
                                 [
                                     { id: 'all', label: t('common.all') },
                                     { id: 'unpaid', label: t('invoices.statusUnpaid') },
+                                    { id: 'partially_paid', label: 'Part Paid' },
                                     { id: 'pending', label: t('invoices.statusPending') },
                                     { id: 'overdue', label: t('invoices.statusOverdue') },
                                     { id: 'paid', label: t('invoices.statusPaid') },
@@ -580,6 +625,7 @@ export default function InvoicesPage() {
                                 </TableBody>
                             </Table>
                         ) : invoices.length > 0 ? (
+                            <>
                             <Table>
                                 <TableHeader>
                                     <TableRow>
@@ -601,11 +647,16 @@ export default function InvoicesPage() {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {invoices.map((invoice) => (
+                                    {visibleInvoices.map((invoice) => {
+                                        const detailUrl = `/invoice/details?id=${invoice.id}`;
+                                        const due = receiptBalanceDue(invoice);
+                                        const paid = receiptAmountPaid(invoice);
+                                        const hasBalance = hasReceiptBalanceDue(invoice);
+                                        return (
                                         <TableRow 
                                             key={invoice.id}
                                             className={`cursor-pointer hover:bg-muted/50 transition-colors ${selectedInvoices.has(invoice.id) ? 'bg-muted/30' : ''}`}
-                                            onClick={() => { NProgress.start(); router.push(`/invoice/details?id=${invoice.id}`); }}
+                                            onClick={() => { NProgress.start(); router.push(detailUrl); }}
                                         >
                                             {canVoid && (
                                                 <TableCell onClick={(e) => e.stopPropagation()}>
@@ -625,8 +676,36 @@ export default function InvoicesPage() {
                                             </TableCell>
                                             <TableCell>{format(safeToDate(invoice.createdAt), 'PP')}</TableCell>
                                             <TableCell>{getStatusBadge(invoice)}</TableCell>
-                                            <TableCell className="text-right font-semibold">{currencySymbol}{invoice.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                                            <TableCell className="text-right font-semibold tabular-nums">
+                                                <div className="flex flex-col items-end">
+                                                    <span>{currencySymbol}{invoice.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                                    {hasBalance && paid > 0 && (
+                                                        <span className="text-[11px] font-semibold text-destructive">
+                                                            Owes {currencySymbol}{due.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </TableCell>
                                             <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                                                <div className="inline-flex items-center justify-end gap-1.5">
+                                                {hasBalance && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={isReadOnlyStore}
+                                                        title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : 'Record partial or full installment deposit'}
+                                                        onClick={() => {
+                                                            if (isReadOnlyStore) return;
+                                                            setInvoiceToPay(invoice);
+                                                        }}
+                                                        className="h-8 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                    >
+                                                        <Wallet className="h-3.5 w-3.5" />
+                                                        <span className="hidden sm:inline">Record Payment</span>
+                                                        <span className="sm:hidden">Pay</span>
+                                                    </Button>
+                                                )}
                                                 <DropdownMenu modal={false}>
                                                     <DropdownMenuTrigger asChild>
                                                         <Button aria-haspopup="true" size="icon" variant="ghost">
@@ -636,27 +715,40 @@ export default function InvoicesPage() {
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end">
                                                         <DropdownMenuLabel>{t('common.actions')}</DropdownMenuLabel>
-                                                        <DropdownMenuItem className="cursor-pointer" onSelect={() => { NProgress.start(); router.push(`/invoice/details?id=${invoice.id}`); }}>
+                                                        <DropdownMenuItem className="cursor-pointer" onSelect={() => { NProgress.start(); router.push(detailUrl); }}>
                                                             <Eye className="me-2 h-4 w-4" /> {t('receipts.view')}
                                                         </DropdownMenuItem>
                                                         <DropdownMenuItem className="cursor-pointer" onSelect={() => {
                                                             const shareData = {
                                                                 title: 'Invoice ' + (invoice.receiptNumber || invoice.id),
                                                                 text: 'Invoice from ' + (business?.name || 'Zeneva POS'),
-                                                                url: 'https://zeneva.space' + `/invoice/details?id=${invoice.id}`
+                                                                url: 'https://zeneva.space' + detailUrl
                                                             };
                                                             if (navigator.share) {
                                                                 navigator.share(shareData).catch(console.error);
                                                             } else {
                                                                 navigator.clipboard.writeText(shareData.url);
-                                                                toast({ title: 'Link copied', description: 'Invoice link copied to clipboard' });
+                                                                toast({ title: 'Link copied', description: 'Link copied to clipboard' });
                                                             }
                                                         }}>
                                                             <Share2 className="me-2 h-4 w-4" /> {t('common.share') || 'Share'}
                                                         </DropdownMenuItem>
-                                                        {invoice.status !== 'paid' && (
+                                                        {hasBalance && (
                                                             <>
                                                                 <DropdownMenuSeparator />
+                                                                <DropdownMenuItem
+                                                                    className="cursor-pointer text-emerald-700 dark:text-emerald-400 font-medium"
+                                                                    disabled={isReadOnlyStore}
+                                                                    title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
+                                                                    onSelect={(e) => {
+                                                                        e.preventDefault();
+                                                                        if (isReadOnlyStore) return;
+                                                                        setInvoiceToPay(invoice);
+                                                                    }}
+                                                                >
+                                                                    <Wallet className="me-2 h-4 w-4 text-emerald-600" />
+                                                                    Record Payment
+                                                                </DropdownMenuItem>
                                                                 <DropdownMenuItem 
                                                                     className="cursor-pointer" 
                                                                     disabled={updatingId === invoice.id || isReadOnlyStore}
@@ -664,7 +756,7 @@ export default function InvoicesPage() {
                                                                     onSelect={(e) => { 
                                                                         e.preventDefault(); 
                                                                         if (isReadOnlyStore) return;
-                                                                        handleMarkPaid(invoice.id); 
+                                                                        handleMarkPaid(invoice); 
                                                                     }} 
                                                                 >
                                                                     {updatingId === invoice.id ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <CheckCircle className="me-2 h-4 w-4 text-emerald-600" />} 
@@ -691,11 +783,23 @@ export default function InvoicesPage() {
                                                         )}
                                                     </DropdownMenuContent>
                                                 </DropdownMenu>
+                                                </div>
                                             </TableCell>
                                         </TableRow>
-                                    ))}
+                                        );
+                                    })}
                                 </TableBody>
                             </Table>
+                            {hasMoreInvoices && (
+                                <IncrementalListSentinel
+                                    sentinelRef={invoicesSentinelRef}
+                                    visibleCount={visibleInvoices.length}
+                                    totalCount={invoices.length}
+                                    label="invoices"
+                                    onLoadMore={loadMoreInvoices}
+                                />
+                            )}
+                            </>
                         ) : (
                             <div className="flex flex-col items-center justify-center py-20 text-center border-2 border-dashed rounded-lg bg-muted/20">
                                 <Inbox className="h-12 w-12 text-muted-foreground/30 mb-4" />
@@ -770,7 +874,7 @@ export default function InvoicesPage() {
                                                 </TableRow>
                                             </TableHeader>
                                             <TableBody>
-                                                {filteredDebtors.map((debtor) => (
+                                                {visibleDebtors.map((debtor) => (
                                                     <TableRow key={debtor.key} className="hover:bg-muted/40 transition-colors">
                                                         <TableCell>
                                                             <div className="flex flex-col">
@@ -826,6 +930,15 @@ export default function InvoicesPage() {
                                                 ))}
                                             </TableBody>
                                         </Table>
+                                        {hasMoreDebtors && (
+                                            <IncrementalListSentinel
+                                                sentinelRef={debtorsSentinelRef}
+                                                visibleCount={visibleDebtors.length}
+                                                totalCount={filteredDebtors.length}
+                                                label="debtors"
+                                                onLoadMore={loadMoreDebtors}
+                                            />
+                                        )}
                                     </div>
                                 ) : (
                                     <div className="flex flex-col items-center justify-center py-16 text-center border-2 border-dashed rounded-lg bg-muted/20">
@@ -850,6 +963,13 @@ export default function InvoicesPage() {
                     </TabsContent>
                 </Tabs>
             </div>
+
+            <RecordPaymentDialog
+                receipt={invoiceToPay}
+                open={!!invoiceToPay}
+                onOpenChange={(open) => !open && setInvoiceToPay(null)}
+                via="invoices"
+            />
 
             {/* Single Invoice Void Dialog */}
             <Dialog open={!!invoiceToDelete} onOpenChange={(open) => !open && !isDeleting && setInvoiceToDelete(null)} modal={false}>

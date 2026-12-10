@@ -25,6 +25,14 @@ import {
     Receipt, FileText, Clock, ShoppingBag, PlusCircle
 } from 'lucide-react';
 import EditCustomerDialog from '@/components/customers/edit-customer-dialog';
+import { RecordPaymentDialog } from '@/components/invoices/record-payment-dialog';
+import {
+    hasReceiptBalanceDue,
+    isReceiptPartiallyPaid,
+    receiptAmountPaid,
+    receiptBalanceDue,
+    receiptPaymentStatus,
+} from '@/lib/payments';
 import { getCachedCustomerReceipts, syncCustomersToOffline } from '@/lib/sqlite-sync';
 import {
     AlertDialog,
@@ -203,14 +211,15 @@ function CustomerDetailContent() {
     const [isGeneratingInsights, setIsGeneratingInsights] = React.useState(false);
     const [customerToDelete, setCustomerToDelete] = React.useState<Customer | null>(null);
     const [customerToEdit, setCustomerToEdit] = React.useState<Customer | null>(null);
+    const [receiptToPay, setReceiptToPay] = React.useState<Receipt | null>(null);
     const [isDeleting, setIsDeleting] = React.useState(false);
 
     const unpaidReceipts = React.useMemo(() => {
-        return receipts.filter(r => r.paymentMethod === 'Invoice' && r.status === 'unpaid');
+        return receipts.filter(r => hasReceiptBalanceDue(r));
     }, [receipts]);
 
     const totalDebt = React.useMemo(() => {
-        return unpaidReceipts.reduce((sum, r) => sum + r.total, 0);
+        return unpaidReceipts.reduce((sum, r) => sum + receiptBalanceDue(r), 0);
     }, [unpaidReceipts]);
 
     // Calculate Purchase Frequency and Churn Risk
@@ -788,23 +797,51 @@ function CustomerDetailContent() {
                     <CardContent>
                         {unpaidReceipts.length > 0 ? (
                             <div className="space-y-4">
-                                {unpaidReceipts.map(receipt => (
-                                    <div key={receipt.id} className="flex items-center justify-between p-3 rounded-md bg-muted/30 border border-transparent hover:border-destructive/30 transition-all">
-                                        <div className="flex flex-col">
-                                            <span className="font-semibold text-sm">{receipt.receiptNumber}</span>
+                                {unpaidReceipts.map(receipt => {
+                                    const due = receiptBalanceDue(receipt);
+                                    const paid = receiptAmountPaid(receipt);
+                                    const partial = isReceiptPartiallyPaid(receipt);
+                                    const detailHref = receipt.paymentMethod === 'Invoice'
+                                        ? `/invoice/details?id=${receipt.id}`
+                                        : `/receipts/details?id=${receipt.id}`;
+                                    return (
+                                    <div key={receipt.id} className="flex items-center justify-between gap-2 p-3 rounded-md bg-muted/30 border border-transparent hover:border-destructive/30 transition-all">
+                                        <div className="flex flex-col min-w-0">
+                                            <span className="font-semibold text-sm truncate">{receipt.receiptNumber || `REC-${receipt.id.substring(0, 6).toUpperCase()}`}</span>
                                             <span className="text-[10px] text-muted-foreground">{format(safeToDate(receipt.createdAt), 'PPp')}</span>
+                                            {partial && (
+                                                <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                                                    Paid {currencySymbol}{paid.toLocaleString()} of {currencySymbol}{(receipt.total || 0).toLocaleString()}
+                                                </span>
+                                            )}
                                         </div>
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex items-center gap-2 shrink-0">
                                             <div className="text-right">
-                                                <span className="font-bold text-destructive">{currencySymbol}{(receipt.total || 0).toLocaleString()}</span>
-                                                <div className="text-[10px] text-muted-foreground bg-destructive/5 px-1 rounded inline-block ml-1 uppercase">{t('invoices.statusUnpaid')}</div>
+                                                <span className="font-bold text-destructive tabular-nums">{currencySymbol}{due.toLocaleString()}</span>
+                                                <div className={cn(
+                                                    "text-[10px] px-1 rounded inline-block ml-1 uppercase font-semibold",
+                                                    partial ? "bg-orange-500/15 text-orange-700 dark:text-orange-300" : "bg-destructive/5 text-muted-foreground"
+                                                )}>
+                                                    {partial ? 'Part Paid' : t('invoices.statusUnpaid')}
+                                                </div>
                                             </div>
+                                            {!isReadOnlyStore && (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="h-7 px-2 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                    onClick={() => setReceiptToPay(receipt)}
+                                                >
+                                                    Pay
+                                                </Button>
+                                            )}
                                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
-                                                <Link href={`/receipts/details?id=${receipt.id}`}><ChevronRight className="h-4 w-4" /></Link>
+                                                <Link href={detailHref}><ChevronRight className="h-4 w-4" /></Link>
                                             </Button>
                                         </div>
                                     </div>
-                                ))}
+                                    );
+                                })}
                                 <Button variant="outline" className="w-full text-xs h-8 border-dashed" asChild>
                                     <Link href={`/receipts?customerId=${displayCustomer.id}`}>{t('customers.viewFullStatement')}</Link>
                                 </Button>
@@ -831,14 +868,26 @@ function CustomerDetailContent() {
                         {receipts && receipts.length > 0 ? (
                             <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
                                 {receipts.map(receipt => {
-                                    const isUnpaid = receipt.paymentMethod === 'Invoice' && receipt.status === 'unpaid';
-                                    const isPending = receipt.paymentMethod === 'Invoice' && receipt.status === 'pending';
-                                    const badgeText = isUnpaid ? t('invoices.statusUnpaid') : (isPending ? t('invoices.statusPending') : t('invoices.statusPaid'));
-                                    const badgeClass = isUnpaid 
-                                        ? "bg-destructive/10 text-destructive" 
-                                        : (isPending 
-                                            ? "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" 
-                                            : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400");
+                                    const effStatus = receiptPaymentStatus(receipt);
+                                    const due = receiptBalanceDue(receipt);
+                                    const badgeText = effStatus === 'partially_paid'
+                                        ? `Part Paid (Owes ${currencySymbol}${due.toLocaleString()})`
+                                        : effStatus === 'unpaid'
+                                            ? t('invoices.statusUnpaid')
+                                            : effStatus === 'pending'
+                                                ? t('invoices.statusPending')
+                                                : effStatus === 'refunded'
+                                                    ? 'Refunded'
+                                                    : effStatus === 'partially_refunded'
+                                                        ? 'Part Refunded'
+                                                        : t('invoices.statusPaid');
+                                    const badgeClass = effStatus === 'unpaid'
+                                        ? "bg-destructive/10 text-destructive"
+                                        : effStatus === 'partially_paid'
+                                            ? "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300"
+                                            : (effStatus === 'pending' || effStatus === 'partially_refunded' || effStatus === 'refunded')
+                                                ? "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
+                                                : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400";
                                     
                                     return (
                                         <div key={receipt.id} className="flex items-center justify-between p-3 rounded-md bg-muted/30 border border-transparent hover:border-primary/30 transition-all">
@@ -1031,6 +1080,16 @@ function CustomerDetailContent() {
                 onOpenChange={(open) => !open && setCustomerToEdit(null)}
                 customer={customerToEdit}
                 isReadOnly={isReadOnlyStore}
+            />
+
+            <RecordPaymentDialog
+                receipt={receiptToPay}
+                open={!!receiptToPay}
+                onOpenChange={(open) => !open && setReceiptToPay(null)}
+                via="customers"
+                onSuccess={(updated) => {
+                    setAllCustomerReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+                }}
             />
         </div>
     );

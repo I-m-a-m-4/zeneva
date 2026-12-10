@@ -339,8 +339,8 @@ const ARTICLES: Article[] = [
     a: 'Plans differ by scale, not by capability — the features are the same on all three. Starter is free forever, with no trial and no card required.',
     bullets: [
       'Starter — free: 50 products, 1 staff account, 3 Zen AI credits a month',
-      'Pro — NGN 10,000 or $10 a month: 1,500 products, 5 staff accounts, 150 Zen AI credits a month',
-      'Business — NGN 30,000 or $30 a month: unlimited products, unlimited staff, 600 Zen AI credits a month',
+      'Pro — NGN 13,000 or $10 a month: unlimited products, 5 staff accounts, 150 Zen AI credits a month',
+      'Business — NGN 33,000 or $30 a month: unlimited products, unlimited staff, 600 Zen AI credits a month',
     ],
     link: { href: '/pricing', label: 'See full pricing' },
     keywords: ['plan', 'price', 'limit', 'products', 'staff', 'cost', 'free', 'starter', 'pro'],

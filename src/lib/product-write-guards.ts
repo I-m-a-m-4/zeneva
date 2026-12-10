@@ -5,6 +5,12 @@
  * Prevents stale multi-device form snapshots and cached stock figures from
  * silently clobbering concurrent cashier sales or later price edits.
  */
+import {
+  addBatchToProduct,
+  deductBatchesFEFO,
+  hasActiveBatches,
+  restoreBatchesOnReturn,
+} from '@/lib/batches';
 
 function toComparableMs(val: any): number | null {
   if (!val) return null;
@@ -181,7 +187,40 @@ export function applyQueuedProductActions<T extends { id: string; stock?: number
       const idx = merged.findIndex((p) => p.id === action.payload?.productId);
       const delta = Number(action.payload?.delta) || 0;
       if (idx !== -1 && delta !== 0) {
-        merged[idx] = { ...merged[idx], stock: (Number(merged[idx].stock) || 0) + delta };
+        const current = merged[idx];
+        const wantsBatch =
+          Boolean(action.payload?.batchExpiryDate) ||
+          Boolean(action.payload?.batchNumber) ||
+          hasActiveBatches(current as any);
+        if (wantsBatch && delta > 0) {
+          const res = addBatchToProduct({
+            product: current as any,
+            quantity: delta,
+            expiryDate: action.payload?.batchExpiryDate,
+            batchNumber: action.payload?.batchNumber,
+            costPrice: action.payload?.batchCostPrice,
+            batchId: action.payload?.batchId,
+          });
+          merged[idx] = {
+            ...current,
+            stock: res.nextStock,
+            batches: res.nextBatches,
+            expiryDate: res.nextExpiryDate,
+          };
+        } else if (wantsBatch && delta < 0) {
+          const res = deductBatchesFEFO({
+            product: current as any,
+            quantitySold: Math.abs(delta),
+          });
+          merged[idx] = {
+            ...current,
+            stock: res.nextStock,
+            batches: res.nextBatches,
+            expiryDate: res.nextExpiryDate,
+          };
+        } else {
+          merged[idx] = { ...current, stock: (Number(current.stock) || 0) + delta };
+        }
       }
     } else if (action.type === 'bulk-update-products') {
       const ids = Array.isArray(action.payload?.productIds) ? action.payload.productIds : [];
@@ -211,7 +250,18 @@ export function applyQueuedProductActions<T extends { id: string; stock?: number
             if (idx !== -1) {
               const mult = Number(item.multiplier || item.unitMultiplier || 1) || 1;
               const qty = (Number(item.quantity) || 0) * mult;
-              merged[idx] = { ...merged[idx], stock: (Number(merged[idx].stock) || 0) - qty };
+              const current = merged[idx];
+              if (qty > 0 && hasActiveBatches(current as any)) {
+                const res = deductBatchesFEFO({ product: current as any, quantitySold: qty });
+                merged[idx] = {
+                  ...current,
+                  stock: res.nextStock,
+                  batches: res.nextBatches,
+                  expiryDate: res.nextExpiryDate,
+                };
+              } else {
+                merged[idx] = { ...current, stock: (Number(current.stock) || 0) - qty };
+              }
             }
           });
         }
@@ -224,7 +274,18 @@ export function applyQueuedProductActions<T extends { id: string; stock?: number
         const idx = merged.findIndex((p) => p.id === entry?.productId);
         const units = Number(entry?.baseUnits) || 0;
         if (idx !== -1 && units > 0) {
-          merged[idx] = { ...merged[idx], stock: (Number(merged[idx].stock) || 0) + units };
+          const current = merged[idx];
+          if (hasActiveBatches(current as any)) {
+            const res = restoreBatchesOnReturn({ product: current as any, quantityRestored: units });
+            merged[idx] = {
+              ...current,
+              stock: res.nextStock,
+              batches: res.nextBatches,
+              expiryDate: res.nextExpiryDate,
+            };
+          } else {
+            merged[idx] = { ...current, stock: (Number(current.stock) || 0) + units };
+          }
         }
       }
     }

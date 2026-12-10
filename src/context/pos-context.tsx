@@ -1,8 +1,10 @@
 'use client';
 
 import { createContext, useContext, useState, ReactNode, useEffect, useMemo, useCallback, useRef } from 'react';
-import type { Customer, Product, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier, RefundMethod, SaleRefundRecord } from '@/types';
+import type { Customer, Product, ProductBatch, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier, RefundMethod, SaleRefundRecord, PaymentRecordMethod, SalePaymentRecord } from '@/types';
 import { buildRefundPlan, receiptRefundedAmount, type RefundLineRequest } from '@/lib/refunds';
+import { buildPaymentPlan, receiptAmountPaid, receiptBalanceDue } from '@/lib/payments';
+import { addBatchToProduct, deductBatchesFEFO, hasActiveBatches, restoreBatchesOnReturn } from '@/lib/batches';
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
 import { getAuth } from 'firebase/auth';
@@ -264,6 +266,11 @@ interface POSContextType {
   setPricingTier: (tier: PricingTier) => void;
   isWholesaleEnabled: boolean;
   canUseWholesalePricing: boolean;
+  isPartialPaymentsEnabled: boolean;
+  isPartialPayment: boolean;
+  setIsPartialPayment: (enabled: boolean) => void;
+  partialPaymentAmount: number;
+  setPartialPaymentAmount: (amount: number) => void;
   addToCart: (product: Product, unitName?: string, multiplier?: number, priceOverride?: number, selectedSerialNumber?: string) => void;
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
@@ -357,11 +364,58 @@ interface POSContextType {
     restock?: boolean;
     via?: 'pos' | 'zen-ai';
   }) => Promise<{ ok: boolean; refundRecord?: SaleRefundRecord; updatedReceipt?: Receipt; reason?: string }>;
+  recordReceiptPayment: (params: {
+    receipt: Receipt;
+    amount: number;
+    method: PaymentRecordMethod;
+    note?: string;
+    via?: 'pos' | 'invoices' | 'receipts' | 'customers' | 'zen-ai';
+  }) => Promise<{ ok: boolean; paymentRecord?: SalePaymentRecord; updatedReceipt?: Receipt; reason?: string }>;
   users: UserProfile[];
   auditLogs: AuditLog[];
   isOnline: boolean;
+  isDesktopApp?: boolean;
 }
 
+export type POSCatalogContextType = Omit<
+  POSContextType,
+  | 'cart'
+  | 'pricingTier'
+  | 'setPricingTier'
+  | 'isPartialPayment'
+  | 'setIsPartialPayment'
+  | 'partialPaymentAmount'
+  | 'setPartialPaymentAmount'
+  | 'addToCart'
+  | 'removeFromCart'
+  | 'updateQuantity'
+  | 'updateCartItemPrice'
+  | 'clearCart'
+  | 'selectedCustomer'
+  | 'selectCustomer'
+  | 'subtotal'
+  | 'tax'
+  | 'taxRate'
+  | 'discount'
+  | 'total'
+  | 'setTax'
+  | 'setDiscount'
+  | 'paymentMethod'
+  | 'setPaymentMethod'
+  | 'splitPayments'
+  | 'setSplitPayments'
+  | 'amountReceived'
+  | 'setAmountReceived'
+  | 'autoPrint'
+  | 'setAutoPrint'
+  | 'resetPOS'
+  | 'heldSales'
+  | 'holdCurrentSale'
+  | 'resumeHeldSale'
+  | 'deleteHeldSale'
+>;
+
+const POSCatalogContext = createContext<POSCatalogContextType | undefined>(undefined);
 const POSContext = createContext<POSContextType | undefined>(undefined);
 
 /**
@@ -473,6 +527,7 @@ function rejectionTitle(actionType: string): string {
     case 'delete-customer': return 'Customer not deleted';
     case 'delete-receipt': return 'Sale not voided';
     case 'refund-receipt': return 'Refund not processed';
+    case 'record-payment': return 'Payment not recorded';
     case 'mark-receipt-paid': return 'Invoice not marked paid';
     case 'add-expense': return 'Expense not saved';
     case 'update-settings': return 'Settings not saved';
@@ -493,6 +548,7 @@ function rejectionBody(actionType: string): string {
     case 'delete-customer': return 'The server would not accept this deletion, so the customer is still on file.';
     case 'delete-receipt': return 'The server would not accept this void, so the sale still stands.';
     case 'refund-receipt': return 'The server would not accept this refund, so the sale and stock were not changed.';
+    case 'record-payment': return 'The server would not accept this payment, so the remaining balance is unchanged.';
     case 'mark-receipt-paid': return 'The server would not accept marking this invoice paid, so its status is unchanged.';
     case 'add-expense': return 'The server would not accept this expense, so it has not been saved.';
     case 'update-settings': return 'The server would not accept these settings changes.';
@@ -899,6 +955,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [paymentMethod, setPaymentMethod] = useState<string>(() => secureStorage.getItem<string>(POS_PAYMENT_METHOD_KEY) || 'Cash');
   const [splitPayments, setSplitPayments] = useState<{ method: string; amount: number }[]>([]);
   const [amountReceived, setAmountReceived] = useState<number>(0);
+  const [isPartialPayment, setIsPartialPayment] = useState<boolean>(false);
+  const [partialPaymentAmount, setPartialPaymentAmount] = useState<number>(0);
   const [autoPrint, setAutoPrint] = useState<boolean>(() => {
     const s = secureStorage.getItem<boolean>(POS_AUTO_PRINT_KEY);
     return s === null ? true : s;
@@ -1485,9 +1543,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
       merged = merged.filter(r => !voidedIds.has(r.id));
     }
 
-    // Overlay pending refunds & invoice paid transitions for instant UI accuracy
+    // Overlay pending refunds, partial payments & invoice paid transitions for instant UI accuracy
     const receiptMutations = queuedActions.filter(
-      a => (a.type === 'refund-receipt' || a.type === 'mark-receipt-paid') && actionBelongsToBusiness(a, businessId)
+      a => (a.type === 'refund-receipt' || a.type === 'record-payment' || a.type === 'mark-receipt-paid') && actionBelongsToBusiness(a, businessId)
     );
     if (receiptMutations.length > 0) {
       merged = merged.map(r => {
@@ -1495,7 +1553,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
         for (const act of receiptMutations) {
           if (act.payload?.receiptId !== next.id) continue;
           if (act.type === 'mark-receipt-paid') {
-            next = { ...next, status: 'paid' };
+            next = { ...next, status: 'paid', amountPaid: Number(next.total) || 0, balanceDue: 0 };
+          } else if (act.type === 'record-payment' && act.payload?.paymentRecord) {
+            const existing = Array.isArray(next.payments) ? next.payments : [];
+            if (!existing.some((entry: any) => entry?.id === act.payload.paymentRecord.id)) {
+              const plan = buildPaymentPlan({
+                receipt: next,
+                amount: Number(act.payload.paymentRecord.amount) || 0,
+                method: act.payload.paymentRecord.method || 'Cash',
+                note: act.payload.paymentRecord.note,
+                paymentId: act.payload.paymentRecord.id,
+                actor: {
+                  id: act.payload.paymentRecord.recordedBy,
+                  name: act.payload.paymentRecord.recordedByName,
+                },
+                via: act.payload.paymentRecord.via,
+                now: safeToDate(act.payload.paymentRecord.createdAt),
+              });
+              if (plan.ok) {
+                next = plan.updatedReceipt;
+              }
+            }
           } else if (act.type === 'refund-receipt' && act.payload?.refundRecord) {
             const existing = Array.isArray(next.refunds) ? next.refunds : [];
             if (!existing.some((entry: any) => entry?.id === act.payload.refundRecord.id)) {
@@ -2707,6 +2785,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
            */
           let combinedSold = new Map<string, number>();
           let legacyAbsoluteStocks = new Map<string, number>();
+          let batchSaleUpdates = new Map<string, { batches: ProductBatch[]; expiryDate: string | null }>();
           let consolidatedCust = new Map<string, { totalSpent: number, loyaltyPoints?: number, lastPurchaseAt?: Timestamp }>();
           let aggregateSales = 0;
           let aggregateRev = 0;
@@ -2834,10 +2913,13 @@ export function POSProvider({ children }: { children: ReactNode }) {
                * "System Reconciliation" adjustment that never happened.
                */
               const balance = new Map<string, number>();
+              const liveProductData = new Map<string, Record<string, any>>();
               for (const pId of new Set([...sold.keys(), ...legacy.keys()])) {
                 const productSnap = await transaction.get(doc(firestore, 'products', pId));
                 if (productSnap.exists()) {
-                  balance.set(pId, Number(productSnap.data().stock) || 0);
+                  const pData = productSnap.data();
+                  balance.set(pId, Number(pData.stock) || 0);
+                  liveProductData.set(pId, pData);
                 }
               }
 
@@ -2927,8 +3009,25 @@ export function POSProvider({ children }: { children: ReactNode }) {
               // concurrent till's sale is added to rather than overwritten. The
               // legacy map is only ever populated by actions queued before
               // `quantitySold` existed, and a product cannot be in both.
+              const txBatchUpdates = new Map<string, { batches: ProductBatch[]; expiryDate: string | null }>();
               sold.forEach((unitsSold, pId) => {
-                transaction.update(doc(firestore, 'products', pId), { stock: increment(-unitsSold), updatedAt: serverTimestamp() });
+                const liveProd = liveProductData.get(pId);
+                if (liveProd && hasActiveBatches(liveProd as any)) {
+                  const fefo = deductBatchesFEFO({
+                    product: liveProd as any,
+                    quantitySold: unitsSold,
+                    liveStockOverride: Number(liveProd.stock) || 0,
+                  });
+                  txBatchUpdates.set(pId, { batches: fefo.nextBatches, expiryDate: fefo.nextExpiryDate });
+                  transaction.update(doc(firestore, 'products', pId), {
+                    stock: increment(-unitsSold),
+                    batches: fefo.nextBatches,
+                    expiryDate: fefo.nextExpiryDate,
+                    updatedAt: serverTimestamp(),
+                  });
+                } else {
+                  transaction.update(doc(firestore, 'products', pId), { stock: increment(-unitsSold), updatedAt: serverTimestamp() });
+                }
               });
 
               legacy.forEach((stockVal, pId) => {
@@ -2954,12 +3053,13 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 transaction.update(doc(firestore, 'customers', cId), updatesObj);
               });
 
-              return { processed: liveActions, sold, legacy, cust, sales, rev, units };
+              return { processed: liveActions, sold, legacy, txBatchUpdates, cust, sales, rev, units };
             });
 
             processedChunk = result.processed;
             combinedSold = result.sold;
             legacyAbsoluteStocks = result.legacy;
+            batchSaleUpdates = result.txBatchUpdates;
             consolidatedCust = result.cust;
             aggregateSales = result.sales;
             aggregateRev = result.rev;
@@ -3084,7 +3184,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
                  const fresh = [...prev];
                  combinedSold.forEach((units, productId) => {
                    const idx = fresh.findIndex(p => p.id === productId);
-                   if (idx !== -1) fresh[idx] = { ...fresh[idx], stock: (Number(fresh[idx].stock) || 0) - units };
+                   if (idx !== -1) {
+                     const batchPatch = batchSaleUpdates.get(productId);
+                     fresh[idx] = {
+                       ...fresh[idx],
+                       stock: (Number(fresh[idx].stock) || 0) - units,
+                       ...(batchPatch ? { batches: batchPatch.batches, expiryDate: batchPatch.expiryDate } : {}),
+                     };
+                   }
                  });
                  legacyAbsoluteStocks.forEach((stockVal, productId) => {
                    const idx = fresh.findIndex(p => p.id === productId);
@@ -3092,6 +3199,20 @@ export function POSProvider({ children }: { children: ReactNode }) {
                  });
                  return fresh;
               });
+              if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__ && batchSaleUpdates.size > 0) {
+                batchSaleUpdates.forEach((batchPatch, productId) => {
+                  const current = syncedProductsRef.current.find(p => p.id === productId);
+                  const soldQty = combinedSold.get(productId) || 0;
+                  if (current) {
+                    syncProductToOffline(businessId, {
+                      ...current,
+                      stock: (Number(current.stock) || 0) - soldQty,
+                      batches: batchPatch.batches,
+                      expiryDate: batchPatch.expiryDate,
+                    });
+                  }
+                });
+              }
             }
 
             // 3. Cascade customer total-spend velocity changes directly to local state
@@ -3410,6 +3531,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 const parsedDate = rawDate ? new Date(rawDate) : null;
                 const hasDate = !!parsedDate && !Number.isNaN(parsedDate.getTime());
                 const dateVal = hasDate ? Timestamp.fromDate(parsedDate!) : serverTimestamp();
+                const batchExpiryDate = action.payload.batchExpiryDate || undefined;
+                const batchNumber = typeof action.payload.batchNumber === 'string' && action.payload.batchNumber.trim()
+                  ? action.payload.batchNumber.trim()
+                  : undefined;
+                const batchCostPrice =
+                  action.payload.batchCostPrice !== undefined && Number.isFinite(Number(action.payload.batchCostPrice))
+                    ? Number(action.payload.batchCostPrice)
+                    : undefined;
+                const batchId = action.payload.batchId || `batch_${action.id}`;
+                let appliedBatchPatch: { batches: ProductBatch[]; expiryDate: string | null } | null = null;
 
                 await runTransaction(firestore, async (transaction) => {
                   const journalRef = doc(firestore, 'inventory_transactions', `adjust_${action.id}`);
@@ -3426,12 +3557,42 @@ export function POSProvider({ children }: { children: ReactNode }) {
                   // produced rather than whatever this device had cached.
                   const productRef = doc(firestore, 'products', productId);
                   const productSnap = await transaction.get(productRef);
-                  const liveStock = productSnap.exists() ? (Number(productSnap.data().stock) || 0) : undefined;
+                  const liveData = productSnap.exists() ? productSnap.data() : null;
+                  const liveStock = liveData ? (Number(liveData.stock) || 0) : undefined;
 
-                  transaction.update(productRef, {
+                  const wantsBatch = Boolean(batchExpiryDate) || Boolean(batchNumber) || hasActiveBatches(liveData as any);
+                  const productUpdate: Record<string, any> = {
                     stock: increment(delta),
-                    updatedAt: dateVal
-                  });
+                    updatedAt: dateVal,
+                  };
+                  if (liveData && wantsBatch) {
+                    if (delta > 0) {
+                      const batchRes = addBatchToProduct({
+                        product: liveData as any,
+                        quantity: delta,
+                        expiryDate: batchExpiryDate,
+                        batchNumber,
+                        costPrice: batchCostPrice,
+                        batchId,
+                        now: hasDate ? parsedDate! : new Date(),
+                        liveStockOverride: liveStock,
+                      });
+                      productUpdate.batches = batchRes.nextBatches;
+                      productUpdate.expiryDate = batchRes.nextExpiryDate;
+                      appliedBatchPatch = { batches: batchRes.nextBatches, expiryDate: batchRes.nextExpiryDate };
+                    } else {
+                      const batchRes = deductBatchesFEFO({
+                        product: liveData as any,
+                        quantitySold: Math.abs(delta),
+                        liveStockOverride: liveStock,
+                      });
+                      productUpdate.batches = batchRes.nextBatches;
+                      productUpdate.expiryDate = batchRes.nextExpiryDate;
+                      appliedBatchPatch = { batches: batchRes.nextBatches, expiryDate: batchRes.nextExpiryDate };
+                    }
+                  }
+
+                  transaction.update(productRef, productUpdate);
 
                   transaction.set(journalRef, {
                     businessId,
@@ -3440,6 +3601,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     type: delta > 0 ? 'in' : 'out',
                     quantity: Math.abs(delta),
                     ...(liveStock !== undefined ? { previousStock: liveStock, closingStock: liveStock + delta } : {}),
+                    ...(batchExpiryDate ? { batchExpiryDate } : {}),
+                    ...(batchNumber ? { batchNumber } : {}),
                     date: dateVal,
                     // `date` can be backdated; this is when the row was written.
                     recordedAt: serverTimestamp(),
@@ -3465,6 +3628,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     details: {
                       entityName: productName,
                       ...(liveStock !== undefined ? { oldStock: liveStock, newStock: liveStock + delta } : {}),
+                      ...(batchExpiryDate ? { batchExpiryDate } : {}),
+                      ...(batchNumber ? { batchNumber } : {}),
                       adjustment: delta,
                       reason: action.description || `Stock adjustment (${delta > 0 ? '+' : ''}${delta})`
                     },
@@ -3473,10 +3638,20 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 });
 
                 applyLocal = () => {
-                  setSyncedProducts(prev => prev.map(p => p.id === productId ? { ...p, stock: (Number(p.stock) || 0) + delta } : p));
+                  setSyncedProducts(prev => prev.map(p => p.id === productId ? {
+                    ...p,
+                    stock: (Number(p.stock) || 0) + delta,
+                    ...(appliedBatchPatch ? { batches: appliedBatchPatch.batches, expiryDate: appliedBatchPatch.expiryDate } : {}),
+                  } : p));
                   if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
                     const current = syncedProductsRef.current.find(p => p.id === productId);
-                    if (current) syncProductToOffline(businessId, { ...current, stock: (Number(current.stock) || 0) + delta });
+                    if (current) {
+                      syncProductToOffline(businessId, {
+                        ...current,
+                        stock: (Number(current.stock) || 0) + delta,
+                        ...(appliedBatchPatch ? { batches: appliedBatchPatch.batches, expiryDate: appliedBatchPatch.expiryDate } : {}),
+                      });
+                    }
                   }
                 };
                 break;
@@ -3612,10 +3787,13 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     // All reads precede writes; the counts are needed for each
                     // return row's closing balance.
                     const balances = new Map<string, number>();
+                    const liveProducts = new Map<string, Record<string, any>>();
                     for (const productId of restock.keys()) {
                       const productSnap = await transaction.get(doc(firestore, 'products', productId));
                       if (productSnap.exists()) {
-                        balances.set(productId, Number(productSnap.data().stock) || 0);
+                        const pData = productSnap.data();
+                        balances.set(productId, Number(pData.stock) || 0);
+                        liveProducts.set(productId, pData);
                       }
                     }
 
@@ -3623,10 +3801,25 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
                     restock.forEach((entry, productId) => {
                       const previous = balances.get(productId);
-                      transaction.update(doc(firestore, 'products', productId), { 
-                        stock: increment(entry.quantity), 
-                        updatedAt: serverTimestamp() 
-                      });
+                      const liveProd = liveProducts.get(productId);
+                      if (liveProd && hasActiveBatches(liveProd as any)) {
+                        const restored = restoreBatchesOnReturn({
+                          product: liveProd as any,
+                          quantityRestored: entry.quantity,
+                          liveStockOverride: previous,
+                        });
+                        transaction.update(doc(firestore, 'products', productId), {
+                          stock: increment(entry.quantity),
+                          batches: restored.nextBatches,
+                          expiryDate: restored.nextExpiryDate,
+                          updatedAt: serverTimestamp(),
+                        });
+                      } else {
+                        transaction.update(doc(firestore, 'products', productId), { 
+                          stock: increment(entry.quantity), 
+                          updatedAt: serverTimestamp() 
+                        });
+                      }
 
                       transaction.set(doc(firestore, 'inventory_transactions', `void_${action.payload.receiptId}_${productId}`), {
                         businessId,
@@ -3657,7 +3850,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 if (!receiptId || !refundRecord?.id) break;
 
                 let syncedReceiptDoc: Receipt | null = null;
-                let appliedRestocks: Array<{ productId: string; baseUnits: number }> = [];
+                let appliedRestocks: Array<{ productId: string; baseUnits: number; batches?: ProductBatch[]; expiryDate?: string | null }> = [];
 
                 await runTransaction(firestore, async (transaction) => {
                   const receiptRef = doc(firestore, 'receipts', receiptId);
@@ -3694,6 +3887,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
                   // All reads MUST precede writes inside a Firestore transaction.
                   const productBalances = new Map<string, number>();
+                  const liveProducts = new Map<string, Record<string, any>>();
                   const validRestocks =
                     liveReceipt.stockDeducted !== false && Array.isArray(restockByProduct)
                       ? restockByProduct.filter((entry: any) => entry?.productId && Number(entry?.baseUnits) > 0)
@@ -3701,7 +3895,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
                   for (const entry of validRestocks) {
                     const pSnap = await transaction.get(doc(firestore, 'products', entry.productId));
                     if (pSnap.exists()) {
-                      productBalances.set(entry.productId, Number(pSnap.data().stock) || 0);
+                      const pData = pSnap.data();
+                      productBalances.set(entry.productId, Number(pData.stock) || 0);
+                      liveProducts.set(entry.productId, pData);
                     }
                   }
 
@@ -3730,10 +3926,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     if (!productBalances.has(entry.productId)) continue;
                     const previous = productBalances.get(entry.productId)!;
                     const qty = Number(entry.baseUnits) || 0;
-                    transaction.update(doc(firestore, 'products', entry.productId), {
-                      stock: increment(qty),
-                      updatedAt: serverTimestamp(),
-                    });
+                    const liveProd = liveProducts.get(entry.productId);
+                    let batchPatch: { batches: ProductBatch[]; expiryDate: string | null } | null = null;
+                    if (liveProd && hasActiveBatches(liveProd as any)) {
+                      const restored = restoreBatchesOnReturn({
+                        product: liveProd as any,
+                        quantityRestored: qty,
+                        liveStockOverride: previous,
+                      });
+                      batchPatch = { batches: restored.nextBatches, expiryDate: restored.nextExpiryDate };
+                      transaction.update(doc(firestore, 'products', entry.productId), {
+                        stock: increment(qty),
+                        batches: restored.nextBatches,
+                        expiryDate: restored.nextExpiryDate,
+                        updatedAt: serverTimestamp(),
+                      });
+                    } else {
+                      transaction.update(doc(firestore, 'products', entry.productId), {
+                        stock: increment(qty),
+                        updatedAt: serverTimestamp(),
+                      });
+                    }
                     transaction.set(
                       doc(firestore, 'inventory_transactions', `refund_${cleanRecord.id}_${entry.productId}`),
                       {
@@ -3753,7 +3966,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
                         createdBy: cleanRecord.refundedByName || effectiveProfile?.name || currentUserProfile?.name || 'System',
                       },
                     );
-                    appliedRestocks.push({ productId: entry.productId, baseUnits: qty });
+                    appliedRestocks.push({
+                      productId: entry.productId,
+                      baseUnits: qty,
+                      ...(batchPatch ? { batches: batchPatch.batches, expiryDate: batchPatch.expiryDate } : {}),
+                    });
                   }
 
                   if (linkedCustomerId && liveCustomerData) {
@@ -3824,17 +4041,26 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     }
                   }
                   if (appliedRestocks.length > 0) {
-                    const deltaMap = new Map(appliedRestocks.map(r => [r.productId, r.baseUnits]));
+                    const restockMap = new Map(appliedRestocks.map(r => [r.productId, r]));
                     setSyncedProducts(prev =>
-                      prev.map(p => (deltaMap.has(p.id) ? { ...p, stock: (Number(p.stock) || 0) + deltaMap.get(p.id)! } : p))
+                      prev.map(p => {
+                        const r = restockMap.get(p.id);
+                        if (!r) return p;
+                        return {
+                          ...p,
+                          stock: (Number(p.stock) || 0) + r.baseUnits,
+                          ...(r.batches !== undefined ? { batches: r.batches, expiryDate: r.expiryDate ?? null } : {}),
+                        };
+                      })
                     );
                     if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
-                      for (const { productId, baseUnits } of appliedRestocks) {
-                        const current = syncedProductsRef.current.find(p => p.id === productId);
+                      for (const r of appliedRestocks) {
+                        const current = syncedProductsRef.current.find(p => p.id === r.productId);
                         if (current) {
                           await syncProductToOffline(businessId, {
                             ...current,
-                            stock: (Number(current.stock) || 0) + baseUnits,
+                            stock: (Number(current.stock) || 0) + r.baseUnits,
+                            ...(r.batches !== undefined ? { batches: r.batches, expiryDate: r.expiryDate ?? null } : {}),
                           });
                         }
                       }
@@ -3843,10 +4069,116 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 };
                 break;
               }
+              case 'record-payment': {
+                const { receiptId, receiptNumber, paymentRecord } = action.payload || {};
+                if (!receiptId || !paymentRecord?.id) break;
+
+                let syncedReceiptDoc: Receipt | null = null;
+
+                await runTransaction(firestore, async (transaction) => {
+                  const receiptRef = doc(firestore, 'receipts', receiptId);
+                  const receiptSnap = await transaction.get(receiptRef);
+                  if (!receiptSnap.exists()) return;
+
+                  const liveReceipt = { id: receiptSnap.id, ...(receiptSnap.data() as any) } as Receipt;
+                  const livePayments = Array.isArray(liveReceipt.payments) ? liveReceipt.payments : [];
+
+                  // Idempotency guard: retries or multi-device replays never double-credit a payment.
+                  if (livePayments.some((entry: any) => entry?.id === paymentRecord.id)) {
+                    syncedReceiptDoc = liveReceipt;
+                    return;
+                  }
+
+                  const livePlan = buildPaymentPlan({
+                    receipt: liveReceipt,
+                    amount: Number(paymentRecord.amount) || 0,
+                    method: paymentRecord.method || 'Cash',
+                    note: paymentRecord.note,
+                    paymentId: paymentRecord.id,
+                    actor: {
+                      id: paymentRecord.recordedBy || effectiveProfile?.id || currentUserProfile?.id || user?.uid || 'system',
+                      name: paymentRecord.recordedByName || effectiveProfile?.name || currentUserProfile?.name || 'Staff',
+                    },
+                    via: paymentRecord.via || 'invoices',
+                    now: safeToDate(paymentRecord.createdAt),
+                  });
+
+                  if (!livePlan.ok) {
+                    syncedReceiptDoc = liveReceipt;
+                    return;
+                  }
+
+                  const updatedPayments = [...livePayments, livePlan.paymentRecord];
+                  transaction.update(receiptRef, {
+                    status: livePlan.nextStatus,
+                    amountPaid: livePlan.nextAmountPaid,
+                    balanceDue: livePlan.nextBalanceDue,
+                    payments: updatedPayments,
+                    lastPaymentAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+
+                  transaction.set(
+                    doc(firestore, 'businessInstances', businessId, 'auditLogs', `audit_pay_${paymentRecord.id}`),
+                    {
+                      businessId,
+                      userId: effectiveProfile?.id || currentUserProfile?.id || user?.uid || 'system',
+                      userName: effectiveProfile?.name || currentUserProfile?.name || 'Staff',
+                      userEmail: effectiveProfile?.email || currentUserProfile?.email || user?.email || '',
+                      userRole: effectiveProfile?.role || currentUserProfile?.role || 'staff',
+                      action: 'invoice.record_payment',
+                      entityType: 'Receipt',
+                      entityId: receiptId,
+                      details: {
+                        receiptNumber: receiptNumber || liveReceipt.receiptNumber || receiptId,
+                        amount: livePlan.paymentRecord.amount,
+                        method: livePlan.paymentRecord.method,
+                        note: livePlan.paymentRecord.note || null,
+                        previousPaid: receiptAmountPaid(liveReceipt),
+                        nextAmountPaid: livePlan.nextAmountPaid,
+                        nextBalanceDue: livePlan.nextBalanceDue,
+                        nextStatus: livePlan.nextStatus,
+                        via: livePlan.paymentRecord.via || 'invoices',
+                      },
+                      ...(activeBranchId && activeBranchId !== 'all' ? { branchId: activeBranchId } : {}),
+                      createdAt: serverTimestamp(),
+                    },
+                  );
+
+                  syncedReceiptDoc = {
+                    ...liveReceipt,
+                    status: livePlan.nextStatus,
+                    amountPaid: livePlan.nextAmountPaid,
+                    balanceDue: livePlan.nextBalanceDue,
+                    payments: updatedPayments,
+                    lastPaymentAt: livePlan.paymentRecord.createdAt,
+                  };
+                });
+
+                applyLocal = async () => {
+                  if (!syncedReceiptDoc) return;
+                  const finalDoc = syncedReceiptDoc;
+                  setSyncedReceipts(prev => {
+                    const next = prev.map(r => (r.id === receiptId ? finalDoc : r));
+                    if (!isDesktopApp) {
+                      try { secureStorage.setItem('pos_synced_receipts', next); } catch {}
+                    }
+                    return next;
+                  });
+                  if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+                    await syncReceiptsToOffline(businessId, [finalDoc]);
+                  }
+                };
+                break;
+              }
               case 'mark-receipt-paid': {
                 const { receiptId, receiptNumber } = action.payload || {};
                 if (!receiptId) break;
-                batch.update(doc(firestore, 'receipts', receiptId), { status: 'paid' });
+                batch.update(doc(firestore, 'receipts', receiptId), {
+                  status: 'paid',
+                  balanceDue: 0,
+                  updatedAt: serverTimestamp(),
+                });
                 batch.set(
                   doc(firestore, 'businessInstances', businessId, 'auditLogs', `audit_paid_${action.id}`),
                   {
@@ -4061,8 +4393,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
     if (!isSuperAdmin && isProfileReady) {
       const permOpts = { businessOwnerId: business?.ownerId };
-      // 1. Record Sales / Invoice Settlement check
-      if ((action.type === 'complete-sale' || action.type === 'mark-receipt-paid') && !hasUserPermission(effectiveProfile, 'record_sales', permOpts)) {
+      // 1. Record Sales / Invoice Settlement & Partial-Payment Collection check
+      if ((action.type === 'complete-sale' || action.type === 'mark-receipt-paid' || action.type === 'record-payment') && !hasUserPermission(effectiveProfile, 'record_sales', permOpts)) {
         console.warn(`[POS RBAC] Blocked ${action.type} due to missing record_sales permission`);
         toast({ variant: 'destructive', title: 'Permission Denied', description: 'You do not have permission to record sales or settle invoices.' });
         return null;
@@ -4194,6 +4526,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const resetPOS = useCallback(async () => {
     setCart([]); setSelectedCustomer(null); setDiscount(0); setTaxRate(0); setPaymentMethod('Cash'); setSplitPayments([]);
+    setAmountReceived(0); setIsPartialPayment(false); setPartialPaymentAmount(0);
     setPricingTierState('retail');
     secureStorage.removeItem(POS_CART_KEY); 
     secureStorage.removeItem(POS_CUSTOMER_KEY);
@@ -4642,6 +4975,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [businessId, firestore, syncedReceipts, receipts, user, queuedActions, isRealOnline, activeBranchId]);
 
   const isWholesaleEnabled = business?.settings?.wholesaleEnabled === true;
+  const isPartialPaymentsEnabled = business?.settings?.allowPartialPayments === true;
+
+  // If Partial Payments is turned off in Settings while a cashier had toggled it mid-checkout, reset cleanly.
+  useEffect(() => {
+    if (!business) return;
+    if (!isPartialPaymentsEnabled && isPartialPayment) {
+      setIsPartialPayment(false);
+      setPartialPaymentAmount(0);
+    }
+  }, [business, isPartialPaymentsEnabled, isPartialPayment]);
 
   const canUseWholesalePricing = useMemo(() => {
     if (!isWholesaleEnabled) return false;
@@ -4913,18 +5256,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
         if (isDesktopApp && hasRows) secureStorage.removeItem(key);
       };
 
+      // Phase 1 (POS-critical): Hydrate products, business, and staff first so POS
+      // paints immediately without competing with thousands of historical receipts/audit logs.
       Promise.all([
         getCachedProductsResult(businessId).then(({ ok, rows }) => {
           if (rows.length > 0) setSyncedProducts(rows);
-          /*
-           * `ok: false` means the store itself could not be read, which is not
-           * the same as an empty shop. It matters because on desktop this table
-           * is the *only* place products live — the localStorage blob is
-           * reclaimed just below and never rewritten — while the sync stamp
-           * still falls back to localStorage. Recording the failure is what lets
-           * `checkFullSyncStatus` distrust a stamp it would otherwise obey, and
-           * what stops the POS reporting an empty catalogue as an empty shop.
-           */
           if (!ok) {
             setProductSyncError('cache');
             reportAnomaly(
@@ -4935,6 +5271,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
           }
           reclaim('pos_synced_products', rows.length > 0);
         }),
+        getCachedBusiness(businessId).then(b => { if (b) setOfflineBusiness(b); }),
+        getCachedUsers(businessId).then(u => {
+          if (u.length > 0) setSyncedUsers(u);
+          reclaim('pos_synced_users', u.length > 0);
+        }),
+      ])
+        // Phase 2 (Ledgers & history): Hydrate customers, receipts, audit logs, and stats right after.
+        .then(() => Promise.all([
         getCachedCustomersResult(businessId).then(({ ok, rows }) => {
           if (rows.length > 0) setSyncedCustomers(rows);
           /*
@@ -4960,10 +5304,6 @@ export function POSProvider({ children }: { children: ReactNode }) {
           if (r.length > 0) setSyncedReceipts(r);
           reclaim('pos_synced_receipts', r.length > 0);
         }),
-        getCachedUsers(businessId).then(u => {
-          if (u.length > 0) setSyncedUsers(u);
-          reclaim('pos_synced_users', u.length > 0);
-        }),
         getCachedAuditLogs(businessId).then(l => {
           if (l.length > 0) {
             setSyncedAuditLogs(
@@ -4972,9 +5312,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
           }
           reclaim('pos_synced_audit_logs', l.length > 0);
         }),
-        getCachedBusiness(businessId).then(b => { if (b) setOfflineBusiness(b); }),
         getCachedStats(businessId).then(s => { if (s) setOfflineStats(s); }),
-      ])
+      ]))
         .then(async () => {
           /*
            * SQLite could not be opened at all, so none of the reads above
@@ -5721,6 +6060,67 @@ export function POSProvider({ children }: { children: ReactNode }) {
     };
   }, [addToQueue, allProducts, business, businessId, profile, toast, user]);
 
+  const recordReceiptPayment = useCallback(async (params: {
+    receipt: Receipt;
+    amount: number;
+    method: PaymentRecordMethod;
+    note?: string;
+    via?: 'pos' | 'invoices' | 'receipts' | 'customers' | 'zen-ai';
+  }) => {
+    const actor = {
+      id: profile?.id || user?.uid || 'staff',
+      name: profile?.name || user?.displayName || user?.email || 'Staff',
+    };
+    const paymentId = `pay_${uuidv4().slice(0, 12)}`;
+    const plan = buildPaymentPlan({
+      receipt: params.receipt,
+      amount: params.amount,
+      method: params.method,
+      note: params.note,
+      paymentId,
+      actor,
+      via: params.via ?? 'invoices',
+    });
+
+    if (!plan.ok) {
+      toast({ variant: 'destructive', title: 'Payment Not Recorded', description: plan.reason });
+      return { ok: false, reason: plan.reason };
+    }
+
+    const sym = CURRENCY_SYMBOLS[business?.settings?.currency || 'NGN'] || '₦';
+    const rNum = params.receipt.receiptNumber || params.receipt.id.slice(0, 8);
+    const queuedId = addToQueue(
+      {
+        type: 'record-payment',
+        payload: {
+          businessId: businessId || params.receipt.businessId,
+          receiptId: params.receipt.id,
+          receiptNumber: rNum,
+          paymentRecord: plan.paymentRecord,
+        },
+      },
+      `${plan.isFullSettlement ? 'Settled balance' : 'Recorded partial payment'} on #${rNum} (${sym}${plan.paymentRecord.amount.toLocaleString()})`,
+    );
+
+    if (!queuedId) {
+      return { ok: false, reason: 'You do not have permission to record payments.' };
+    }
+
+    toast({
+      variant: 'success',
+      title: plan.isFullSettlement ? 'Balance Fully Paid' : 'Payment Recorded',
+      description: plan.isFullSettlement
+        ? `${sym}${plan.paymentRecord.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} received via ${plan.paymentRecord.method}. Balance cleared.`
+        : `${sym}${plan.paymentRecord.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} received via ${plan.paymentRecord.method} · Remaining balance: ${sym}${plan.nextBalanceDue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`,
+    });
+
+    return {
+      ok: true,
+      paymentRecord: plan.paymentRecord,
+      updatedReceipt: plan.updatedReceipt,
+    };
+  }, [addToQueue, business, businessId, profile, toast, user]);
+
 
 
   const fetchReceiptsInRange = useCallback(async (from: Date, to: Date, limitCount?: number) => {
@@ -5858,9 +6258,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
       results = results.filter(r => !voidedIds.has(r.id));
     }
 
-    // Overlay queued refunds & paid transitions on range-fetched receipts too
+    // Overlay queued refunds, partial payments & paid transitions on range-fetched receipts too
     const pendingReceiptEdits = queuedActions.filter(
-      a => (a.type === 'refund-receipt' || a.type === 'mark-receipt-paid') && actionBelongsToBusiness(a, businessId)
+      a => (a.type === 'refund-receipt' || a.type === 'record-payment' || a.type === 'mark-receipt-paid') && actionBelongsToBusiness(a, businessId)
     );
     if (pendingReceiptEdits.length > 0) {
       results = results.map(r => {
@@ -5868,7 +6268,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
         for (const act of pendingReceiptEdits) {
           if (act.payload?.receiptId !== next.id) continue;
           if (act.type === 'mark-receipt-paid') {
-            next = { ...next, status: 'paid' };
+            next = { ...next, status: 'paid', amountPaid: Number(next.total) || 0, balanceDue: 0 };
+          } else if (act.type === 'record-payment' && act.payload?.paymentRecord) {
+            const existing = Array.isArray(next.payments) ? next.payments : [];
+            if (!existing.some((entry: any) => entry?.id === act.payload.paymentRecord.id)) {
+              const plan = buildPaymentPlan({
+                receipt: next,
+                amount: Number(act.payload.paymentRecord.amount) || 0,
+                method: act.payload.paymentRecord.method || 'Cash',
+                note: act.payload.paymentRecord.note,
+                paymentId: act.payload.paymentRecord.id,
+                actor: {
+                  id: act.payload.paymentRecord.recordedBy,
+                  name: act.payload.paymentRecord.recordedByName,
+                },
+                via: act.payload.paymentRecord.via,
+                now: safeToDate(act.payload.paymentRecord.createdAt),
+              });
+              if (plan.ok) {
+                next = plan.updatedReceipt;
+              }
+            }
           } else if (act.type === 'refund-receipt' && act.payload?.refundRecord) {
             const existing = Array.isArray(next.refunds) ? next.refunds : [];
             if (!existing.some((entry: any) => entry?.id === act.payload.refundRecord.id)) {
@@ -6033,7 +6453,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [businessId, firestore, syncedReceipts, receipts, queuedActions, isRealOnline, activeBranchId]);
 
 
-  const value: POSContextType = useMemo(() => ({
+  // Slow-changing catalog, tenant, auth, and queue state — isolated from fast-changing
+  // POS cart updates so AppLayout, sidebar, header, and useBusiness() never re-render
+  // when a cashier taps '+' or edits cart quantities at the till.
+  const catalogValue: POSCatalogContextType = useMemo(() => ({
     // Gate localStorage-bootstrapped snapshots on `isMounted` so the client's first
     // hydration pass matches SSR HTML identically (prevents React error #418 on hard reload).
     business: isMounted ? business : null,
@@ -6068,18 +6491,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
     isUserLoading: isUserLoading || (!!user && !profile) || !isMounted, 
     user, firestore,
     isProfileReady: isMounted ? isProfileReady : false,
-    cart: isMounted ? cart : [], pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
-    selectedCustomer: isMounted ? selectedCustomer : null, selectCustomer,
-    subtotal: isMounted ? subtotal : 0, tax: isMounted ? tax : 0, taxRate, discount, total: isMounted ? total : 0, setTax: setTaxRate, setDiscount,
-      paymentMethod,
-      setPaymentMethod,
-      splitPayments,
-      setSplitPayments,
-      amountReceived,
-      setAmountReceived,
-      autoPrint,
-      setAutoPrint,
-      resetPOS, currencySymbol, currencyCode, triggerRefresh,
+    isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled,
+    currencySymbol, currencyCode, triggerRefresh,
     isConfettiActive, triggerConfetti, setIsConfettiActive,
     queuedActions: isMounted ? queuedActions : [], isQueueProcessing, addToQueue, processQueue, clearFailedActions: () => {}, updateQueuedAction: () => {}, addProductWithImage, removeFromQueue: () => {},
     mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, optimisticProducts: [],
@@ -6096,17 +6509,50 @@ export function POSProvider({ children }: { children: ReactNode }) {
     fetchMonthlyAnalytics,
     fetchMoreReceipts: async () => 0, fetchMoreCustomers: async () => 0, fetchMoreProducts: async () => 0,
 
-    heldSales: isMounted ? heldSales : [], holdCurrentSale, resumeHeldSale, deleteHeldSale, voidReceipt, refundReceipt,
+    voidReceipt, refundReceipt, recordReceiptPayment,
     users: isMounted ? users : [], auditLogs: isMounted ? auditLogs : [],
     isOnline: isRealOnline,
+    isDesktopApp,
 
     stats: isMounted ? stats : null, 
     isSubscriptionActive: isMounted ? resolveSubscriptionActive(business) : true,
     isReadOnly: isMounted ? isCoreFeatureBlocked(business) : false
-  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, cart, pricingTier, setPricingTier, isWholesaleEnabled, canUseWholesalePricing, selectedCustomer, selectCustomer, taxRate, discount, paymentMethod, splitPayments, amountReceived, autoPrint, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, subtotal, tax, total, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, heldSales, voidReceipt, refundReceipt, users, auditLogs, isRealOnline, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, voidReceipt, refundReceipt, recordReceiptPayment, users, auditLogs, isRealOnline, isDesktopApp, fetchFullCustomers]);
 
-  return <POSContext.Provider value={value}>{children}</POSContext.Provider>;
+  const value: POSContextType = useMemo(() => ({
+    ...catalogValue,
+    cart: isMounted ? cart : [],
+    pricingTier, setPricingTier,
+    isPartialPayment, setIsPartialPayment,
+    partialPaymentAmount, setPartialPaymentAmount,
+    addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
+    selectedCustomer: isMounted ? selectedCustomer : null, selectCustomer,
+    subtotal: isMounted ? subtotal : 0,
+    tax: isMounted ? tax : 0,
+    taxRate, discount,
+    total: isMounted ? total : 0,
+    setTax: setTaxRate, setDiscount,
+    paymentMethod, setPaymentMethod,
+    splitPayments, setSplitPayments,
+    amountReceived, setAmountReceived,
+    autoPrint, setAutoPrint,
+    resetPOS,
+    heldSales: isMounted ? heldSales : [],
+    holdCurrentSale, resumeHeldSale, deleteHeldSale,
+  }), [catalogValue, isMounted, cart, pricingTier, setPricingTier, isPartialPayment, partialPaymentAmount, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart, selectedCustomer, selectCustomer, subtotal, tax, taxRate, discount, total, paymentMethod, splitPayments, amountReceived, autoPrint, resetPOS, heldSales, holdCurrentSale, resumeHeldSale, deleteHeldSale]);
+
+  return (
+    <POSCatalogContext.Provider value={catalogValue}>
+      <POSContext.Provider value={value}>{children}</POSContext.Provider>
+    </POSCatalogContext.Provider>
+  );
 }
+
+export const usePOSCatalog = () => {
+  const context = useContext(POSCatalogContext);
+  if (context === undefined) throw new Error('usePOSCatalog must be used within a POSProvider');
+  return context;
+};
 
 export const usePOS = () => {
   const context = useContext(POSContext);
@@ -6115,7 +6561,7 @@ export const usePOS = () => {
 };
 
 export const useBusiness = () => {
-  const context = useContext(POSContext);
+  const context = useContext(POSCatalogContext);
   if (context === undefined) throw new Error('useBusiness must be used within a POSProvider');
   return context.business;
 };

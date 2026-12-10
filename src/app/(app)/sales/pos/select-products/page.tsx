@@ -1,11 +1,12 @@
 'use client';
+import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { usePOS } from "@/context/pos-context";
-import { PlusCircle, Search, ShoppingCart, Trash2, Package, PackageOpen, Columns, Loader2, ChevronsUp, ListFilter, Archive, History, Clock, Shirt, Smartphone, Pill, Coffee, GripVertical, QrCode, Sparkles, Store, Boxes } from "lucide-react";
+import { PlusCircle, Search, ShoppingCart, Trash2, Package, PackageOpen, Columns, Loader2, ChevronsUp, ListFilter, Archive, History, Clock, Shirt, Smartphone, Pill, Coffee, GripVertical, QrCode, Sparkles, Store, Boxes, X } from "lucide-react";
 import { CachedImage } from "@/components/shared/cached-image";
 import Link from "next/link";
 import * as React from "react";
@@ -26,16 +27,20 @@ import { isCoreFeatureBlocked } from "@/lib/plan";
 import { hasUserPermission, isBusinessAdminOrOwner } from "@/lib/permissions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cn, smartSearchMatch } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { buildProductSearchIndex, matchesIndexedProduct, prepareSearchQuery } from "@/lib/product-search";
+import { extractAvailableUnits, productMatchesUnitFilter } from "@/lib/inventory-filters";
 import { useRouter } from "next/navigation";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetFooter } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { BarcodeScanner } from "@/components/inventory/barcode-scanner";
-import { VisualProductScanner } from "@/components/pos/visual-product-scanner";
+const BarcodeScanner = dynamic(() => import("@/components/inventory/barcode-scanner").then(m => m.BarcodeScanner), { ssr: false });
+const VisualProductScanner = dynamic(() => import("@/components/pos/visual-product-scanner").then(m => m.VisualProductScanner), { ssr: false });
+import { useIncrementalList } from "@/hooks/use-incremental-list";
+import { IncrementalListSentinel } from "@/components/shared/incremental-list-sentinel";
 
 import { ImageDialog } from "@/components/shared/image-dialog";
 import { CatalogUnavailable } from "@/components/shared/catalog-unavailable";
@@ -45,6 +50,10 @@ import { useI18n } from "@/context/i18n-context";
 import { Label } from "@/components/ui/label";
 import { useUser } from "@/firebase";
 
+
+const EMPTY_VARIANTS: Product[] = [];
+const POS_INITIAL_RENDER_COUNT = 48;
+const POS_LOAD_MORE_STEP = 48;
 
 function ProductCardSkeleton() {
     return (
@@ -379,9 +388,7 @@ const ProductItem = React.memo(({ product, currencySymbol, handleAddToCart, addT
 
 ProductItem.displayName = 'ProductItem';
 
-const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeFromCart, updateCartItemPrice, t, allowPosPriceOverride, allowCostPriceOverride, isReadOnly }: any) => {
-    const { products } = usePOS();
-    const masterProduct = products?.find((p: any) => p.id === (item.product.parentId || item.product.id));
+const CartItemRow = ({ item, cartItemId, masterProduct, currencySymbol, updateQuantity, removeFromCart, updateCartItemPrice, t, allowPosPriceOverride, allowCostPriceOverride, isReadOnly }: any) => {
     const lineMultiplier = normalizeMultiplier(item.multiplier);
     const catalogUnitCost = resolveUomCost(item.product.costPrice ?? masterProduct?.costPrice ?? 0, lineMultiplier);
     const baseCostPrice = item.costPriceOverride ?? catalogUnitCost;
@@ -573,6 +580,7 @@ const CartItemRow = ({ item, cartItemId, currencySymbol, updateQuantity, removeF
 const CartContents = () => {
     const {
         cart,
+        products,
         removeFromCart,
         updateQuantity,
         updateCartItemPrice,
@@ -586,6 +594,13 @@ const CartContents = () => {
         business,
         currentUserProfile
     } = usePOS();
+    const productById = React.useMemo(() => {
+        const map = new Map<string, Product>();
+        (products || []).forEach((p) => {
+            if (p?.id) map.set(p.id, p);
+        });
+        return map;
+    }, [products]);
     const { t } = useI18n();
 
     const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
@@ -644,11 +659,13 @@ const CartContents = () => {
                     </div>
                     {cart.map(item => {
                         const cartItemId = getCartItemId(item);
+                        const masterProduct = productById.get(item.product.parentId || item.product.id);
                         return (
                             <CartItemRow
                                 key={cartItemId}
                                 item={item}
                                 cartItemId={cartItemId}
+                                masterProduct={masterProduct}
                                 currencySymbol={currencySymbol}
                                 updateQuantity={updateQuantity}
                                 removeFromCart={removeFromCart}
@@ -707,7 +724,10 @@ export default function SelectProductsPage() {
 
     const isReadOnly = business ? isCoreFeatureBlocked(business) : false;
     const [searchTerm, setSearchTerm] = React.useState('');
+    const deferredSearchTerm = React.useDeferredValue(searchTerm);
+    const searchInputRef = React.useRef<HTMLInputElement | null>(null);
     const [categoryFilter, setCategoryFilter] = React.useState('all');
+    const [unitFilter, setUnitFilter] = React.useState('all');
     const [categorySearch, setCategorySearch] = React.useState('');
     const [columns, setColumns] = React.useState<'auto' | '3' | '4' | '5' | '6'>('4');
 
@@ -725,6 +745,13 @@ export default function SelectProductsPage() {
         });
         return Array.from(seen.values());
     }, [business?.settings?.productCategories, products]);
+
+    const availableUnits = React.useMemo(
+        () => extractAvailableUnits(products),
+        [products],
+    );
+
+    const activePosFilterCount = (categoryFilter !== 'all' ? 1 : 0) + (unitFilter !== 'all' ? 1 : 0);
 
     const filteredDropdownCategories = React.useMemo(() => {
         const q = categorySearch.trim().toLowerCase();
@@ -826,8 +853,8 @@ export default function SelectProductsPage() {
      */
     const isCatalogUnavailable = !isLoading && isCatalogUnverified && (!products || products.length === 0);
 
-    /** A search or a category is narrowing the grid, so "nothing here" is about the filter. */
-    const isFiltered = !!searchTerm || categoryFilter !== 'all';
+    /** A search, category, or unit is narrowing the grid, so "nothing here" is about the filter. */
+    const isFiltered = !!searchTerm || categoryFilter !== 'all' || unitFilter !== 'all';
 
     /*
      * Same fallback as the Inventory page: an explicit permission wins, otherwise
@@ -886,27 +913,49 @@ export default function SelectProductsPage() {
     };
 
 
-    const filteredProducts = React.useMemo(() => {
-        // Hide child variants and archived/discontinued products from main selling grid
-        let base = (products || []).filter(p => !p.parentId && !p.isArchived);
+    const productSearchIndex = React.useMemo(
+        () => buildProductSearchIndex(products),
+        [products],
+    );
 
-        // Apply instant local substring filter with smart hyphen/space-tolerant search
-        if (searchTerm.trim()) {
-            base = base.filter(p =>
-                smartSearchMatch(p.name, searchTerm) ||
-                smartSearchMatch(p.sku, searchTerm) ||
-                smartSearchMatch(p.barcode, searchTerm) ||
-                smartSearchMatch(p.category, searchTerm)
-            );
-        }
+    const baseSellableProducts = React.useMemo(
+        () => (products || []).filter((p) => !p.parentId && !p.isArchived),
+        [products],
+    );
+
+    const filteredProducts = React.useMemo(() => {
+        let base = baseSellableProducts;
 
         if (categoryFilter !== 'all') {
             const target = categoryFilter.trim().toLowerCase();
-            base = base.filter(p => (p.category || '').trim().toLowerCase() === target);
+            base = base.filter((p) => (p.category || '').trim().toLowerCase() === target);
+        }
+
+        if (unitFilter !== 'all') {
+            base = base.filter((p) => productMatchesUnitFilter(p, unitFilter));
+        }
+
+        const prepared = prepareSearchQuery(deferredSearchTerm);
+        if (prepared) {
+            base = base.filter((p) => matchesIndexedProduct(productSearchIndex, p, prepared));
         }
 
         return base;
-    }, [products, searchTerm, categoryFilter]);
+    }, [baseSellableProducts, productSearchIndex, deferredSearchTerm, categoryFilter, unitFilter]);
+
+    // Reset visible window when search/category/unit changes so clearing a search (e.g.
+    // pressing Backspace on a 1,600+ SKU catalog) mounts only the first page instead
+    // of blocking the UI thread mounting thousands of cards at once.
+    const {
+        visibleItems: visibleProducts,
+        hasMore: hasMoreProducts,
+        loadMore: loadMoreProducts,
+        sentinelRef: loadMoreSentinelRef,
+    } = useIncrementalList(filteredProducts, {
+        initialCount: POS_INITIAL_RENDER_COUNT,
+        step: POS_LOAD_MORE_STEP,
+        resetKey: `${deferredSearchTerm}|${categoryFilter}|${unitFilter}`,
+    });
 
 
 
@@ -932,6 +981,10 @@ export default function SelectProductsPage() {
 
     const [variantParent, setVariantParent] = React.useState<Product | null>(null);
 
+    const handlePreviewImage = React.useCallback((src: string, alt: string) => {
+        setPreviewImage({ src, alt });
+    }, []);
+
     const handleAddToCart = React.useCallback((product: Product) => {
         if (isReadOnly) {
             toast({
@@ -941,13 +994,13 @@ export default function SelectProductsPage() {
             });
             return;
         }
-        const childVariants = products?.filter(p => p.parentId === product.id) || [];
-        if (product.type === 'variant' || childVariants.length > 0) {
+        const childVariants = productVariants.get(product.id);
+        if (product.type === 'variant' || (childVariants && childVariants.length > 0)) {
             setVariantParent(product);
         } else {
             addToCart(product);
         }
-    }, [addToCart, products, isReadOnly, toast]);
+    }, [addToCart, productVariants, isReadOnly, toast]);
 
     const handleVisionProductSelect = React.useCallback((product: Product) => {
         if (isReadOnly) {
@@ -1050,19 +1103,35 @@ export default function SelectProductsPage() {
                 <div className="flex flex-col mb-4 gap-2 sticky top-0 bg-background py-2 z-10 border-b">
                     <div className="flex flex-wrap items-center gap-2">
                         <div className="relative flex-1 min-w-[180px] group">
-                            <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
+                            <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground group-focus-within:text-primary transition-colors pointer-events-none" />
                             <Input
+                                ref={searchInputRef}
                                 placeholder={t('pos.searchNameOrSku')}
-                                className="ps-8 ring-offset-background focus-visible:ring-primary h-11"
+                                className="ps-8 pe-9 ring-offset-background focus-visible:ring-primary h-11"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
                                         performManualSearch();
+                                    } else if (e.key === 'Escape' && searchTerm) {
+                                        e.preventDefault();
+                                        setSearchTerm('');
                                     }
                                 }}
                             />
-
+                            {searchTerm && (
+                                <button
+                                    type="button"
+                                    aria-label={t('pos.clearSearch')}
+                                    onClick={() => {
+                                        setSearchTerm('');
+                                        searchInputRef.current?.focus();
+                                    }}
+                                    className="absolute end-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                </button>
+                            )}
                         </div>
                         {/* 1-Click Retail <-> Wholesale Mode Switcher (opt-in via Settings -> Appearance) */}
                         {isWholesaleEnabled && (
@@ -1139,43 +1208,100 @@ export default function SelectProductsPage() {
                                 <Button variant="outline" size="sm" className="h-11 gap-1.5 min-w-[44px]">
                                     <ListFilter className="h-4 w-4" />
                                     <span className="sr-only sm:not-sr-only">{t('inventory.filter')}</span>
-                                    {categoryFilter !== 'all' && <Badge variant="secondary" className="rounded-full h-5 w-5 p-0 flex items-center justify-center ms-1">1</Badge>}
+                                    {activePosFilterCount > 0 && (
+                                        <Badge variant="secondary" className="rounded-full h-5 w-5 p-0 flex items-center justify-center ms-1">
+                                            {activePosFilterCount}
+                                        </Badge>
+                                    )}
                                 </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-64 p-0 overflow-hidden">
-                                <div className="p-2 pb-1.5 border-b">
-                                    <DropdownMenuLabel className="px-1.5 py-1">{t('pos.filterByCategory')}</DropdownMenuLabel>
-                                    {availableCategories.length > 6 && (
-                                        <div className="relative mt-1.5">
-                                            <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                                            <Input
-                                                value={categorySearch}
-                                                onChange={(e) => setCategorySearch(e.target.value)}
-                                                onKeyDown={(e) => e.stopPropagation()}
-                                                placeholder={t('pos.searchCategories')}
-                                                className="h-8 ps-8 text-xs"
-                                            />
+                            <DropdownMenuContent align="end" className="w-56">
+                                <DropdownMenuLabel>{t('inventory.filter')}</DropdownMenuLabel>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger className="flex items-center justify-between gap-2">
+                                        <span>{t('inventory.category')}</span>
+                                        {categoryFilter !== 'all' && (
+                                            <span className="ms-auto text-[11px] font-medium text-primary truncate max-w-[90px]">
+                                                {categoryFilter}
+                                            </span>
+                                        )}
+                                    </DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent className="w-60 p-0 overflow-hidden">
+                                        {availableCategories.length > 6 && (
+                                            <div className="p-2 pb-1.5 border-b">
+                                                <div className="relative">
+                                                    <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                                                    <Input
+                                                        value={categorySearch}
+                                                        onChange={(e) => setCategorySearch(e.target.value)}
+                                                        onKeyDown={(e) => e.stopPropagation()}
+                                                        placeholder={t('pos.searchCategories')}
+                                                        className="h-8 ps-8 text-xs"
+                                                    />
+                                                </div>
+                                            </div>
+                                        )}
+                                        <div className="max-h-72 overflow-y-auto p-1">
+                                            <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
+                                                {!categorySearch.trim() && (
+                                                    <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
+                                                )}
+                                                {filteredDropdownCategories.length > 0 ? (
+                                                    filteredDropdownCategories.map(cat => (
+                                                        <DropdownMenuRadioItem key={cat} value={cat} className="truncate">
+                                                            {cat}
+                                                        </DropdownMenuRadioItem>
+                                                    ))
+                                                ) : (
+                                                    <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                                                        {t('common.noResults')}
+                                                    </p>
+                                                )}
+                                            </DropdownMenuRadioGroup>
                                         </div>
-                                    )}
-                                </div>
-                                <div className="max-h-72 overflow-y-auto p-1">
-                                    <DropdownMenuRadioGroup value={categoryFilter} onValueChange={setCategoryFilter}>
-                                        {!categorySearch.trim() && (
-                                            <DropdownMenuRadioItem value="all">{t('inventory.allCategories')}</DropdownMenuRadioItem>
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger className="flex items-center justify-between gap-2">
+                                        <span>Unit</span>
+                                        {unitFilter !== 'all' && (
+                                            <span className="ms-auto text-[11px] font-medium text-primary truncate max-w-[90px]">
+                                                {unitFilter}
+                                            </span>
                                         )}
-                                        {filteredDropdownCategories.length > 0 ? (
-                                            filteredDropdownCategories.map(cat => (
-                                                <DropdownMenuRadioItem key={cat} value={cat} className="truncate">
-                                                    {cat}
-                                                </DropdownMenuRadioItem>
-                                            ))
-                                        ) : (
-                                            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-                                                {t('common.noResults')}
-                                            </p>
-                                        )}
-                                    </DropdownMenuRadioGroup>
-                                </div>
+                                    </DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent className="w-52 max-h-72 overflow-y-auto">
+                                        <DropdownMenuRadioGroup value={unitFilter} onValueChange={setUnitFilter}>
+                                            <DropdownMenuRadioItem value="all">All Units</DropdownMenuRadioItem>
+                                            {availableUnits.length > 0 ? (
+                                                availableUnits.map((u) => (
+                                                    <DropdownMenuRadioItem key={u} value={u} className="truncate">
+                                                        {u}
+                                                    </DropdownMenuRadioItem>
+                                                ))
+                                            ) : (
+                                                <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                                                    No units set yet
+                                                </p>
+                                            )}
+                                        </DropdownMenuRadioGroup>
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                                {activePosFilterCount > 0 && (
+                                    <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            onSelect={() => {
+                                                setCategoryFilter('all');
+                                                setUnitFilter('all');
+                                            }}
+                                            className="text-destructive focus:text-destructive focus:bg-destructive/10"
+                                        >
+                                            {t('inventory.clearFilters')}
+                                        </DropdownMenuItem>
+                                    </>
+                                )}
                             </DropdownMenuContent>
                         </DropdownMenu>
                         <DropdownMenu modal={false}>
@@ -1205,6 +1331,21 @@ export default function SelectProductsPage() {
                         onSelectCategory={setCategoryFilter}
                         allItemsLabel={t('pos.allItems')}
                     />
+                    {unitFilter !== 'all' && (
+                        <div className="flex items-center gap-2 text-xs">
+                            <Badge variant="secondary" className="gap-1 pe-1 bg-primary/10 text-primary border border-primary/25">
+                                <span>Unit: {unitFilter}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setUnitFilter('all')}
+                                    className="hover:text-foreground rounded p-0.5 cursor-pointer"
+                                    aria-label="Clear unit filter"
+                                >
+                                    <X className="h-3 w-3" />
+                                </button>
+                            </Badge>
+                        </div>
+                    )}
                     {isWholesaleEnabled && pricingTier === 'wholesale' && (
                         <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-500/30 text-slate-800 dark:text-orange-200 text-xs">
                             <span className="flex items-center gap-1.5 font-medium">
@@ -1243,15 +1384,15 @@ export default function SelectProductsPage() {
                             {filteredProducts && filteredProducts.length > 0 ? (
                                 <div className="space-y-4">
                                     <div className={filteredProducts.length === 1 ? "flex w-full" : gridClassName}>
-                                        {filteredProducts.map(product => (
+                                        {visibleProducts.map(product => (
                                             <div key={product.id} className={filteredProducts.length === 1 ? "w-[200px] sm:w-[250px]" : "w-full"}>
                                                 <ProductItem
                                                     product={product}
                                                     currencySymbol={currencySymbol}
-                                                    handleAddToCart={() => handleAddToCart(product)}
+                                                    handleAddToCart={handleAddToCart}
                                                     addToCart={addToCart}
-                                                    onPreview={(src, alt) => setPreviewImage({ src, alt })}
-                                                    variants={productVariants.get(product.id) || []}
+                                                    onPreview={handlePreviewImage}
+                                                    variants={productVariants.get(product.id) ?? EMPTY_VARIANTS}
                                                     isFashion={isFashion}
                                                     industryConfig={industryConfig}
                                                     isReadOnly={isReadOnly}
@@ -1261,6 +1402,16 @@ export default function SelectProductsPage() {
                                             </div>
                                         ))}
                                     </div>
+                                    {hasMoreProducts && (
+                                        <IncrementalListSentinel
+                                            sentinelRef={loadMoreSentinelRef}
+                                            visibleCount={visibleProducts.length}
+                                            totalCount={filteredProducts.length}
+                                            label="products"
+                                            onLoadMore={loadMoreProducts}
+                                            className="border-t-0"
+                                        />
+                                    )}
                                 </div>
                             ) : isCatalogUnavailable ? (
                                 /*
@@ -1307,9 +1458,9 @@ export default function SelectProductsPage() {
                                         <Button variant="outline" size="sm" onClick={() => { setSearchTerm(''); }}>
                                             {t('pos.clearSearch')}
                                         </Button>
-                                    ) : categoryFilter !== 'all' ? (
-                                        <Button variant="outline" size="sm" onClick={() => setCategoryFilter('all')}>
-                                            {t('inventory.allCategories')}
+                                    ) : (categoryFilter !== 'all' || unitFilter !== 'all') ? (
+                                        <Button variant="outline" size="sm" onClick={() => { setCategoryFilter('all'); setUnitFilter('all'); }}>
+                                            {t('inventory.clearFilters')}
                                         </Button>
                                     ) : canManageStock ? (
                                         <Button size="sm" asChild>

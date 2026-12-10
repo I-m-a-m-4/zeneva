@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import dynamic from 'next/dynamic';
 import { Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -23,6 +24,7 @@ import {
   Share2,
   Trash2,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import { addDoc, collection, doc, runTransaction, serverTimestamp } from 'firebase/firestore';
@@ -71,7 +73,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import RefreshButton from '@/components/shared/refresh-button';
-import SalesImportDialog from '@/components/sales/smart-import/sales-import-dialog';
+const SalesImportDialog = dynamic(() => import('@/components/sales/smart-import/sales-import-dialog'), { ssr: false });
+import { useIncrementalList } from '@/hooks/use-incremental-list';
+import { IncrementalListSentinel } from '@/components/shared/incremental-list-sentinel';
 import { DateRangePicker } from '@/components/reports/date-range-picker';
 import {
   PaymentMethodBadge,
@@ -88,6 +92,7 @@ import {
 } from '@/components/receipts/receipt-analytics';
 import { ReceiptPreviewDrawer } from '@/components/receipts/receipt-preview-drawer';
 import { ProcessRefundDialog } from '@/components/receipts/process-refund-dialog';
+import { RecordPaymentDialog } from '@/components/invoices/record-payment-dialog';
 import {
   isReceiptFullyRefunded,
   isReceiptRefundedOrPartial,
@@ -95,6 +100,11 @@ import {
   receiptRefundedAmount,
   receiptRefundStatus,
 } from '@/lib/refunds';
+import {
+  hasReceiptBalanceDue,
+  isReceiptPartiallyPaid,
+  receiptBalanceDue,
+} from '@/lib/payments';
 import { useFirestore } from '@/firebase';
 import { usePOS } from '@/context/pos-context';
 import { useI18n } from '@/context/i18n-context';
@@ -151,12 +161,12 @@ function ReceiptsContent() {
     customers,
     users,
     isWholesaleEnabled,
+    isPartialPaymentsEnabled,
     business,
     currentUserProfile: currentUser,
     user,
     currencySymbol,
     triggerRefresh,
-    fetchMoreReceipts,
     voidReceipt,
   } = usePOS();
   const firestore = useFirestore();
@@ -173,14 +183,13 @@ function ReceiptsContent() {
 
   const [previewReceipt, setPreviewReceipt] = React.useState<Receipt | null>(null);
   const [receiptToRefund, setReceiptToRefund] = React.useState<Receipt | null>(null);
+  const [receiptToPay, setReceiptToPay] = React.useState<Receipt | null>(null);
   const [receiptToDelete, setReceiptToDelete] = React.useState<Receipt | null>(null);
   const [selectedReceipts, setSelectedReceipts] = React.useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [isBulkVoidDialogOpen, setIsBulkVoidDialogOpen] = React.useState(false);
   const [isImportDialogOpen, setIsImportDialogOpen] = React.useState(false);
   const isReadOnlyStore = business ? isCoreFeatureBlocked(business) : false;
-  const [isFetchingMore, setIsFetchingMore] = React.useState(false);
-  const [hasMore, setHasMore] = React.useState(receipts ? receipts.length >= 50 : true);
 
   const canVoid = hasUserPermission(currentUser, 'void_sales', {
     businessOwnerId: business?.ownerId,
@@ -213,13 +222,6 @@ function ReceiptsContent() {
     setSelectedReceipts(new Set());
   }, [receipts]);
 
-  // Update hasMore if receipts change
-  React.useEffect(() => {
-    if (receipts && receipts.length < 50) {
-      setHasMore(false);
-    }
-  }, [receipts]);
-
   const allNonInvoiceReceipts = React.useMemo(() => {
     if (!receipts) return [];
     return receipts.filter((r) => r && r.paymentMethod !== 'Invoice');
@@ -240,6 +242,8 @@ function ReceiptsContent() {
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [allNonInvoiceReceipts, usersById, t]);
+
+  const deferredSearch = React.useDeferredValue(searchTerm);
 
   const displayedReceipts = React.useMemo(() => {
     let filtered = allNonInvoiceReceipts;
@@ -265,10 +269,12 @@ function ReceiptsContent() {
       filtered = filtered.filter((r) => r.priceTier === 'wholesale');
     } else if (specialFilter === 'refunded') {
       filtered = filtered.filter((r) => isReceiptRefundedOrPartial(r));
+    } else if (specialFilter === 'partial') {
+      filtered = filtered.filter((r) => hasReceiptBalanceDue(r));
     }
 
-    if (searchTerm.trim()) {
-      const lower = searchTerm.trim().toLowerCase();
+    if (deferredSearch.trim()) {
+      const lower = deferredSearch.trim().toLowerCase();
       filtered = filtered.filter((r) => {
         const receiptId = r.id || '';
         const rNumber = r.receiptNumber || `rec-${receiptId.substring(0, 8)}`;
@@ -306,11 +312,22 @@ function ReceiptsContent() {
     paymentFilter,
     cashierFilter,
     specialFilter,
-    searchTerm,
+    deferredSearch,
     dateRange,
     usersById,
     t,
   ]);
+
+  const {
+    visibleItems: visibleReceipts,
+    hasMore: hasMoreVisibleReceipts,
+    loadMore: loadMoreVisibleReceipts,
+    sentinelRef: receiptsSentinelRef,
+  } = useIncrementalList(displayedReceipts, {
+    initialCount: 60,
+    step: 60,
+    resetKey: `${deferredSearch}|${paymentFilter}|${cashierFilter}|${specialFilter}|${dateRange?.from?.getTime() || ''}|${dateRange?.to?.getTime() || ''}|${customerId || ''}`,
+  });
 
   const hasActiveFilters = Boolean(
     searchTerm.trim() ||
@@ -326,13 +343,6 @@ function ReceiptsContent() {
     setPaymentFilter('all');
     setSpecialFilter('all');
     setCashierFilter('all');
-  };
-
-  const handleLoadMore = async () => {
-    setIsFetchingMore(true);
-    const count = await fetchMoreReceipts();
-    if (count === 0) setHasMore(false);
-    setIsFetchingMore(false);
   };
 
   const safeFormatDate = (val: any) => {
@@ -402,12 +412,14 @@ function ReceiptsContent() {
   const handleQuickReprint = React.useCallback(
     (receipt: Receipt) => {
       setPreviewReceipt(receipt);
-      // Let the drawer mount ReceiptDetails before invoking print
-      setTimeout(() => {
-        trackFeature('pos_receipt_reprinted');
-        logReceiptPrint(receipt);
-        window.print();
-      }, 250);
+      // Wait for Radix Sheet + ReceiptDetails to mount and settle before invoking print
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          trackFeature('pos_receipt_reprinted');
+          logReceiptPrint(receipt);
+          window.print();
+        }, 380);
+      });
     },
     [logReceiptPrint],
   );
@@ -889,6 +901,9 @@ function ReceiptsContent() {
                         { id: 'discounted', label: t('receipts.filterDiscounted') },
                         { id: 'flagged', label: t('receipts.filterFlagged') },
                         { id: 'refunded', label: 'Refunded' },
+                        ...(isPartialPaymentsEnabled || allNonInvoiceReceipts.some((r) => hasReceiptBalanceDue(r))
+                          ? ([{ id: 'partial', label: 'Part Paid' }] as const)
+                          : []),
                         ...(isWholesaleEnabled
                           ? ([{ id: 'wholesale', label: t('pos.wholesaleMode') }] as const)
                           : []),
@@ -977,7 +992,7 @@ function ReceiptsContent() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {displayedReceipts.map((receipt) => {
+                          {visibleReceipts.map((receipt) => {
                             const cashierName = resolveCashierName(
                               receipt,
                               usersById,
@@ -1030,6 +1045,11 @@ function ReceiptsContent() {
                                           {receiptRefundStatus(receipt) === 'refunded' ? 'Refunded' : 'Partial Refund'}
                                         </Badge>
                                       )}
+                                      {isReceiptPartiallyPaid(receipt) && (
+                                        <Badge variant="outline" className="h-4 px-1 text-[9px] bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30">
+                                          Part Paid
+                                        </Badge>
+                                      )}
                                       {receipt.isOffline && (
                                         <Badge variant="outline" className="h-4 px-1 text-[9px] bg-muted text-muted-foreground border-border">
                                           {t('common.offline')}
@@ -1073,6 +1093,12 @@ function ReceiptsContent() {
                                       <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400 tabular-nums">
                                         -{currencySymbol}
                                         {receiptRefundedAmount(receipt).toLocaleString()} refunded
+                                      </span>
+                                    )}
+                                    {hasReceiptBalanceDue(receipt) && (
+                                      <span className="text-[10px] font-semibold text-destructive tabular-nums">
+                                        Owes {currencySymbol}
+                                        {receiptBalanceDue(receipt).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </span>
                                     )}
                                     {hasDiscount && (
@@ -1126,6 +1152,17 @@ function ReceiptsContent() {
                                       >
                                         <Share2 className="me-2 h-4 w-4" /> {t('receipts.shareReceipt')}
                                       </DropdownMenuItem>
+                                      {hasReceiptBalanceDue(receipt) && !isReadOnlyStore && (
+                                        <DropdownMenuItem
+                                          className="cursor-pointer text-emerald-700 dark:text-emerald-400 font-medium"
+                                          onSelect={(e) => {
+                                            e.preventDefault();
+                                            setReceiptToPay(receipt);
+                                          }}
+                                        >
+                                          <Wallet className="me-2 h-4 w-4 text-emerald-600" /> Record Payment
+                                        </DropdownMenuItem>
+                                      )}
                                       {canVoid && (
                                         <>
                                           <DropdownMenuSeparator />
@@ -1160,25 +1197,14 @@ function ReceiptsContent() {
                         </TableBody>
                       </Table>
                     </div>
-
-                    {!searchTerm && hasMore && (
-                      <div className="flex justify-center mt-6 pt-4 border-t">
-                        <Button
-                          variant="outline"
-                          onClick={handleLoadMore}
-                          disabled={isFetchingMore}
-                          className="min-w-[200px]"
-                        >
-                          {isFetchingMore ? (
-                            <>
-                              <Loader2 className="me-2 h-4 w-4 animate-spin" />
-                              {t('common.loading')}
-                            </>
-                          ) : (
-                            t('receipts.loadMore')
-                          )}
-                        </Button>
-                      </div>
+                    {hasMoreVisibleReceipts && (
+                      <IncrementalListSentinel
+                        sentinelRef={receiptsSentinelRef}
+                        visibleCount={visibleReceipts.length}
+                        totalCount={displayedReceipts.length}
+                        label="receipts"
+                        onLoadMore={loadMoreVisibleReceipts}
+                      />
                     )}
                   </>
                 ) : (
@@ -1254,8 +1280,19 @@ function ReceiptsContent() {
         canVoid={canVoid}
         onRequestVoid={(r) => setReceiptToDelete(r)}
         onRequestRefund={(r) => setReceiptToRefund(r)}
+        onRequestPayment={!isReadOnlyStore ? (r) => setReceiptToPay(r) : undefined}
         onShare={handleShareReceipt}
         onPrintLog={logReceiptPrint}
+      />
+
+      <RecordPaymentDialog
+        receipt={receiptToPay}
+        open={!!receiptToPay}
+        onOpenChange={(open) => !open && setReceiptToPay(null)}
+        via="receipts"
+        onSuccess={(updated) => {
+          if (previewReceipt?.id === updated.id) setPreviewReceipt(updated);
+        }}
       />
 
       <ProcessRefundDialog

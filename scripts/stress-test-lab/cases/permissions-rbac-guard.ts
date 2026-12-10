@@ -20,6 +20,7 @@ import {
 } from '../../../src/lib/expiry';
 import {
   FOUNDING_PRO_MONTHLY_NGN,
+  LEGACY_BUSINESS_MONTHLY_NGN,
   PLAN_MONTHLY_PRICE,
   aiMonthlyLimit,
   effectivePlan,
@@ -262,9 +263,12 @@ export async function run() {
   const platformRevenueSrc = readSrc('src/lib/platform-revenue.ts');
   assert.ok(platformRevenueSrc.includes('monthlyPriceNgn(effectivePlan('), 'Platform revenue MRR must continue using effectivePlan (never featurePlan)');
 
-  // ── 7. Pro ₦13,000 Pricing + Founding Merchant ₦10,000 Lock Guards ────────
+  // ── 7. Pro ₦13,000 & Business ₦33,000 Pricing + Founding Lock Guards ───────
   assert.equal(PLAN_MONTHLY_PRICE.pro.NGN, 13_000, 'Standard Pro NGN price must be ₦13,000');
   assert.equal(PLAN_MONTHLY_PRICE.pro.USD, 10, 'Standard Pro USD price must remain $10');
+  assert.equal(PLAN_MONTHLY_PRICE.business.NGN, 33_000, 'Standard Business NGN price must be ₦33,000');
+  assert.equal(PLAN_MONTHLY_PRICE.business.USD, 30, 'Standard Business USD price must remain $30');
+  assert.equal(LEGACY_BUSINESS_MONTHLY_NGN, 30_000, 'Legacy Business NGN rollout fallback must remain ₦30,000');
   assert.equal(FOUNDING_PRO_MONTHLY_NGN, 10_000, 'Founding Merchant Pro lock must stay ₦10,000');
   assert.equal(isFoundingMerchant({ email: 'umahivictor2100@gmail.com' }), true, 'UV Electric must retain Founding Merchant status');
   assert.equal(proMonthlyPriceNgn({ email: 'umahivictor2100@gmail.com' }), 10_000, 'UV Electric must pay ₦10,000');
@@ -272,7 +276,9 @@ export async function run() {
 
   const subSectionSrc = readSrc('src/components/settings/subscription-section.tsx');
   assert.ok(subSectionSrc.includes('FOUNDING_PRO_MONTHLY_NGN'), 'Billing screen must honor Founding Merchant price lock');
+  assert.ok(subSectionSrc.includes('PLAN_MONTHLY_PRICE.business.NGN'), 'Billing screen must derive Business NGN from PLAN_MONTHLY_PRICE');
   assert.ok(subSectionSrc.includes('line-through'), 'Billing screen must show slashed standard price for Founding Merchants');
   const subServiceSrc = readSrc('src/lib/server/subscription-service.ts');
   assert.ok(subServiceSrc.includes('FOUNDING_PRO_MONTHLY_NGN'), 'Server Paystack verifier must accept Founding/legacy ₦10,000 alongside ₦13,000');
+  assert.ok(subServiceSrc.includes('LEGACY_BUSINESS_MONTHLY_NGN'), 'Server Paystack verifier must accept legacy ₦30,000 Business alongside ₦33,000');
 }

@@ -10,9 +10,10 @@ import { usePOS } from '@/context/pos-context';
 import { isCoreFeatureBlocked } from '@/lib/plan';
 import type { Product } from '@/types';
 import { useI18n } from '@/context/i18n-context';
-import { Sparkles, TrendingUp } from 'lucide-react';
+import { Sparkles, TrendingUp, CalendarClock } from 'lucide-react';
 import { calculateProductDemandForecast } from '@/lib/demand-forecasting';
 import { formatStockBreakdown, normalizeMultiplier } from '@/lib/uom';
+import { createBatchId, toExpiryIsoDate } from '@/lib/batches';
 
 export function QuickRestockModal({ 
     product, 
@@ -28,6 +29,8 @@ export function QuickRestockModal({
     const [quantityToAdd, setQuantityToAdd] = React.useState('');
     const [selectedUnitKey, setSelectedUnitKey] = React.useState<string>('base');
     const [backdate, setBackdate] = React.useState('');
+    const [batchExpiryDate, setBatchExpiryDate] = React.useState('');
+    const [batchNumber, setBatchNumber] = React.useState('');
     const [isSaving, setIsSaving] = React.useState(false);
     const isSavingRef = React.useRef(false);
 
@@ -36,6 +39,8 @@ export function QuickRestockModal({
         setIsSaving(false);
         setQuantityToAdd('');
         setSelectedUnitKey('base');
+        setBatchExpiryDate('');
+        setBatchNumber('');
     }, [product]);
 
     const uomOptions = React.useMemo(() => {
@@ -99,6 +104,9 @@ export function QuickRestockModal({
         const customDate = backdate ? new Date(backdate) : new Date();
         const dateDesc = backdate ? ` (Backdated to ${customDate.toLocaleDateString()})` : '';
         const unitDesc = activeUom ? ` via ${enteredQty} ${activeUom.unitName}` : '';
+        const normalizedExpiry = addedAmount > 0 ? toExpiryIsoDate(batchExpiryDate) : undefined;
+        const cleanBatchNumber = addedAmount > 0 && batchNumber.trim() ? batchNumber.trim() : undefined;
+        const batchDesc = normalizedExpiry ? ` [Exp ${normalizedExpiry}${cleanBatchNumber ? `, ${cleanBatchNumber}` : ''}]` : '';
 
         /*
          * Queue a *relative* adjustment, not an absolute `stock: newTotal`.
@@ -113,13 +121,16 @@ export function QuickRestockModal({
                 productId: product.id,
                 productName: product.name,
                 delta: addedAmount,
-                date: backdate ? customDate : undefined
+                date: backdate ? customDate : undefined,
+                ...(normalizedExpiry ? { batchExpiryDate: normalizedExpiry } : {}),
+                ...(cleanBatchNumber ? { batchNumber: cleanBatchNumber } : {}),
+                ...(normalizedExpiry || cleanBatchNumber ? { batchId: createBatchId(cleanBatchNumber || normalizedExpiry) } : {}),
             }
-        }, `Restocked ${product.name} (${addedAmount > 0 ? '+' : ''}${addedAmount} ${baseUnitLabel}${unitDesc})${dateDesc}`);
+        }, `Restocked ${product.name} (${addedAmount > 0 ? '+' : ''}${addedAmount} ${baseUnitLabel}${unitDesc})${batchDesc}${dateDesc}`);
         
         toast({
             title: 'Stock Updated',
-            description: `Successfully added ${addedAmount} ${baseUnitLabel}${unitDesc} to ${product.name}. New total: ${newTotal}${newTotalBreakdown ? ` (${newTotalBreakdown})` : ''}${dateDesc}`,
+            description: `Successfully added ${addedAmount} ${baseUnitLabel}${unitDesc} to ${product.name}.${batchDesc ? ` New batch tracked separately (${normalizedExpiry}).` : ''} New total: ${newTotal}${newTotalBreakdown ? ` (${newTotalBreakdown})` : ''}${dateDesc}`,
         });
         
         setIsSaving(false);
@@ -268,6 +279,43 @@ export function QuickRestockModal({
                                 : 'Type a negative number to subtract stock.'}
                         </p>
                     </div>
+
+                    {addedAmount >= 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-lg border bg-muted/20">
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="batchExpiry" className="text-xs font-medium flex items-center gap-1">
+                                    <CalendarClock className="h-3.5 w-3.5 text-primary" />
+                                    <span>New Batch Expiry</span>
+                                    <span className="text-muted-foreground font-normal">(Opt.)</span>
+                                </Label>
+                                <Input
+                                    id="batchExpiry"
+                                    type="date"
+                                    value={batchExpiryDate}
+                                    onChange={(e) => setBatchExpiryDate(e.target.value)}
+                                    className="h-9 text-xs"
+                                />
+                            </div>
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="batchNumber" className="text-xs font-medium flex items-center justify-between">
+                                    <span>Batch / Lot #</span>
+                                    <span className="text-muted-foreground font-normal">Opt.</span>
+                                </Label>
+                                <Input
+                                    id="batchNumber"
+                                    placeholder="e.g. LOT-2026-B"
+                                    value={batchNumber}
+                                    onChange={(e) => setBatchNumber(e.target.value)}
+                                    className="h-9 text-xs"
+                                />
+                            </div>
+                            {batchExpiryDate && currentStock > 0 && toExpiryIsoDate(product?.expiryDate) && toExpiryIsoDate(product?.expiryDate) !== batchExpiryDate && (
+                                <p className="sm:col-span-2 text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-md px-2.5 py-1.5">
+                                    Existing <strong>{currentStock} {baseUnitLabel}</strong> (exp {toExpiryIsoDate(product?.expiryDate)}) stays tracked separately. POS sells the earliest expiry first (FEFO).
+                                </p>
+                            )}
+                        </div>
+                    )}
 
                     <div className="grid gap-2">
                         <Label htmlFor="backdate" className="flex items-center justify-between text-xs font-medium">

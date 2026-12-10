@@ -49,6 +49,7 @@ export function TauriLayoutWrapper({ children }: { children: React.ReactNode }) 
         if (!isMobile) {
           document.documentElement.classList.add('is-desktop-tauri');
           document.documentElement.setAttribute('data-tauri-desktop', 'true');
+          document.documentElement.style.setProperty('--tauri-title-height', '2.25rem');
           document.body.classList.add('is-desktop', 'is-desktop-tauri');
         }
       } else {
@@ -58,6 +59,7 @@ export function TauriLayoutWrapper({ children }: { children: React.ReactNode }) 
             if (!isMobile) {
               document.documentElement.classList.add('is-desktop-tauri');
               document.documentElement.setAttribute('data-tauri-desktop', 'true');
+              document.documentElement.style.setProperty('--tauri-title-height', '2.25rem');
               document.body.classList.add('is-desktop', 'is-desktop-tauri');
             }
           }
@@ -69,16 +71,16 @@ export function TauriLayoutWrapper({ children }: { children: React.ReactNode }) 
   return (
     <div
       className={cn(
-        "flex flex-col",
+        "flex flex-col print:h-auto print:min-h-0 print:overflow-visible",
         darkTopInset ? "bg-black text-white" : "bg-background text-foreground",
         isTauri ? "h-screen overflow-hidden" : "min-h-screen"
       )}
       style={{ '--tauri-title-height': isTauri ? '2.25rem' : '0px' } as React.CSSProperties}
     >
       {/* Spacer for Tauri TitleBar (h-9 = 2.25rem) */}
-      {isTauri && <div className="h-9 w-full shrink-0" />}
+      {isTauri && <div className="h-9 w-full shrink-0 no-print" />}
       <div className={cn(
-        "flex-1 flex flex-col relative h-full",
+        "flex-1 flex flex-col relative h-full print:h-auto print:overflow-visible print:static",
         isTauri && "min-h-0"
       )}>
         {children}

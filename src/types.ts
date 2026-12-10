@@ -2,6 +2,24 @@
 
 export type PricingTier = 'retail' | 'wholesale';
 
+/**
+ * A discrete inventory lot/batch with its own quantity and expiry date.
+ * Enables true FEFO (First Expired, First Out) deduction at POS and accurate
+ * per-batch expiry alerting when new stock arrives with a later expiry date.
+ */
+export interface ProductBatch {
+    id: string;
+    quantity: number;
+    /** ISO date string (`YYYY-MM-DD`) for the batch expiry date, or empty/undefined for undated lots. */
+    expiryDate?: string;
+    /** Optional manufacturer lot/batch code (e.g. "LOT-2026-A"). */
+    batchNumber?: string;
+    /** Optional unit cost paid for this specific batch. */
+    costPrice?: number;
+    /** ISO timestamp when this batch was received/added. */
+    receivedAt?: string;
+}
+
 export interface Product {
     id: string;
     businessId: string;
@@ -36,6 +54,8 @@ export interface Product {
     createdAt?: any;
     updatedAt?: any;
     expiryDate?: any;
+    /** Optional per-lot expiry batches for FEFO sales deduction and accurate per-batch expiry alerts. */
+    batches?: ProductBatch[];
     categoryType?: 'product' | 'service';
     lowercaseName?: string;
     branchId?: string;
@@ -292,7 +312,16 @@ export interface Receipt {
     paymentMethod: 'Cash' | 'Card' | 'Bank Transfer' | 'Invoice' | 'Split';
     priceTier?: PricingTier;
     splitPayments?: { method: string; amount: number }[];
-    status?: 'paid' | 'unpaid' | 'pending' | 'partially_refunded' | 'refunded';
+    status?: 'paid' | 'partially_paid' | 'unpaid' | 'pending' | 'partially_refunded' | 'refunded';
+    /** Cumulative amount actually paid by the customer (initial deposit + follow-up installments). */
+    amountPaid?: number;
+    /** Remaining unpaid balance owed by the customer (`Math.max(0, netTotal - amountPaid)`). */
+    balanceDue?: number;
+    /** Snapshot of the customer's unpaid balance on older bills when this sale/invoice was created (B/F). */
+    previousCustomerBalance?: number;
+    /** Append-only audit trail of deposits and follow-up installment payments on this sale/invoice. */
+    payments?: SalePaymentRecord[];
+    lastPaymentAt?: any;
     /** Cumulative cash/credit refunded back to the customer across all `refunds` entries. */
     refundedAmount?: number;
     /** Append-only audit trail of full or partial refunds issued against this receipt. */
@@ -311,6 +340,7 @@ export interface Receipt {
     stockDeducted?: boolean;
     notes?: string;
     createdBy?: string;
+    cashierName?: string;
     flagged?: {
         reason: string;
         openTime?: string;
@@ -349,6 +379,19 @@ export interface OnlineOrder {
     paymentReference?: string;
     createdAt: any;
     branchId?: string;
+}
+
+export type PaymentRecordMethod = 'Cash' | 'Card' | 'Bank Transfer';
+
+export interface SalePaymentRecord {
+    id: string;
+    amount: number;
+    method: PaymentRecordMethod;
+    createdAt: any;
+    recordedBy?: string;
+    recordedByName?: string;
+    note?: string;
+    via?: 'pos' | 'invoices' | 'receipts' | 'customers' | 'zen-ai';
 }
 
 export type RefundMethod = 'Cash' | 'Card' | 'Bank Transfer' | 'Store Credit';
@@ -395,6 +438,7 @@ export interface QueuedAction {
         | 'add-audit-log'
         | 'delete-receipt'
         | 'refund-receipt'
+        | 'record-payment'
         | 'mark-receipt-paid'
         | 'add-expense'
         | 'add-inventory-transaction';
@@ -719,6 +763,12 @@ export interface BusinessInstance {
             preventSalesOutsideHours: boolean;
         };
         allowPosPriceOverride?: boolean;
+        /**
+         * Opt-in toggle for Partial Payments / Part-Payment & Credit Balance tracking
+         * (Settings -> Personalization). Off by default so fast-checkout stores stay uncluttered.
+         * Existing partially-paid receipts remain collectable even if turned off later.
+         */
+        allowPartialPayments?: boolean;
         allowCashierExpenseLogging?: boolean;
         allowManagerCostPriceView?: boolean;
         requireAdminApprovalForVoids?: boolean;
@@ -1099,6 +1149,7 @@ export interface InventoryTransaction {
     notes?: string;
     referenceId?: string; // e.g., Receipt ID or PO ID
     createdBy?: string;
+    cashierName?: string;
 }
 
 export type ReferralPhase = 'signed_up' | 'products_added' | 'first_sale_completed';

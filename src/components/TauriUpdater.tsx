@@ -3,17 +3,46 @@
 import { useEffect, useRef } from 'react';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
-import { onRestartRequested, publishUpdate, resetUpdate } from '@/lib/update-status';
+import {
+  onCheckRequested,
+  onRestartRequested,
+  publishUpdate,
+  resetUpdate,
+  type UpdateCheckOptions,
+  type UpdateCheckResult,
+} from '@/lib/update-status';
 import { prepareForRestart } from '@/lib/sqlite-sync';
 
 /**
- * Headless updater: downloads sideloaded desktop updates in the background and
- * publishes progress to the shared update store. DesktopTitleBar renders it as a
- * compact chip so no floating banner covers the window chrome.
+ * Headless updater: checks for and downloads desktop updates in the background
+ * (and on manual trigger from Settings), publishing live progress to the shared
+ * update store consumed by BOTH DesktopTitleBar and the Settings Updates card.
+ *
+ * Microsoft Store (`WindowsApps`) builds skip *automatic* silent background
+ * `.exe` downloads to respect Store certification policy, while still honoring
+ * explicit manual checks from Settings and exposing `isStoreInstall` so Settings
+ * can also jump directly to Microsoft Store's Downloads & Updates screen.
  */
 export function TauriUpdater() {
   const updateRef = useRef<any>(null);
   const readyRef = useRef(false);
+  const inFlightRef = useRef<Promise<UpdateCheckResult> | null>(null);
+  const storeInstallRef = useRef<boolean | null>(null);
+
+  const detectStoreInstall = async (): Promise<boolean> => {
+    if (storeInstallRef.current !== null) return storeInstallRef.current;
+    try {
+      const { resourceDir } = await import('@tauri-apps/api/path');
+      const res = await resourceDir();
+      const insideStore = !!res && /windowsapps/i.test(res);
+      storeInstallRef.current = insideStore;
+      publishUpdate({ isStoreInstall: insideStore });
+      return insideStore;
+    } catch {
+      storeInstallRef.current = false;
+      return false;
+    }
+  };
 
   const handleRestart = async () => {
     publishUpdate({ restarting: true });
@@ -47,75 +76,133 @@ export function TauriUpdater() {
     // Only run in Tauri desktop environment
     if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
 
-    onRestartRequested(handleRestart);
-
-    const checkForUpdates = async () => {
-      // If running inside Microsoft Store package container (WindowsApps),
-      // skip external EXE auto-updater to prevent installing a duplicate standalone app.
-      // Microsoft Store manages updates for Store installations through the Store app.
-      try {
-        const { resourceDir } = await import('@tauri-apps/api/path');
-        const res = await resourceDir();
-        if (res && /windowsapps/i.test(res)) {
-          console.log('Running inside Microsoft Store package (WindowsApps). Delegating update management to Store.');
-          return;
-        }
-      } catch {}
+    const runUpdateCheck = async (options?: UpdateCheckOptions): Promise<UpdateCheckResult> => {
+      const manual = options?.manual === true;
+      const isStoreInstall = await detectStoreInstall();
 
       // Already downloaded and waiting on the user; don't pull the same package again.
-      if (readyRef.current) return;
+      if (readyRef.current && updateRef.current) {
+        const version = String(updateRef.current.version || '');
+        publishUpdate({ phase: 'ready', version, progress: 100, error: null });
+        return { status: 'ready', version };
+      }
 
-      try {
-        const update = await check();
-        if (!update) {
-          resetUpdate();
-          return;
+      // If a check or background download is already running, join it instead of duplicating.
+      if (inFlightRef.current) {
+        return inFlightRef.current;
+      }
+
+      // On automatic background startup inside Microsoft Store container (WindowsApps),
+      // skip silent external `.exe` downloads to respect Microsoft Store certification.
+      // Explicit manual triggers from Settings still run so users stuck behind a stale
+      // Store cache can pull the signed release with live progress + safe SQLite restart.
+      if (isStoreInstall && !manual) {
+        console.log('Running inside Microsoft Store package (WindowsApps). Skipping silent background check.');
+        return { status: 'up-to-date' };
+      }
+
+      const task = (async (): Promise<UpdateCheckResult> => {
+        if (manual) {
+          publishUpdate({ phase: 'checking', error: null });
         }
 
-        updateRef.current = update;
-        publishUpdate({ phase: 'downloading', version: update.version, progress: 0 });
-        console.log(`Update available: ${update.version}`);
-
-        let downloaded = 0;
-        let totalSize: number | null = null;
-
-        // SILENT BACKGROUND DOWNLOAD ONLY
-        // Does NOT execute or launch any installer while the user is actively working.
-        await update.download((event) => {
-          switch (event.event) {
-            case 'Started':
-              totalSize = event.data.contentLength ?? null;
-              console.log(`Started downloading update package (${totalSize} bytes)`);
-              break;
-            case 'Progress':
-              downloaded += event.data.chunkLength;
-              if (totalSize && totalSize > 0) {
-                publishUpdate({
-                  progress: Math.min(99, Math.round((downloaded / totalSize) * 100)),
-                });
-              }
-              break;
-            case 'Finished':
-              readyRef.current = true;
-              publishUpdate({ phase: 'ready', progress: 100 });
-              break;
+        try {
+          const update = await check();
+          if (!update) {
+            if (manual) {
+              publishUpdate({
+                phase: 'up-to-date',
+                version: '',
+                progress: 0,
+                error: null,
+                lastCheckedAt: Date.now(),
+              });
+            } else {
+              resetUpdate();
+            }
+            return { status: 'up-to-date' };
           }
-        });
 
-        // Ensure state flags are set when download completes
-        readyRef.current = true;
-        publishUpdate({ phase: 'ready', progress: 100 });
-      } catch (error) {
-        console.error('Failed to check or download updates:', error);
-        resetUpdate();
-      }
+          updateRef.current = update;
+          publishUpdate({
+            phase: 'downloading',
+            version: update.version,
+            progress: 0,
+            error: null,
+          });
+          console.log(`Update available: ${update.version}`);
+
+          let downloaded = 0;
+          let totalSize: number | null = null;
+
+          // SILENT BACKGROUND DOWNLOAD ONLY
+          // Does NOT execute or launch any installer while the user is actively working.
+          await update.download((event) => {
+            switch (event.event) {
+              case 'Started':
+                totalSize = event.data.contentLength ?? null;
+                console.log(`Started downloading update package (${totalSize} bytes)`);
+                break;
+              case 'Progress':
+                downloaded += event.data.chunkLength;
+                if (totalSize && totalSize > 0) {
+                  publishUpdate({
+                    progress: Math.min(99, Math.round((downloaded / totalSize) * 100)),
+                  });
+                }
+                break;
+              case 'Finished':
+                readyRef.current = true;
+                publishUpdate({ phase: 'ready', progress: 100, lastCheckedAt: Date.now() });
+                break;
+            }
+          });
+
+          // Ensure state flags are set when download completes
+          readyRef.current = true;
+          publishUpdate({
+            phase: 'ready',
+            version: update.version,
+            progress: 100,
+            error: null,
+            lastCheckedAt: Date.now(),
+          });
+          return { status: 'ready', version: update.version };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error('Failed to check or download updates:', error);
+          if (manual) {
+            publishUpdate({
+              phase: 'error',
+              progress: 0,
+              error: message,
+              lastCheckedAt: Date.now(),
+            });
+          } else {
+            resetUpdate();
+          }
+          return { status: 'error', error: message };
+        } finally {
+          inFlightRef.current = null;
+        }
+      })();
+
+      inFlightRef.current = task;
+      return task;
     };
 
-    checkForUpdates();
-    const interval = setInterval(checkForUpdates, 3600000); // Check every hour
+    onRestartRequested(handleRestart);
+    onCheckRequested(runUpdateCheck);
+
+    void detectStoreInstall().then(() => runUpdateCheck({ manual: false }));
+    const interval = setInterval(() => {
+      void runUpdateCheck({ manual: false });
+    }, 3600000); // Check every hour
+
     return () => {
       clearInterval(interval);
       onRestartRequested(null);
+      onCheckRequested(null);
     };
   }, []);
 

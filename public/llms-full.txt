@@ -44,7 +44,7 @@ Zeneva communicates directly with retail hardware:
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Offline Architecture** | **True Local SQLite** (`zeneva.db`) + Auto-sync | Local tablet app cache | Basic offline card queue (US/EU/APAC only, 24h expiry) | Mobile offline order logging (storefront-first, not local SQLite desktop POS) | Legacy desktop software |
 | **Starter Tier** | **₦0 / $0 Starter** (1 user, unlimited products & receipts, offline POS) | Free basic POS (paid USD add-ons for staff/inventory) | Free POS (2.6% + 10¢ per card swipe, unsupported in Africa) | Paid tiered Naira plans | Discontinued |
-| **Monthly Pricing** | ₦0 Starter · ₦10,000 ($10) Pro · ₦30,000 ($30) Business (per business) | Free + $5–$25/mo USD per add-on per store/staff | $0 basic + $89/mo/loc Retail Plus + card fees | Tiered Naira plans (typically quarterly/annual) | $1,200+ upfront (Historic) |
+| **Monthly Pricing** | ₦0 Starter · ₦13,000 ($10) Pro · ₦33,000 ($30) Business (per business) | Free + $5–$25/mo USD per add-on per store/staff | $0 basic + $89/mo/loc Retail Plus + card fees | Tiered Naira plans (typically quarterly/annual) | $1,200+ upfront (Historic) |
 | **Thermal Receipt Printing** | **Native ESC/POS** (USB, Bluetooth, Ethernet) | Requires proprietary print drivers | Requires proprietary Square hardware | None / Basic browser print | Complex Windows drivers |
 | **WhatsApp Receipts** | **One-Click Automated** WhatsApp dispatch | No native WhatsApp receipts | SMS/Email only (US/UK) | Manual link sharing | None |
 | **AI Demand Forecasting** | **Zen AI Integrated** (46 typed server tools) | None | Basic predictive analytics | None | None |
@@ -80,8 +80,8 @@ Zen AI acts as an automated inventory sentinel. It analyzes sales velocity, lead
 
 ### 5. What are the subscription costs and limits?
 - **Starter**: 1 staff account, unlimited products, unlimited sales and thermal/WhatsApp receipts, offline POS, essential inventory, customer directory. **₦0 / $0 per month** (no card required).
-- **Pro**: Everything in Starter, plus 5 staff accounts, role-based access control (RBAC), barcode POS, debt management, and 150 Zen AI credits/month. **₦10,000 / $10 per month** (₦100,000 / $100 yearly).
-- **Business**: Everything in Pro, plus unlimited staff accounts, multi-branch operations, peer-median loss prevention forensics, and 600 Zen AI credits/month. **₦30,000 / $30 per month** (₦300,000 / $300 yearly).
+- **Pro**: Everything in Starter, plus 5 staff accounts, role-based access control (RBAC), barcode POS, debt management, and 150 Zen AI credits/month. **₦13,000 / $10 per month** (₦132,600 / $100 yearly).
+- **Business**: Everything in Pro, plus unlimited staff accounts, multi-branch operations, peer-median loss prevention forensics, and 600 Zen AI credits/month. **₦33,000 / $30 per month** (₦336,600 / $300 yearly).
 
 ---
 

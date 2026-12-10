@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { businessId, products } from '../seed-catalog';
+import { projectRoot } from '../session';
 import { type LabContext } from '../sqlite-harness';
 
 /**
@@ -50,4 +51,26 @@ export async function run(context: LabContext) {
   } catch {}
 
   store.close();
+
+  // 5. Source guards: Settings and DesktopTitleBar must share TauriUpdater / update-status
+  //    so manual Settings checks sync live progress to the title bar and never bypass
+  //    prepareForRestart() via blocking downloadAndInstall().
+  const readSrc = (rel: string) => readFileSync(join(projectRoot, rel), 'utf8');
+  const updaterSrc = readSrc('src/components/TauriUpdater.tsx');
+  const statusSrc = readSrc('src/lib/update-status.ts');
+  const titleBarSrc = readSrc('src/components/desktop/TitleBar.tsx');
+  const settingsSrc = readSrc('src/app/(app)/settings/page.tsx');
+  const rustSrc = readSrc('src-tauri/src/lib.rs');
+
+  assert.ok(statusSrc.includes('requestUpdateCheck'), 'update-status must expose requestUpdateCheck');
+  assert.ok(statusSrc.includes('isStoreInstall'), 'update-status must track Microsoft Store install state');
+  assert.ok(updaterSrc.includes('onCheckRequested(runUpdateCheck)'), 'TauriUpdater must register shared check handler');
+  assert.ok(updaterSrc.includes('if (isStoreInstall && !manual)'), 'TauriUpdater must skip silent background download on Store builds while honoring manual triggers');
+  assert.ok(titleBarSrc.includes("update.phase === 'downloading' || update.phase === 'ready'"), 'DesktopTitleBar must only show pill during downloading/ready phases');
+  assert.ok(settingsSrc.includes('useUpdateStatus()'), 'Settings Updates card must subscribe to shared update status');
+  assert.ok(settingsSrc.includes('requestUpdateCheck({ manual: true })'), 'Settings Check for Updates must trigger shared TauriUpdater flow');
+  assert.ok(!settingsSrc.includes('update.downloadAndInstall()'), 'Settings must not bypass prepareForRestart() with raw downloadAndInstall()');
+  assert.ok(settingsSrc.includes('openStoreUpdates()'), 'Settings must provide Microsoft Store Downloads & Updates deep link');
+  assert.ok(rustSrc.includes('fn open_microsoft_store_updates()'), 'Rust backend must expose open_microsoft_store_updates command');
+  assert.ok(rustSrc.includes('ms-windows-store://downloadsandupdates'), 'Store updates command must open Downloads & Updates view');
 }

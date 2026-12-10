@@ -25,6 +25,7 @@ import type {
 import { summarizeInventoryExpiry } from '@/lib/expiry';
 import { collapseDuplicateNotifications } from '@/lib/lifecycle-notifications';
 import { safeToDate } from '@/lib/utils';
+import { receiptBalanceDue } from '@/lib/payments';
 
 export type NotificationOrigin = 'business' | 'zeneva';
 export type NotificationSeverity = 'critical' | 'warning' | 'info';
@@ -310,16 +311,12 @@ export function buildLiveBusinessAlerts(input: LiveBusinessAlertInput): UnifiedN
     });
   }
 
-  // 4. Unpaid customer invoices / debtors (financial — gated by !isRestricted)
+  // 4. Unpaid customer invoices & partial-payment balances / debtors (financial — gated by !isRestricted)
   if (!input.isRestricted && input.receipts && input.receipts.length > 0) {
-    const unpaid = input.receipts.filter((r) => {
-      if (!r) return false;
-      const status = r.status || (r.paymentMethod === 'Invoice' ? 'unpaid' : 'paid');
-      return (status === 'unpaid' || status === 'pending') && (Number(r.total) || 0) > 0;
-    });
+    const unpaid = input.receipts.filter((r) => Boolean(r) && receiptBalanceDue(r) > 0);
 
     if (unpaid.length > 0) {
-      const totalOwed = unpaid.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+      const totalOwed = unpaid.reduce((sum, r) => sum + receiptBalanceDue(r), 0);
       const overdueCount = unpaid.filter((r) => {
         const at = r.createdAt ? safeToDate(r.createdAt).getTime() : NaN;
         return Number.isFinite(at) && nowMs - at >= DEBT_OVERDUE_MS;
@@ -329,9 +326,10 @@ export function buildLiveBusinessAlerts(input: LiveBusinessAlertInput): UnifiedN
       for (const r of unpaid) {
         const key = r.customer?.id || r.customerId || (r.customer?.name || r.customerName || 'Walk-in').toLowerCase();
         const name = r.customer?.name || r.customerName || 'Walk-in';
+        const due = receiptBalanceDue(r);
         const prev = byDebtor.get(key);
-        if (prev) prev.due += Number(r.total) || 0;
-        else byDebtor.set(key, { name, due: Number(r.total) || 0 });
+        if (prev) prev.due += due;
+        else byDebtor.set(key, { name, due });
       }
 
       const topDebtors = Array.from(byDebtor.values())
