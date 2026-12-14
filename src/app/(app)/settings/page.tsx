@@ -2323,119 +2323,202 @@ function SettingsPageContent() {
                 </TabsContent>
                 
                 <TabsContent value="personalization" className="space-y-6 mt-0">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2"><Paintbrush className="h-5 w-5 text-primary" />Personalization</CardTitle>
-                            <CardDescription>Personalize point of sale rules and checkout behavior. Changes save automatically.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            {isOwnerOrAdmin && (
-                                <div className="flex items-center justify-between rounded-lg border p-4">
-                                    <div className="space-y-0.5 pe-4">
-                                        <Label htmlFor="wholesale-personalization-switch" className="text-base text-stone-900 dark:text-stone-100">{t('settings.wholesaleEnableTitle')}</Label>
-                                        <p className="text-sm text-muted-foreground">{t('settings.wholesaleEnableDescription')}</p>
-                                    </div>
-                                    <Switch
-                                        id="wholesale-personalization-switch"
-                                        checked={wholesaleEnabled}
-                                        onCheckedChange={(checked) => {
+                    {(() => {
+                        const personalizationCards = [
+                            ...(isOwnerOrAdmin
+                                ? [
+                                    {
+                                        id: 'wholesale-personalization-switch',
+                                        category: 'Pricing',
+                                        title: t('settings.wholesaleEnableTitle'),
+                                        description: t('settings.wholesaleEnableDescription'),
+                                        image: '/images/personalization/wholesale-pricing.jpg',
+                                        checked: wholesaleEnabled,
+                                        onToggle: (checked: boolean) => {
                                             setWholesaleEnabled(checked);
                                             queueAutoSave({ 'settings.wholesaleEnabled': checked }, 800);
-                                        }}
-                                    />
-                                </div>
-                            )}
+                                        },
+                                    },
+                                ]
+                                : []),
+                            {
+                                id: 'pos-price-override-switch',
+                                category: 'Checkout',
+                                title: 'Allow Price Override at Checkout',
+                                description: 'Let cashiers click a cart item price to negotiate and set a custom selling price for that specific sale.',
+                                image: '/images/personalization/price-override.jpg',
+                                checked: allowPosPriceOverride,
+                                onToggle: (checked: boolean) => {
+                                    setAllowPosPriceOverride(checked);
+                                    queueAutoSave({ 'settings.allowPosPriceOverride': checked }, 800);
+                                },
+                            },
+                            {
+                                id: 'allow-partial-payments-switch',
+                                category: 'Credits',
+                                title: 'Allow Partial Payments & Credit Balances',
+                                description: 'Record part-payments at checkout (customer pays part now and owes the rest) and collect split installments later.',
+                                image: '/images/personalization/partial-payments.jpg',
+                                checked: allowPartialPayments,
+                                onToggle: (checked: boolean) => {
+                                    setAllowPartialPayments(checked);
+                                    queueAutoSave({ 'settings.allowPartialPayments': checked }, 800);
+                                },
+                            },
+                            {
+                                id: 'manager-cost-price-switch',
+                                category: 'Margins',
+                                title: 'Allow Managers to View Cost Prices',
+                                description: 'Allow Managers to inspect landed cost prices and profit margins. When off, they only see selling prices.',
+                                image: '/images/personalization/manager-cost-price.jpg',
+                                checked: allowManagerCostPriceView,
+                                onToggle: (checked: boolean) => {
+                                    setAllowManagerCostPriceView(checked);
+                                    queueAutoSave({ 'settings.allowManagerCostPriceView': checked }, 800);
+                                },
+                            },
+                            {
+                                id: 'void-approval-switch',
+                                category: 'Security',
+                                title: 'Require Admin Approval for Voids & Returns',
+                                description: 'Require an Admin PIN before Cashiers or Managers can void completed sales or process customer returns.',
+                                image: '/images/personalization/void-approval.jpg',
+                                checked: requireAdminApprovalForVoids,
+                                onToggle: (checked: boolean) => {
+                                    setRequireAdminApprovalForVoids(checked);
+                                    queueAutoSave({ 'settings.requireAdminApprovalForVoids': checked }, 800);
+                                },
+                            },
+                            {
+                                id: 'cashier-expense-switch',
+                                category: 'Expenses',
+                                title: 'Allow Cashiers to Log Expenses',
+                                description: 'Let Cashiers log daily petty-cash and operational expenses. When off, only Managers and Admins can.',
+                                image: '/images/personalization/cashier-expenses.jpg',
+                                checked: allowCashierExpenseLogging,
+                                onToggle: (checked: boolean) => {
+                                    setAllowCashierExpenseLogging(checked);
+                                    queueAutoSave({ 'settings.allowCashierExpenseLogging': checked }, 800);
+                                },
+                            },
+                            {
+                                id: 'allow-backorders-switch',
+                                category: 'Inventory',
+                                title: 'Allow Backorders (Negative Stock)',
+                                description: 'Allow checkout to continue even when stock reaches zero, tracking negative inventory until restocked.',
+                                image: '/images/personalization/allow-backorders.jpg',
+                                checked: allowBackorders,
+                                onToggle: (checked: boolean) => {
+                                    setAllowBackorders(checked);
+                                    queueAutoSave({ 'settings.allowBackorders': checked }, 800);
+                                },
+                            },
+                        ];
 
-                            <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5 pe-4">
-                                    <Label htmlFor="pos-price-override-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Price Override at Checkout</Label>
-                                    <p className="text-sm text-muted-foreground">When enabled, cashiers can click on a product price in the cart to negotiate and manually change the price for that specific sale.</p>
-                                </div>
-                                <Switch
-                                    id="pos-price-override-switch"
-                                    checked={allowPosPriceOverride}
-                                    onCheckedChange={(checked) => {
-                                        setAllowPosPriceOverride(checked);
-                                        queueAutoSave({ 'settings.allowPosPriceOverride': checked }, 800);
-                                    }}
-                                />
-                            </div>
+                        const activeCount = personalizationCards.filter((c) => c.checked).length;
 
-                            <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5 pe-4">
-                                    <Label htmlFor="allow-partial-payments-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Partial Payments &amp; Credit Balances</Label>
-                                    <p className="text-sm text-muted-foreground">When enabled, cashiers can record a part-payment at checkout (e.g. customer pays part now and owes the balance) and collect follow-up installments from Invoices, Receipts, or Customer profiles.</p>
-                                </div>
-                                <Switch
-                                    id="allow-partial-payments-switch"
-                                    checked={allowPartialPayments}
-                                    onCheckedChange={(checked) => {
-                                        setAllowPartialPayments(checked);
-                                        queueAutoSave({ 'settings.allowPartialPayments': checked }, 800);
-                                    }}
-                                />
-                            </div>
-                            
-                            <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5 pe-4">
-                                    <Label htmlFor="manager-cost-price-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Managers to View Cost Prices</Label>
-                                    <p className="text-sm text-muted-foreground">When enabled, Managers can see inventory cost prices and calculate profit. If disabled, they only see selling prices.</p>
-                                </div>
-                                <Switch
-                                    id="manager-cost-price-switch"
-                                    checked={allowManagerCostPriceView}
-                                    onCheckedChange={(checked) => {
-                                        setAllowManagerCostPriceView(checked);
-                                        queueAutoSave({ 'settings.allowManagerCostPriceView': checked }, 800);
-                                    }}
-                                />
-                            </div>
+                        return (
+                            <Card className="border-none shadow-none bg-transparent">
+                                <CardHeader className="px-0 pt-0 pb-5">
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <div>
+                                            <CardTitle className="flex items-center gap-2 text-xl">
+                                                <Paintbrush className="h-5 w-5 text-primary" />
+                                                Personalization
+                                            </CardTitle>
+                                            <CardDescription className="mt-1">
+                                                Personalize point of sale rules and checkout behavior. Click any card or switch — changes save automatically.
+                                            </CardDescription>
+                                        </div>
+                                        <Badge variant="outline" className="h-7 px-3 text-xs font-semibold gap-1.5 border-primary/30 bg-primary/5 text-primary">
+                                            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                                            {activeCount} of {personalizationCards.length} active
+                                        </Badge>
+                                    </div>
+                                </CardHeader>
+                                <CardContent className="px-0 pb-0">
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                                        {personalizationCards.map((card) => (
+                                            <Card
+                                                key={card.id}
+                                                className={cn(
+                                                    'group overflow-hidden flex flex-col rounded-xl transition-all duration-200 h-full',
+                                                    card.checked
+                                                        ? 'border-2 !border-primary/80 bg-card shadow-sm ring-1 ring-primary/15'
+                                                        : 'border bg-card/70 hover:!border-primary/40 hover:shadow-sm'
+                                                )}
+                                            >
+                                                {/* Compact POS-style Visual Header */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => card.onToggle(!card.checked)}
+                                                    aria-pressed={card.checked}
+                                                    className="relative aspect-[16/10] w-full overflow-hidden bg-[#F9F8F6] dark:bg-muted/30 shrink-0 cursor-pointer text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                                >
+                                                    <span
+                                                        className={cn(
+                                                            'absolute top-2 start-2 z-[1] inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9px] font-semibold leading-none backdrop-blur-sm shadow-2xs pointer-events-none',
+                                                            card.checked
+                                                                ? 'bg-emerald-50/95 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/30'
+                                                                : 'bg-background/90 dark:bg-card/90 text-muted-foreground border-border/70'
+                                                        )}
+                                                    >
+                                                        <span
+                                                            className={cn(
+                                                                'h-1.5 w-1.5 rounded-full',
+                                                                card.checked ? 'bg-emerald-500' : 'bg-muted-foreground/50'
+                                                            )}
+                                                        />
+                                                        {card.checked ? 'Active' : 'Off'}
+                                                    </span>
+                                                    <span className="absolute top-2 end-2 z-[1] rounded-md border border-border/60 bg-background/85 dark:bg-card/85 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur-sm pointer-events-none">
+                                                        {card.category}
+                                                    </span>
+                                                    <img
+                                                        src={card.image}
+                                                        alt={card.title}
+                                                        loading="lazy"
+                                                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                                                    />
+                                                </button>
 
-                            <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5 pe-4">
-                                    <Label htmlFor="void-approval-switch" className="text-base text-stone-900 dark:text-stone-100">Require Admin Approval for Voids & Returns</Label>
-                                    <p className="text-sm text-muted-foreground">When enabled, Cashiers and Managers cannot void sales or process returns without an Admin PIN.</p>
-                                </div>
-                                <Switch
-                                    id="void-approval-switch"
-                                    checked={requireAdminApprovalForVoids}
-                                    onCheckedChange={(checked) => {
-                                        setRequireAdminApprovalForVoids(checked);
-                                        queueAutoSave({ 'settings.requireAdminApprovalForVoids': checked }, 800);
-                                    }}
-                                />
-                            </div>
+                                                {/* Compact Card Copy */}
+                                                <div className="p-3 flex-1 flex flex-col gap-1">
+                                                    <Label
+                                                        htmlFor={card.id}
+                                                        className="text-[13px] font-semibold leading-tight text-foreground cursor-pointer"
+                                                    >
+                                                        {card.title}
+                                                    </Label>
+                                                    <p className="text-[11px] text-muted-foreground leading-snug line-clamp-3">
+                                                        {card.description}
+                                                    </p>
+                                                </div>
 
-                            <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5 pe-4">
-                                    <Label htmlFor="cashier-expense-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Cashiers to Log Expenses</Label>
-                                    <p className="text-sm text-muted-foreground">When enabled, Cashiers can log small daily operational expenses. When disabled, only Managers and Admins can.</p>
-                                </div>
-                                <Switch
-                                    id="cashier-expense-switch"
-                                    checked={allowCashierExpenseLogging}
-                                    onCheckedChange={(checked) => {
-                                        setAllowCashierExpenseLogging(checked);
-                                        queueAutoSave({ 'settings.allowCashierExpenseLogging': checked }, 800);
-                                    }}
-                                />
-                            </div>
-                            <div className="flex items-center justify-between rounded-lg border p-4">
-                                <div className="space-y-0.5 pe-4">
-                                    <Label htmlFor="allow-backorders-switch" className="text-base text-stone-900 dark:text-stone-100">Allow Backorders (Negative Stock)</Label>
-                                    <p className="text-sm text-muted-foreground">When enabled, stock quantities can go into the negative, allowing products to be sold even when out of stock.</p>
-                                </div>
-                                <Switch
-                                    id="allow-backorders-switch"
-                                    checked={allowBackorders}
-                                    onCheckedChange={(checked) => {
-                                        setAllowBackorders(checked);
-                                        queueAutoSave({ 'settings.allowBackorders': checked }, 800);
-                                    }}
-                                />
-                            </div>
-                        </CardContent>
-                    </Card>
+                                                {/* Compact Card Footer Control */}
+                                                <CardFooter className="px-3 py-2 border-t bg-muted/20 flex items-center justify-between gap-2 mt-auto">
+                                                    <span
+                                                        className={cn(
+                                                            'text-[11px] font-medium',
+                                                            card.checked ? 'text-primary' : 'text-muted-foreground'
+                                                        )}
+                                                    >
+                                                        {card.checked ? 'Enabled' : 'Disabled'}
+                                                    </span>
+                                                    <Switch
+                                                        id={card.id}
+                                                        checked={card.checked}
+                                                        onCheckedChange={card.onToggle}
+                                                        className="scale-90 origin-right"
+                                                    />
+                                                </CardFooter>
+                                            </Card>
+                                        ))}
+                                    </div>
+                                </CardContent>
+                            </Card>
+                        );
+                    })()}
                 </TabsContent>
             </Tabs>
         </div>

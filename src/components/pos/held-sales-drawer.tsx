@@ -10,18 +10,30 @@ import { History, Archive, Trash2, Play, User, Clock, Loader2 } from 'lucide-rea
 import { formatDistanceToNow } from 'date-fns';
 import { CURRENCY_SYMBOLS } from '@/lib/constants';
 import { motion, AnimatePresence } from 'framer-motion';
+import { resolveHeldSaleTotal, sanitizeHeldSales } from '@/lib/pos-sanitization';
 
 import { createPortal } from 'react-dom';
+
+function formatHeldTimestamp(timestamp: unknown): string {
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || ts <= 0) return 'Recently';
+    try {
+        return formatDistanceToNow(ts, { addSuffix: true });
+    } catch {
+        return 'Recently';
+    }
+}
 
 interface HeldSalesDrawerProps {
     trigger?: React.ReactNode;
 }
 
 export default function HeldSalesDrawer({ trigger }: HeldSalesDrawerProps) {
-    const { heldSales, resumeHeldSale, deleteHeldSale, business } = usePOS();
+    const { heldSales, resumeHeldSale, deleteHeldSale, business, currencySymbol: posCurrencySymbol } = usePOS();
     const [isOpen, setIsOpen] = React.useState(false);
     const [isMounted, setIsMounted] = React.useState(false);
-    const currencySymbol = CURRENCY_SYMBOLS[business?.currency || 'NGN'] || '₦';
+    const currencySymbol = posCurrencySymbol || CURRENCY_SYMBOLS[business?.settings?.currency || 'NGN'] || '₦';
+    const safeHeldSales = React.useMemo(() => sanitizeHeldSales(heldSales), [heldSales]);
 
     React.useEffect(() => {
         setIsMounted(true);
@@ -46,9 +58,9 @@ export default function HeldSalesDrawer({ trigger }: HeldSalesDrawerProps) {
                     {trigger || (
                         <Button variant="ghost" size="icon" className="relative">
                             <History className="h-5 w-5" />
-                            {isMounted && heldSales.length > 0 && (
+                            {isMounted && safeHeldSales.length > 0 && (
                                 <span className="absolute -top-1 -right-1 h-4 w-4 flex items-center justify-center p-0 text-[10px] bg-primary text-primary-foreground rounded-full border border-background font-bold">
-                                    {heldSales.length}
+                                    {safeHeldSales.length}
                                 </span>
                             )}
                         </Button>
@@ -66,7 +78,7 @@ export default function HeldSalesDrawer({ trigger }: HeldSalesDrawerProps) {
                 </SheetHeader>
                 <ScrollArea className="h-[calc(100vh-120px)] mt-6 pr-4">
                     <AnimatePresence mode="popLayout" initial={false}>
-                        {heldSales.length === 0 ? (
+                        {safeHeldSales.length === 0 ? (
                             <motion.div 
                                 initial={{ opacity: 0 }}
                                 animate={{ opacity: 1 }}
@@ -78,7 +90,10 @@ export default function HeldSalesDrawer({ trigger }: HeldSalesDrawerProps) {
                             </motion.div>
                         ) : (
                             <div className="space-y-4">
-                                {heldSales.map((sale) => (
+                                {safeHeldSales.map((sale) => {
+                                    const safeTotal = resolveHeldSaleTotal(sale);
+                                    const safeItemsCount = Array.isArray(sale.items) ? sale.items.length : 0;
+                                    return (
                                     <motion.div 
                                         key={sale.id}
                                         layout
@@ -98,12 +113,12 @@ export default function HeldSalesDrawer({ trigger }: HeldSalesDrawerProps) {
                                                 </div>
                                                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                                                     <Clock className="h-3 w-3" />
-                                                    <span>{formatDistanceToNow(sale.timestamp, { addSuffix: true })}</span>
+                                                    <span>{formatHeldTimestamp(sale.timestamp)}</span>
                                                 </div>
                                             </div>
                                             <div className="text-right">
-                                                <div className="font-bold text-lg">{currencySymbol}{sale.total.toLocaleString()}</div>
-                                                <div className="text-[10px] text-muted-foreground uppercase tracking-wider">{sale.items.length} items</div>
+                                                <div className="font-bold text-lg">{currencySymbol}{safeTotal.toLocaleString()}</div>
+                                                <div className="text-[10px] text-muted-foreground uppercase tracking-wider">{safeItemsCount} {safeItemsCount === 1 ? 'item' : 'items'}</div>
                                             </div>
                                         </div>
 
@@ -134,7 +149,8 @@ export default function HeldSalesDrawer({ trigger }: HeldSalesDrawerProps) {
                                             </Button>
                                         </div>
                                     </motion.div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         )}
                     </AnimatePresence>

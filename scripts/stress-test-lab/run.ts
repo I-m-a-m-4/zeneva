@@ -30,6 +30,7 @@ const cases = [
   { name: 'sale-refund-and-zen-guard', suite: 'storage' },
   { name: 'partial-payments-and-print-guard', suite: 'storage' },
   { name: 'batch-fefo-and-pos-speed-guard', suite: 'storage' },
+  { name: 'purchase-restock-and-pricing-guard', suite: 'storage' },
   { name: 'client-rules-guard', suite: 'emulator' },
   { name: 'split-tender-balance', suite: 'emulator' },
   { name: 'stock-deduction-50', suite: 'emulator' },
@@ -56,11 +57,13 @@ function sourceHashes() {
     'src/lib/permissions.ts',
     'src/lib/expiry.ts',
     'src/lib/batches.ts',
+    'src/lib/purchase-restock.ts',
     'src/lib/product-search.ts',
     'src/lib/inventory-filters.ts',
     'src/lib/forensics.ts',
     'src/lib/business-rating.ts',
     'src/lib/import/normalize.ts',
+    'src/lib/geo-pricing.ts',
     'src/lib/utils.ts',
   ];
   function walk(path: string) {

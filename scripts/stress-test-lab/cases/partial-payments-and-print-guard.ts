@@ -391,4 +391,27 @@ export async function run() {
     currentReceipt: { ...newUnpaid15k, id: 'walkin-2', customer: { id: 'walk-in', name: 'Walk-in', email: '' } },
   });
   assert.equal(bfWalkIn.previousBalance, 0, 'Walk-in must never sum previous debt across anonymous walk-ins');
+
+  // 10. Instant debt popup, B/F opt-out toggle (`includePreviousBalance`), and Cash Change vs Part-Payment guard
+  const posCustomerSrc = readFileSync(join(projectRoot, 'src/app/(app)/sales/pos/customer/page.tsx'), 'utf8');
+  assert.ok(
+    posCustomerSrc.includes('debtByCustomerId') && posCustomerSrc.includes('debtAlertCustomer') && posCustomerSrc.includes('Customer Has Outstanding Debt'),
+    'POS customer picker must display unpaid debt badges and pop up an instant debt alert when selecting a debtor',
+  );
+  assert.ok(
+    posCustomerSrc.includes('includePreviousBalance'),
+    'POS customer debt popup must let cashiers toggle whether old debt (B/F) reflects on the invoice',
+  );
+
+  const posPaymentSrc = readFileSync(join(projectRoot, 'src/app/(app)/sales/pos/payment/page.tsx'), 'utf8');
+  assert.ok(
+    !posPaymentSrc.includes('id="amountReceived"') && !posPaymentSrc.includes('Change to Return'),
+    'POS Payment page must not render the confusing Cash Amount Received / Change to Return calculator box',
+  );
+
+  const invoiceDetailsSrc = readFileSync(join(projectRoot, 'src/app/invoice/details/page.tsx'), 'utf8');
+  assert.ok(
+    reviewSrc.includes('includePreviousBalance') && invoiceDetailsSrc.includes('includePreviousBalance === false ? 0'),
+    'POS review & Invoice details must respect includePreviousBalance: false opt-out',
+  );
 }

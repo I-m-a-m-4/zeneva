@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { resolvePricingRegion } from "@/lib/geo-pricing"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -25,53 +26,8 @@ export function safeToDate(timestamp: any): Date {
 }
 
 export async function getCountryFromIP(): Promise<string> {
-  // Check session storage cache first
-  try {
-    const cached = sessionStorage.getItem('zeneva_ip_country');
-    if (cached) return cached;
-  } catch (e) {
-    // Ignore storage errors
-  }
-
-  let country = 'Unknown';
-
-  // Ordered by reliability. freeipapi.com was first here but now answers with a
-  // 302 and no Access-Control-Allow-Origin, so every call failed CORS and logged
-  // a console error the try/catch cannot suppress - the browser logs a blocked
-  // request regardless of whether the promise is handled.
-  const providers: Array<{ url: string; read: (data: any) => string | undefined }> = [
-    { url: 'https://ipwho.is/', read: (d) => (d?.success ? d.country : undefined) },
-    { url: 'https://ipapi.co/json/', read: (d) => d?.country_name },
-    { url: 'https://api.db-ip.com/v2/free/self', read: (d) => d?.countryName },
-    { url: 'https://api.country.is/', read: (d) => d?.country },
-  ];
-
-  for (const provider of providers) {
-    if (country !== 'Unknown') break;
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
-    try {
-      const res = await fetch(provider.url, controller ? { signal: controller.signal } : undefined);
-      if (!res.ok) continue;
-      const value = provider.read(await res.json());
-      if (value) country = value;
-    } catch {
-      // Provider unreachable, timed out, or blocked - fall through to the next one.
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  // Cache result if valid
-  if (country !== 'Unknown') {
-    try {
-      sessionStorage.setItem('zeneva_ip_country', country);
-    } catch (e) {
-      // Ignore storage errors
-    }
-  }
-
-  return country;
+  const region = await resolvePricingRegion();
+  return region.country;
 }
 
 /**

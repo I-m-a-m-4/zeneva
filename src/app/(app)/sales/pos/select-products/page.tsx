@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { usePOS } from "@/context/pos-context";
-import { PlusCircle, Search, ShoppingCart, Trash2, Package, PackageOpen, Columns, Loader2, ChevronsUp, ListFilter, Archive, History, Clock, Shirt, Smartphone, Pill, Coffee, GripVertical, QrCode, Sparkles, Store, Boxes, X } from "lucide-react";
+import { PlusCircle, Search, ShoppingCart, Trash2, Package, PackageOpen, Columns, Loader2, ChevronsUp, ListFilter, Archive, History, Clock, Shirt, Smartphone, Pill, Coffee, GripVertical, QrCode, Sparkles, Store, Boxes, X, Minus, Plus } from "lucide-react";
 import { CachedImage } from "@/components/shared/cached-image";
 import Link from "next/link";
 import * as React from "react";
@@ -394,18 +394,21 @@ const CartItemRow = ({ item, cartItemId, masterProduct, currencySymbol, updateQu
     const baseCostPrice = item.costPriceOverride ?? catalogUnitCost;
     const unitLabel = item.unit || item.product.baseUnit || 'Unit';
 
+    const safeUnitPrice = Number.isFinite(Number(item?.product?.price)) ? Number(item.product.price) : 0;
+    const safeQty = Number.isFinite(Number(item?.quantity)) ? Number(item.quantity) : 0;
     const [isEditingPrice, setIsEditingPrice] = React.useState(false);
-    const [editSalePrice, setEditSalePrice] = React.useState(item.product.price.toString());
+    const [editSalePrice, setEditSalePrice] = React.useState(safeUnitPrice.toString());
     const [editCostPrice, setEditCostPrice] = React.useState(baseCostPrice.toString());
     const [editOverrideNote, setEditOverrideNote] = React.useState(item.priceOverrideNote ?? '');
+    const [qtyDraft, setQtyDraft] = React.useState<string | null>(null);
 
     React.useEffect(() => {
         if (isEditingPrice) {
-            setEditSalePrice(item.product.price.toString());
+            setEditSalePrice(safeUnitPrice.toString());
             setEditCostPrice(baseCostPrice.toString());
             setEditOverrideNote(item.priceOverrideNote ?? '');
         }
-    }, [isEditingPrice, item.product.price, baseCostPrice, item.priceOverrideNote]);
+    }, [isEditingPrice, safeUnitPrice, baseCostPrice, item.priceOverrideNote]);
 
     const handleSavePrices = () => {
         const parsedSale = parseFloat(editSalePrice);
@@ -446,13 +449,13 @@ const CartItemRow = ({ item, cartItemId, masterProduct, currencySymbol, updateQu
                         <DialogTrigger asChild>
                             <p className="text-xs text-muted-foreground hover:text-primary cursor-pointer transition-colors flex items-center gap-1 group">
                                 <span className="underline decoration-dotted underline-offset-2 flex items-center">
-                                    {item.isPriceOverride && item.originalPrice !== undefined && (
+                                    {item.isPriceOverride && item.originalPrice !== undefined && Number.isFinite(item.originalPrice) && (
                                         <span className="line-through text-muted-foreground/60 mr-1.5 text-[10px]">
-                                            {currencySymbol}{(item.originalPrice * item.quantity).toLocaleString()}
+                                            {currencySymbol}{(item.originalPrice * safeQty).toLocaleString()}
                                         </span>
                                     )}
                                     <span className="mr-0.5 font-medium">{currencySymbol}</span>
-                                    <span className="font-medium">{(item.product.price * item.quantity).toLocaleString()}</span>
+                                    <span className="font-medium">{(safeUnitPrice * safeQty).toLocaleString()}</span>
                                 </span>
                                 {(item.isPriceOverride || item.costPriceOverride !== undefined) && (
                                     <span className="text-[9px] text-orange-600 bg-orange-100 dark:bg-orange-900/30 px-1 py-0 rounded flex items-center font-bold tracking-tight uppercase">
@@ -470,7 +473,7 @@ const CartItemRow = ({ item, cartItemId, masterProduct, currencySymbol, updateQu
                                 <div className="grid gap-1.5">
                                     <div className="flex justify-between items-center text-xs">
                                         <Label htmlFor="salePrice" className="font-semibold">Selling Price ({unitLabel})</Label>
-                                        <span className="text-muted-foreground">Orig: {currencySymbol}{(item.originalPrice ?? item.product.price).toLocaleString()}</span>
+                                        <span className="text-muted-foreground">Orig: {currencySymbol}{(Number.isFinite(Number(item.originalPrice)) ? Number(item.originalPrice) : safeUnitPrice).toLocaleString()}</span>
                                     </div>
                                     <div className="relative">
                                         <span className="absolute left-3 top-2.5 text-muted-foreground text-sm">{currencySymbol}</span>
@@ -539,13 +542,13 @@ const CartItemRow = ({ item, cartItemId, masterProduct, currencySymbol, updateQu
                 ) : (
                     <p className="text-xs text-muted-foreground flex items-center gap-1 group">
                         <span className="flex items-center">
-                            {item.isPriceOverride && item.originalPrice !== undefined && (
+                            {item.isPriceOverride && item.originalPrice !== undefined && Number.isFinite(item.originalPrice) && (
                                 <span className="line-through text-muted-foreground/60 mr-1.5 text-[10px]">
-                                    {currencySymbol}{(item.originalPrice * item.quantity).toLocaleString()}
+                                    {currencySymbol}{(item.originalPrice * safeQty).toLocaleString()}
                                 </span>
                             )}
                             <span className="mr-0.5 font-medium">{currencySymbol}</span>
-                            <span className="font-medium">{(item.product.price * item.quantity).toLocaleString()}</span>
+                            <span className="font-medium">{(safeUnitPrice * safeQty).toLocaleString()}</span>
                         </span>
                         {item.isPriceOverride && (
                             <span className="text-[9px] text-orange-600 bg-orange-100 dark:bg-orange-900/30 px-1 py-0 rounded flex items-center font-bold tracking-tight uppercase">
@@ -560,16 +563,69 @@ const CartItemRow = ({ item, cartItemId, masterProduct, currencySymbol, updateQu
                     </p>
                 )}
             </div>
-            <div className="flex items-center gap-2">
-                <Input
-                    type="number"
-                    value={item.quantity}
-                    onChange={(e) => updateQuantity(cartItemId, parseInt(e.target.value))}
-                    className="w-16 h-8 text-center disabled:opacity-50"
-                    min="1"
-                    disabled={isReadOnly}
-                />
-                <Button size="icon" variant="ghost" className="h-8 w-8 disabled:opacity-40" onClick={() => removeFromCart(cartItemId)} disabled={isReadOnly}>
+            <div className="flex items-center gap-1.5 shrink-0">
+                <div className="inline-flex items-center rounded-lg border bg-background overflow-hidden shadow-xs">
+                    <button
+                        type="button"
+                        aria-label="Decrease quantity"
+                        disabled={isReadOnly}
+                        onClick={() => {
+                            setQtyDraft(null);
+                            updateQuantity(cartItemId, item.quantity - 1);
+                        }}
+                        className="h-8 w-8 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted active:bg-muted/80 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                        <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <Input
+                        type="number"
+                        inputMode="numeric"
+                        aria-label="Quantity"
+                        value={qtyDraft !== null ? qtyDraft : item.quantity}
+                        onFocus={(e) => {
+                            setQtyDraft(String(item.quantity));
+                            e.currentTarget.select();
+                        }}
+                        onChange={(e) => {
+                            const raw = e.target.value;
+                            setQtyDraft(raw);
+                            const parsed = parseInt(raw, 10);
+                            if (!Number.isNaN(parsed) && parsed >= 1) {
+                                updateQuantity(cartItemId, parsed);
+                            }
+                        }}
+                        onBlur={() => {
+                            if (qtyDraft !== null) {
+                                const parsed = parseInt(qtyDraft, 10);
+                                if (!Number.isNaN(parsed) && parsed <= 0) {
+                                    updateQuantity(cartItemId, 0);
+                                }
+                                setQtyDraft(null);
+                            }
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                            }
+                        }}
+                        className="w-11 h-8 px-1 border-0 border-x rounded-none bg-transparent text-center text-sm font-semibold tabular-nums focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:bg-primary/5 disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        min="1"
+                        disabled={isReadOnly}
+                    />
+                    <button
+                        type="button"
+                        aria-label="Increase quantity"
+                        disabled={isReadOnly}
+                        onClick={() => {
+                            setQtyDraft(null);
+                            updateQuantity(cartItemId, item.quantity + 1);
+                        }}
+                        className="h-8 w-8 inline-flex items-center justify-center text-primary hover:bg-primary/10 active:bg-primary/20 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                        <Plus className="h-3.5 w-3.5" />
+                    </button>
+                </div>
+                <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 disabled:opacity-40" onClick={() => removeFromCart(cartItemId)} disabled={isReadOnly}>
                     <Trash2 className="h-4 w-4 text-destructive" />
                 </Button>
             </div>
@@ -680,7 +736,7 @@ const CartContents = () => {
                     <Separator />
                     <div className="flex justify-between font-semibold">
                         <span>{t('common.subtotal')}</span>
-                        <span><span className="mr-0.5">{currencySymbol}</span>{subtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        <span><span className="mr-0.5">{currencySymbol}</span>{(Number.isFinite(subtotal) ? subtotal : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                 </div>
             )}

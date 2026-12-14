@@ -5,7 +5,7 @@ import { Check, ShieldCheck, Zap, Sparkles, BarChart2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import Image from 'next/image';
-import { getCountryFromIP } from '@/lib/utils';
+import { usePricingCurrency } from '@/hooks/use-pricing-currency';
 
 const AnalyticsIcon = ({ className }: { className?: string }) => (
   <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
@@ -139,17 +139,7 @@ export default function FeatureGate({
 
   const hasAccess = bypass || hasLifetimeAccess || userPlanLevel >= requiredPlanLevel;
 
-  const [currency, setCurrency] = React.useState<'USD' | 'NGN'>('USD');
-
-  React.useEffect(() => {
-    getCountryFromIP().then((country) => {
-      if (country === 'Nigeria') {
-        setCurrency('NGN');
-      } else {
-        setCurrency('USD');
-      }
-    });
-  }, []);
+  const { currency } = usePricingCurrency();
 
   if (isLoading) {
     return (

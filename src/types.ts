@@ -319,6 +319,8 @@ export interface Receipt {
     balanceDue?: number;
     /** Snapshot of the customer's unpaid balance on older bills when this sale/invoice was created (B/F). */
     previousCustomerBalance?: number;
+    /** Whether old unpaid balance (`previousCustomerBalance`) should be reflected on this sale/invoice. Defaults to true when omitted. */
+    includePreviousBalance?: boolean;
     /** Append-only audit trail of deposits and follow-up installment payments on this sale/invoice. */
     payments?: SalePaymentRecord[];
     lastPaymentAt?: any;
@@ -1080,8 +1082,34 @@ export interface PurchaseOrderItem {
     sku?: string;
     quantityOrdered: number;
     quantityReceived: number;
+    /** Purchased unit name (e.g. 'Card', 'Pack', 'Carton', 'Bottle'). Defaults to product baseUnit. */
+    unitName?: string;
+    /** Base units per purchased unit (e.g. 10 for a Carton of 10 Packs). Defaults to 1. */
+    unitMultiplier?: number;
+    /** Cost per purchased unit (`unitName`). */
     unitCost: number;
+    /** Snapshot of product's previous base costPrice before this purchase. */
+    previousCostPrice?: number;
+    /** Updated retail selling price per base unit (updates product.price live across all stock on receipt). */
+    sellingPrice?: number;
+    /** Snapshot of product's previous retail selling price before this purchase. */
+    previousSellingPrice?: number;
+    /** Updated wholesale selling price per base unit (when Wholesale pricing is enabled). */
+    wholesalePrice?: number;
+    /** Canonical YYYY-MM-DD expiry date for this purchased batch (feeds into FEFO batches). */
+    expiryDate?: string;
+    /** Optional supplier batch / lot number. */
+    batchNumber?: string;
     totalCost: number;
+}
+
+export interface PurchasePaymentEntry {
+    id: string;
+    date: string;
+    amount: number;
+    method: ExpensePaymentMethod;
+    note?: string;
+    recordedBy?: string;
 }
 
 export type PurchaseOrderStatus = 'draft' | 'ordered' | 'received' | 'cancelled';
@@ -1091,6 +1119,8 @@ export interface SupplierPurchase {
     id: string;
     businessId: string;
     purchaseNumber: string; // e.g., "PO-1001"
+    /** Optional paper supplier invoice number / custom reference for reconciliation. */
+    referenceNo?: string;
     supplierId: string;
     supplierName: string;
     supplierPhone?: string;
@@ -1101,17 +1131,25 @@ export interface SupplierPurchase {
     paymentMethod?: ExpensePaymentMethod;
     deductionSource?: ExpenseDeductionSource; // 'revenue' (COGS) or 'net_profit' (reinvestment)
     items: PurchaseOrderItem[];
+    subtotal?: number;
+    discount?: number;
+    tax?: number;
+    shippingCost?: number;
     totalAmount: number;
     amountPaid: number;
     balanceDue: number;
+    paymentHistory?: PurchasePaymentEntry[];
     notes?: string;
     autoUpdateStockOnReceive?: boolean; // Automatically increments product.stock on 'received'
     autoUpdateCostPrice?: boolean; // Updates product.costPrice with unitCost
+    autoUpdateSellingPrice?: boolean; // Updates product.price (and wholesalePrice) on 'received'
     branchId?: string;
     createdAt?: any;
     updatedAt?: any;
     createdByName?: string;
     createdById?: string;
+    editedByName?: string;
+    editedAt?: any;
 }
 
 export type PromoToastColor = 'blue' | 'orange' | 'emerald' | 'purple' | 'amber';

@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { projectRoot } from '../session';
+import {
+  countryCodeToName,
+  getPricingCurrencyForCountry,
+  isNigeriaCountry,
+  normalizeCountryCode,
+} from '../../../src/lib/geo-pricing';
 import type { LabContext } from '../sqlite-harness';
 
 function walkFiles(dir: string, out: string[] = []): string[] {
@@ -248,6 +254,52 @@ export async function run(_context: LabContext) {
   assert.ok(
     /!sidebarRoleStorageKey \|\| !currentUserProfile\?\.role \|\| isImpersonating/.test(appLayoutSrc),
     'RBAC REGRESSION: layout.tsx must skip writing zeneva_sidebar_role cache while isImpersonating is true.',
+  );
+
+  // ── 7. Nigeria-Only Regional Pricing & No-Currency-Switcher Guard ──────────
+  // Only visitors/merchants located in Nigeria (`NG`) receive Naira (`NGN`) pricing;
+  // everyone outside Nigeria (and unknown locations) strictly receives `USD`, with
+  // zero manual currency toggle between NGN and USD.
+  for (const ngInput of ['NG', 'ng', 'NGA', 'Nigeria', '  nigeria  ', 'Federal Republic of Nigeria']) {
+    assert.equal(isNigeriaCountry(ngInput), true, `Expected ${ngInput} to match Nigeria`);
+    assert.equal(getPricingCurrencyForCountry(ngInput), 'NGN', `Expected ${ngInput} -> NGN`);
+  }
+  assert.equal(countryCodeToName('NG'), 'Nigeria');
+  assert.equal(normalizeCountryCode('Nigeria'), 'NG');
+  assert.equal(normalizeCountryCode('ng'), 'NG');
+  assert.equal(normalizeCountryCode('XX'), '');
+
+  for (const nonNg of ['US', 'GB', 'GH', 'KE', 'ZA', 'BG', 'KW', 'United States', 'Ghana', 'Unknown', '', null, undefined]) {
+    assert.equal(isNigeriaCountry(nonNg), false, `Expected ${String(nonNg)} NOT to match Nigeria`);
+    assert.equal(getPricingCurrencyForCountry(nonNg), 'USD', `Expected ${String(nonNg)} -> USD`);
+  }
+
+  const pricingContentSrc = readFileSync(join(projectRoot, 'src/app/pricing/pricing-content.tsx'), 'utf8');
+  assert.ok(pricingContentSrc.includes('usePricingCurrency'), 'pricing-content.tsx must use usePricingCurrency()');
+  assert.equal(/\bsetCurrency\b/.test(pricingContentSrc), false, 'pricing-content.tsx must NOT expose a manual NGN/USD toggle');
+  assert.equal(pricingContentSrc.includes('Nigeria: ₦'), false, 'pricing-content.tsx must NOT leak NGN prices to non-Nigeria visitors');
+  assert.equal(pricingContentSrc.includes('International: $'), false, 'pricing-content.tsx must NOT leak cross-currency prices');
+
+  const subscriptionSectionSrc = readFileSync(join(projectRoot, 'src/components/settings/subscription-section.tsx'), 'utf8');
+  assert.ok(subscriptionSectionSrc.includes('usePricingCurrency'), 'subscription-section.tsx must use usePricingCurrency()');
+  assert.equal(/\bsetCurrency\b/.test(subscriptionSectionSrc), false, 'subscription-section.tsx must NOT expose a manual NGN/USD toggle');
+
+  const homePricingSrc = readFileSync(join(projectRoot, 'src/components/home/pricing-plans.tsx'), 'utf8');
+  assert.ok(
+    homePricingSrc.includes('usePricingCurrency') && homePricingSrc.includes('$10') && homePricingSrc.includes('₦13,000'),
+    'Homepage PricingPlans must use usePricingCurrency() and show USD outside Nigeria instead of hardcoding NGN',
+  );
+  assert.equal(/\bsetCurrency\b/.test(homePricingSrc), false, 'Homepage PricingPlans must NOT expose a manual NGN/USD toggle');
+
+  const geoRouteSrc = readFileSync(join(projectRoot, 'src/app/api/geo/route.ts'), 'utf8');
+  assert.ok(
+    geoRouteSrc.includes('x-vercel-ip-country') && geoRouteSrc.includes('no-store'),
+    '/api/geo must read Vercel edge country header and never cache across visitors',
+  );
+  const middlewareSrc = readFileSync(join(projectRoot, 'src/middleware.ts'), 'utf8');
+  assert.ok(
+    middlewareSrc.includes('zeneva_geo_country') && middlewareSrc.includes('x-vercel-ip-country'),
+    'middleware.ts must stamp zeneva_geo_country edge cookie for zero-flicker regional pricing',
   );
 }
 

@@ -7,10 +7,12 @@ import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { track } from '@vercel/analytics';
 import { useI18n } from '@/context/i18n-context';
+import { usePricingCurrency } from '@/hooks/use-pricing-currency';
 
 export function PricingPlans() {
     const { t } = useI18n();
     const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+    const { currency, isResolved } = usePricingCurrency();
 
     const handlePlanClick = (planName: string) => {
         try {
@@ -74,14 +76,24 @@ export function PricingPlans() {
                     <p className="mt-4 text-slate-600 text-sm">{t('pricing.proDesc')}</p>
 
                     <div className="mt-4">
-                        <span className="text-4xl font-bold tracking-tight text-slate-900">
-                            {billingCycle === 'monthly' ? '₦13,000' : '₦132,600'}
-                        </span>
-                        <span className="text-base font-medium text-slate-500">
-                            {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
-                        </span>
-                        {billingCycle === 'yearly' && (
-                            <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">{t('pricing.saveAmount', { amount: '₦23,400' })}</div>
+                        {!isResolved ? (
+                            <span className="inline-block h-10 w-36 rounded-md bg-slate-100 animate-pulse align-middle" aria-label="Loading regional price" />
+                        ) : (
+                            <>
+                                <span className="text-4xl font-bold tracking-tight text-slate-900">
+                                    {currency === 'NGN'
+                                        ? (billingCycle === 'monthly' ? '₦13,000' : '₦132,600')
+                                        : (billingCycle === 'monthly' ? '$10' : '$100')}
+                                </span>
+                                <span className="text-base font-medium text-slate-500">
+                                    {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
+                                </span>
+                                {billingCycle === 'yearly' && (
+                                    <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">
+                                        {t('pricing.saveAmount', { amount: currency === 'NGN' ? '₦23,400' : '$20' })}
+                                    </div>
+                                )}
+                            </>
                         )}
                     </div>
                     <ul className="mt-6 space-y-4 text-sm text-slate-700">
@@ -112,14 +124,24 @@ export function PricingPlans() {
                     <p className="mt-4 text-slate-600 text-sm">{t('pricing.bizDesc')}</p>
 
                     <div className="mt-4">
-                        <span className="text-4xl font-bold tracking-tight text-slate-900">
-                            {billingCycle === 'monthly' ? '₦33,000' : '₦336,600'}
-                        </span>
-                        <span className="text-base font-medium text-slate-500">
-                            {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
-                        </span>
-                        {billingCycle === 'yearly' && (
-                            <div className="text-xs text-emerald-600 font-bold mt-1 block">{t('pricing.saveAmount', { amount: '₦59,400' })}</div>
+                        {!isResolved ? (
+                            <span className="inline-block h-10 w-36 rounded-md bg-slate-100 animate-pulse align-middle" aria-label="Loading regional price" />
+                        ) : (
+                            <>
+                                <span className="text-4xl font-bold tracking-tight text-slate-900">
+                                    {currency === 'NGN'
+                                        ? (billingCycle === 'monthly' ? '₦33,000' : '₦336,600')
+                                        : (billingCycle === 'monthly' ? '$30' : '$300')}
+                                </span>
+                                <span className="text-base font-medium text-slate-500">
+                                    {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
+                                </span>
+                                {billingCycle === 'yearly' && (
+                                    <div className="text-xs text-emerald-600 font-bold mt-1 block">
+                                        {t('pricing.saveAmount', { amount: currency === 'NGN' ? '₦59,400' : '$60' })}
+                                    </div>
+                                )}
+                            </>
                         )}
                     </div>
                     <ul className="mt-6 space-y-4 text-sm text-slate-700">

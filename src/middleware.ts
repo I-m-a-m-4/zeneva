@@ -5,6 +5,31 @@ export function middleware(req: NextRequest) {
     const url = req.nextUrl;
     const pathname = url.pathname;
 
+    // Stamp the edge-resolved ISO-2 country code into a short-lived cookie on
+    // HTML requests so pricing & billing pages know Nigeria (NG -> NGN) vs Global
+    // (USD) on the very first paint without flashing the wrong currency or
+    // waiting on third-party IP APIs.
+    const rawEdgeCountry = (
+        req.headers.get("x-vercel-ip-country") ||
+        req.headers.get("cf-ipcountry") ||
+        req.headers.get("cloudfront-viewer-country") ||
+        ""
+    ).trim().toUpperCase();
+    const edgeCountry = /^[A-Z]{2}$/.test(rawEdgeCountry) && rawEdgeCountry !== "XX" && rawEdgeCountry !== "T1"
+        ? rawEdgeCountry
+        : null;
+    const withGeoCookie = (res: NextResponse): NextResponse => {
+        if (edgeCountry && req.cookies.get("zeneva_geo_country")?.value !== edgeCountry) {
+            res.cookies.set("zeneva_geo_country", edgeCountry, {
+                path: "/",
+                maxAge: 1800,
+                sameSite: "lax",
+                httpOnly: false,
+            });
+        }
+        return res;
+    };
+
     // Handle CORS for all API routes (to support Tauri desktop apps)
     //
     // The origin is reflected rather than allow-listed because the native
@@ -104,10 +129,10 @@ export function middleware(req: NextRequest) {
         const res = NextResponse.next();
         res.headers.set("Link", '</llms.txt>; rel="alternate"; type="text/markdown"');
         res.headers.set("Vary", "Accept");
-        return res;
+        return withGeoCookie(res);
     }
 
-    return NextResponse.next();
+    return withGeoCookie(NextResponse.next());
 }
 
 export const config = {

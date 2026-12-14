@@ -10,8 +10,9 @@ import { useFirestore, auth } from '@/firebase';
 import { writeBatch, doc, serverTimestamp, collection, addDoc } from 'firebase/firestore';
 import { add, format } from 'date-fns';
 import { Badge } from '../ui/badge';
-import { safeToDate, getCountryFromIP } from '@/lib/utils';
-import { useCallback, useState, useEffect } from 'react';
+import { safeToDate } from '@/lib/utils';
+import { usePricingCurrency } from '@/hooks/use-pricing-currency';
+import { useCallback, useState } from 'react';
 import usePaystack from '@/hooks/use-paystack';
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { Label } from '../ui/label';
@@ -447,26 +448,9 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
     const [processingPlan, setProcessingPlan] = useState<string | null>(null);
     const [globalCycleId, setGlobalCycleId] = useState('12m');
     const [activeSelection, setActiveSelection] = useState<{ planId: string, cycleId: string }>({ planId: 'pro', cycleId: '12m' });
-    const [currency, setCurrency] = useState<'NGN' | 'USD'>('USD');
-
-    useEffect(() => {
-        let mounted = true;
-        getCountryFromIP()
-            .then((country) => {
-                if (!mounted) return;
-                if (country === 'Nigeria') {
-                    setCurrency('NGN');
-                } else {
-                    setCurrency('USD');
-                }
-            })
-            .catch(() => {
-                // Offline or blocked IP lookup — keep default currency safely
-            });
-        return () => {
-            mounted = false;
-        };
-    }, []);
+    const { currency, isResolved: isRegionResolved } = usePricingCurrency(
+        (businessInstance as any)?.country || (businessInstance as any)?.settings?.country || (userProfile as any)?.country
+    );
 
     const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
     const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -503,32 +487,6 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
 
     return (
         <div className="space-y-6 mt-6">
-            {/* Currency Toggle */}
-            <div className="flex justify-center border-b pb-6">
-                <div className="inline-flex p-1 bg-muted rounded-lg">
-                    <button
-                        onClick={() => setCurrency('USD')}
-                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${
-                            currency === 'USD'
-                                ? 'bg-background text-foreground shadow-sm'
-                                : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                        USD ($)
-                    </button>
-                    <button
-                        onClick={() => setCurrency('NGN')}
-                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${
-                            currency === 'NGN'
-                                ? 'bg-background text-foreground shadow-sm'
-                                : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                        Naira (₦)
-                    </button>
-                </div>
-            </div>
-
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 {plans.map((plan) => {
                     const isSelectedPlan = activeSelection.planId === plan.planId;
@@ -566,21 +524,27 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                     </div>
                                 </div>
                                 <CardDescription>
-                                    <div className="flex items-baseline gap-2 flex-wrap">
-                                        {hasFoundingProLock && (
-                                            <span className="text-lg font-medium text-muted-foreground line-through decoration-rose-500/70">
-                                                ₦{standardBasePrice.toLocaleString()}
-                                            </span>
-                                        )}
-                                        <span className="text-3xl font-bold text-foreground">
-                                            {currency === 'NGN' ? '₦' : '$'}{displayBasePrice.toLocaleString()}
-                                        </span>
-                                        <span className="text-muted-foreground">/ month</span>
-                                    </div>
-                                    {hasFoundingProLock && (
-                                        <div className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/40 px-2.5 py-1.5 rounded-md">
-                                            Standard Pro is now <strong>₦{standardBasePrice.toLocaleString()}/mo</strong> — as a Founding Merchant, your <strong>₦{FOUNDING_PRO_MONTHLY_NGN.toLocaleString()}/mo</strong> rate is locked in.
-                                        </div>
+                                    {!isRegionResolved ? (
+                                        <div className="h-9 w-36 rounded-md bg-muted animate-pulse" aria-label="Loading regional pricing" />
+                                    ) : (
+                                        <>
+                                            <div className="flex items-baseline gap-2 flex-wrap">
+                                                {hasFoundingProLock && (
+                                                    <span className="text-lg font-medium text-muted-foreground line-through decoration-rose-500/70">
+                                                        ₦{standardBasePrice.toLocaleString()}
+                                                    </span>
+                                                )}
+                                                <span className="text-3xl font-bold text-foreground">
+                                                    {currency === 'NGN' ? '₦' : '$'}{displayBasePrice.toLocaleString()}
+                                                </span>
+                                                <span className="text-muted-foreground">/ month</span>
+                                            </div>
+                                            {hasFoundingProLock && (
+                                                <div className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/40 px-2.5 py-1.5 rounded-md">
+                                                    Standard Pro is now <strong>₦{standardBasePrice.toLocaleString()}/mo</strong> — as a Founding Merchant, your <strong>₦{FOUNDING_PRO_MONTHLY_NGN.toLocaleString()}/mo</strong> rate is locked in.
+                                                </div>
+                                            )}
+                                        </>
                                     )}
                                     {isCurrentPlan && businessInstance?.trialExpiresAt && (() => {
                                         const exp = safeToDate(businessInstance.trialExpiresAt);
@@ -633,14 +597,20 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                                         </div>
                                                     </div>
                                                     <div className="text-right flex items-baseline gap-1.5">
-                                                        {hasFoundingProLock && (
-                                                            <span className="text-xs text-muted-foreground line-through">
-                                                                ₦{standardDiscountedNGN.toLocaleString()}
-                                                            </span>
+                                                        {!isRegionResolved ? (
+                                                            <span className="inline-block h-4 w-16 rounded bg-muted animate-pulse" />
+                                                        ) : (
+                                                            <>
+                                                                {hasFoundingProLock && (
+                                                                    <span className="text-xs text-muted-foreground line-through">
+                                                                        ₦{standardDiscountedNGN.toLocaleString()}
+                                                                    </span>
+                                                                )}
+                                                                <span className="text-sm font-bold">
+                                                                    {currency === 'NGN' ? '₦' : '$'}{currency === 'NGN' ? discountedPriceNGN.toLocaleString() : discountedPriceUSD.toLocaleString()}
+                                                                </span>
+                                                            </>
                                                         )}
-                                                        <span className="text-sm font-bold">
-                                                            {currency === 'NGN' ? '₦' : '$'}{currency === 'NGN' ? discountedPriceNGN.toLocaleString() : discountedPriceUSD.toLocaleString()}
-                                                        </span>
 
                                                     </div>
                                                 </Label>
@@ -650,7 +620,12 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                 </div>
                             </CardContent>
                             <CardFooter>
-                                {currency === 'NGN' ? (
+                                {!isRegionResolved ? (
+                                    <Button disabled className="w-full">
+                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                        Loading regional checkout...
+                                    </Button>
+                                ) : currency === 'NGN' ? (
                                     <PaystackSubscriptionButton
                                         plan={plan}
                                         cycle={selectedCycle}

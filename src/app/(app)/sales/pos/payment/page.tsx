@@ -20,6 +20,7 @@ import { trackFeature } from '@/lib/product-telemetry';
 import { isCoreFeatureBlocked } from '@/lib/plan';
 import { useToast } from '@/hooks/use-toast';
 import { hasUserPermission } from '@/lib/permissions';
+import { computeCustomerAccountSummary } from '@/lib/payments';
 
 export default function PaymentPage() {
     const {
@@ -34,8 +35,6 @@ export default function PaymentPage() {
         setPaymentMethod,
         splitPayments = [],
         setSplitPayments,
-        amountReceived,
-        setAmountReceived,
         isPartialPaymentsEnabled,
         isPartialPayment,
         setIsPartialPayment,
@@ -43,6 +42,9 @@ export default function PaymentPage() {
         setPartialPaymentAmount,
         selectedCustomer,
         currencySymbol,
+        receipts,
+        includePreviousBalance,
+        setIncludePreviousBalance,
         autoPrint,
         setAutoPrint,
         currentUserProfile,
@@ -343,44 +345,6 @@ export default function PaymentPage() {
                                 </div>
                             </div>
                         )}
-                        {paymentMethod === 'Cash' && !(isPartialPaymentsEnabled && isPartialPayment) && (
-                            <div className="mt-6 p-4 rounded-lg border bg-card">
-                                <div className="space-y-4">
-                                    <div className="space-y-2">
-                                        <Label htmlFor="amountReceived" className="font-semibold text-sm">Amount Received ({currencySymbol})</Label>
-                                        <Input 
-                                            id="amountReceived" 
-                                            type="number" 
-                                            placeholder="Enter cash received..."
-                                            value={amountReceived || ''}
-                                            onChange={e => {
-                                                const next = Number(e.target.value);
-                                                setAmountReceived(next);
-                                                // Both counted on a transition, not per keystroke.
-                                                // Typing "5000" against a ₦100 total crosses the
-                                                // total at "500" and again at "5000", so testing the
-                                                // crossing rather than the value is what keeps this
-                                                // "did change get calculated" instead of "how many
-                                                // digits did they type".
-                                                if (!amountReceived && next > 0) {
-                                                    trackFeature('pos_amount_received_used');
-                                                }
-                                                if (total > 0 && amountReceived < total && next >= total) {
-                                                    trackFeature('pos_change_shown');
-                                                }
-                                            }}
-                                            className="h-12 text-lg font-medium"
-                                        />
-                                    </div>
-                                    <div className="flex justify-between items-center pt-2">
-                                        <span className="text-muted-foreground font-medium">Change to Return:</span>
-                                        <span className={`text-xl font-bold ${amountReceived >= total ? 'text-emerald-600' : 'text-primary'}`}>
-                                            {currencySymbol}{Math.max(0, amountReceived - total).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
 
                         {isPartialPaymentsEnabled && total > 0 && (
                             <div className="mt-6 rounded-xl border border-dashed border-orange-500/40 bg-orange-500/[0.03] p-4 space-y-4">
@@ -404,8 +368,6 @@ export default function PaymentPage() {
                                             } else if (paymentMethod === 'Split') {
                                                 const splitSum = (splitCash || 0) + (splitTransfer || 0) + (splitCard || 0);
                                                 setPartialPaymentAmount(Math.round(Math.max(0, splitSum) * 100) / 100);
-                                            } else if (amountReceived > 0 && amountReceived < total) {
-                                                setPartialPaymentAmount(Math.round(amountReceived * 100) / 100);
                                             }
                                         }}
                                     />
@@ -505,7 +467,8 @@ export default function PaymentPage() {
                                 value={canApplyDiscount ? discount : 0}
                                 onChange={e => {
                                     if (!canApplyDiscount) return;
-                                    const next = Number(e.target.value);
+                                    const raw = Number(e.target.value);
+                                    const next = Number.isFinite(raw) && raw >= 0 ? raw : 0;
                                     // On the transition to a non-zero discount, so clearing and
                                     // retyping one figure is not counted as two discounts.
                                     if (!discount && next > 0) trackFeature('pos_discount_applied');
@@ -521,7 +484,8 @@ export default function PaymentPage() {
                         <div className="space-y-2">
                             <Label htmlFor="tax">{t('pos.taxRateLabel')}</Label>
                             <Input id="tax" type="number" value={taxRate} onChange={e => {
-                                const next = Number(e.target.value);
+                                const raw = Number(e.target.value);
+                                const next = Number.isFinite(raw) && raw >= 0 ? raw : 0;
                                 // Only an actual departure from the shop's configured rate counts
                                 // as an override — echoing the default back is not a signal that
                                 // the default is wrong, which is the question this answers.
@@ -540,20 +504,20 @@ export default function PaymentPage() {
                     <CardContent className="space-y-4">
                         <div className="flex justify-between">
                             <span className="text-muted-foreground">{t('common.subtotal')}</span>
-                            <span>{currencySymbol}{subtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            <span>{currencySymbol}{(Number.isFinite(subtotal) ? subtotal : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
                         <div className="flex justify-between">
                             <span className="text-muted-foreground">{t('common.tax')}</span>
-                            <span>{currencySymbol}{tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            <span>{currencySymbol}{(Number.isFinite(tax) ? tax : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
                         <div className="flex justify-between">
                             <span className="text-muted-foreground">{t('common.discount')}</span>
-                            <span className="text-destructive">-{currencySymbol}{discount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            <span className="text-destructive">-{currencySymbol}{(Number.isFinite(discount) ? discount : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
                         <Separator />
                         <div className="flex justify-between font-bold text-lg">
                             <span>{t('common.total')}</span>
-                            <span>{currencySymbol}{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            <span>{currencySymbol}{(Number.isFinite(total) ? total : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
                         {isPartialPaymentsEnabled && isPartialPayment && partialPaymentAmount > 0 && partialBalanceDue > 0 && (
                             <div className="rounded-lg border border-orange-500/30 bg-orange-500/5 p-3 space-y-1 text-sm">
@@ -567,6 +531,33 @@ export default function PaymentPage() {
                                 </div>
                             </div>
                         )}
+                        {selectedCustomer && (() => {
+                            const prevDebt = computeCustomerAccountSummary({ customerId: selectedCustomer.id, receipts }).previousBalance;
+                            if (prevDebt <= 0.009) return null;
+                            return (
+                                <div className="rounded-lg border border-amber-500/40 bg-amber-500/[0.06] p-3 space-y-2 text-xs">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                            Existing Old Debt (B/F)
+                                        </span>
+                                        <span className="font-mono font-bold text-destructive tabular-nums">
+                                            {currencySymbol}{prevDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-amber-500/20">
+                                        <Label htmlFor="payment-include-bf" className="text-xs font-medium cursor-pointer leading-tight">
+                                            Reflect old debt on invoice
+                                        </Label>
+                                        <Switch
+                                            id="payment-include-bf"
+                                            checked={includePreviousBalance}
+                                            onCheckedChange={setIncludePreviousBalance}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })()}
 
                         <Separator />
                         <div className="flex items-center justify-between py-2">

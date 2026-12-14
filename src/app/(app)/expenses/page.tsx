@@ -112,6 +112,15 @@ import { PieChart as PieChartIcon } from 'lucide-react';
 import type { Expense, ExpenseCategory, ExpensePaymentMethod, ExpenseDeductionSource } from '@/types';
 import { Combobox } from '@/components/ui/combobox';
 import { AiSupplierFinder, type SuggestedSupplier } from '@/components/expenses/ai-supplier-finder';
+import { PurchaseOrderDialog, type PurchaseOrderFormValues } from '@/components/expenses/purchase-order-dialog';
+import { PurchaseDetailsDialog } from '@/components/expenses/purchase-details-dialog';
+import {
+  buildPurchaseDeleteReversalPatches,
+  buildPurchaseEditPatches,
+  buildPurchaseReceivePatches,
+  computePurchaseTotals,
+  type ProductRestockPatch,
+} from '@/lib/purchase-restock';
 import {
   collection,
   query,
@@ -182,16 +191,35 @@ export const DEDUCTION_SOURCES: { id: ExpenseDeductionSource; label: string; sho
 export interface PurchaseOrderItem {
   productId: string;
   productName: string;
+  sku?: string;
   quantityOrdered: number;
   quantityReceived: number;
+  unitName?: string;
+  unitMultiplier?: number;
   unitCost: number;
+  previousCostPrice?: number;
+  sellingPrice?: number;
+  previousSellingPrice?: number;
+  wholesalePrice?: number;
+  expiryDate?: string;
+  batchNumber?: string;
   totalCost: number;
+}
+
+export interface PurchasePaymentEntry {
+  id: string;
+  date: string;
+  amount: number;
+  method: ExpensePaymentMethod;
+  note?: string;
+  recordedBy?: string;
 }
 
 export interface SupplierPurchase {
   id: string;
   businessId: string;
   poNumber: string;
+  referenceNo?: string;
   supplierId: string;
   supplierName: string;
   orderDate: any;
@@ -199,16 +227,24 @@ export interface SupplierPurchase {
   items: PurchaseOrderItem[];
   status: 'ordered' | 'received' | 'cancelled';
   paymentStatus: 'paid' | 'partial' | 'pending';
+  subtotal?: number;
+  discount?: number;
+  tax?: number;
+  shippingCost?: number;
   totalAmount: number;
   amountPaid: number;
   balanceDue: number;
   paymentMethod?: ExpensePaymentMethod;
   deductionSource?: ExpenseDeductionSource;
+  paymentHistory?: PurchasePaymentEntry[];
   notes?: string;
   autoRestock?: boolean;
   autoUpdateCost?: boolean;
+  autoUpdateSellingPrice?: boolean;
   createdByName?: string;
   createdById?: string;
+  editedByName?: string;
+  editedAt?: any;
   createdAt: any;
   updatedAt: any;
 }
@@ -299,7 +335,7 @@ function ExpensesAndPurchasesContent() {
   const searchParams = useSearchParams();
   const initialTabParam = searchParams.get('tab');
 
-  const { business, currentUserProfile, products, isReadOnly } = usePOS();
+  const { business, currentUserProfile, products, isReadOnly, addToQueue, isWholesaleEnabled } = usePOS();
   const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
   
   const canViewPurchasesAndSuppliers = currentUserProfile?.role !== 'vendor_operator';
@@ -377,6 +413,7 @@ function ExpensesAndPurchasesContent() {
 
   // Purchase Dialogs
   const [isAddOrderOpen, setIsAddOrderOpen] = React.useState(false);
+  const [editingPurchase, setEditingPurchase] = React.useState<SupplierPurchase | null>(null);
   const [viewingPurchase, setViewingPurchase] = React.useState<SupplierPurchase | null>(null);
   const [receivingPurchase, setReceivingPurchase] = React.useState<SupplierPurchase | null>(null);
   const [payingPurchase, setPayingPurchase] = React.useState<SupplierPurchase | null>(null);
@@ -845,9 +882,15 @@ function ExpensesAndPurchasesContent() {
       if (searchOrders.trim()) {
         const q = searchOrders.toLowerCase();
         const matchesPo = (p.poNumber || '').toLowerCase().includes(q);
+        const matchesRef = (p.referenceNo || '').toLowerCase().includes(q);
         const matchesSup = (p.supplierName || '').toLowerCase().includes(q);
-        const matchesItem = p.items?.some(i => i.productName.toLowerCase().includes(q));
-        if (!matchesPo && !matchesSup && !matchesItem) return false;
+        const matchesStaff = (p.createdByName || '').toLowerCase().includes(q);
+        const matchesItem = p.items?.some(i =>
+          (i.productName || '').toLowerCase().includes(q) ||
+          (i.sku || '').toLowerCase().includes(q) ||
+          (i.batchNumber || '').toLowerCase().includes(q)
+        );
+        if (!matchesPo && !matchesRef && !matchesSup && !matchesStaff && !matchesItem) return false;
       }
       return true;
     });
@@ -1042,6 +1085,7 @@ function ExpensesAndPurchasesContent() {
   // PURCHASE ORDER ACTIONS
   // -------------------------------------------------------------
   const resetOrderForm = () => {
+    setEditingPurchase(null);
     setOrderSupplierId(suppliers[0]?.id || '');
     setOrderDate(new Date().toISOString().split('T')[0]);
     setDeliveryDate('');
@@ -1053,6 +1097,53 @@ function ExpensesAndPurchasesContent() {
     setAutoRestock(true);
     setAutoUpdateCost(true);
   };
+
+  /** Strips undefined fields recursively from a purchase item before Firestore writes. */
+  const sanitizePurchaseItem = (item: PurchaseOrderItem, markReceived: boolean): PurchaseOrderItem => {
+    const clean: any = {
+      productId: item.productId || '',
+      productName: item.productName || 'Custom Product',
+      quantityOrdered: Math.max(0, Number(item.quantityOrdered) || 0),
+      quantityReceived: markReceived ? Math.max(0, Number(item.quantityOrdered) || 0) : Math.max(0, Number(item.quantityReceived) || 0),
+      unitCost: Math.max(0, Number(item.unitCost) || 0),
+      totalCost: Math.round(Math.max(0, Number(item.quantityOrdered) || 0) * Math.max(0, Number(item.unitCost) || 0) * 100) / 100,
+    };
+    if (item.sku) clean.sku = item.sku;
+    if (item.unitName) clean.unitName = item.unitName;
+    if (item.unitMultiplier && Number(item.unitMultiplier) > 1) clean.unitMultiplier = Number(item.unitMultiplier);
+    if (item.previousCostPrice !== undefined && Number.isFinite(Number(item.previousCostPrice))) clean.previousCostPrice = Number(item.previousCostPrice);
+    if (item.sellingPrice !== undefined && Number.isFinite(Number(item.sellingPrice)) && Number(item.sellingPrice) > 0) clean.sellingPrice = Number(item.sellingPrice);
+    if (item.previousSellingPrice !== undefined && Number.isFinite(Number(item.previousSellingPrice))) clean.previousSellingPrice = Number(item.previousSellingPrice);
+    if (item.wholesalePrice !== undefined && Number.isFinite(Number(item.wholesalePrice)) && Number(item.wholesalePrice) > 0) clean.wholesalePrice = Number(item.wholesalePrice);
+    if (item.expiryDate && String(item.expiryDate).trim()) clean.expiryDate = String(item.expiryDate).trim();
+    if (item.batchNumber && String(item.batchNumber).trim()) clean.batchNumber = String(item.batchNumber).trim();
+    return clean as PurchaseOrderItem;
+  };
+
+  /**
+   * Commits product restock, FEFO batch, and cost/selling price updates through
+   * `addToQueue` (AGENTS.md Law 1) so Firestore transactions, SQLite (`zeneva.db`),
+   * inventory_transactions ledger, and live POS state stay strictly synchronized.
+   */
+  const applyProductPatchesViaQueue = React.useCallback(
+    (patches: ProductRestockPatch[], label: string) => {
+      for (const patch of patches) {
+        if (!patch.productId || Object.keys(patch.updates).length === 0) continue;
+        addToQueue(
+          {
+            type: 'update-product',
+            payload: {
+              productId: patch.productId,
+              values: patch.updates,
+              forceAbsoluteStock: patch.updates.stock !== undefined,
+            },
+          },
+          label,
+        );
+      }
+    },
+    [addToQueue],
+  );
 
   const handleOrderItemChange = (index: number, field: keyof PurchaseOrderItem, value: any) => {
     const updated = [...orderItems];
@@ -1094,103 +1185,309 @@ function ExpensesAndPurchasesContent() {
     return orderItems.reduce((sum, item) => sum + (item.totalCost || 0), 0);
   }, [orderItems]);
 
-  const handleCreatePurchaseOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSavePurchaseOrder = async (values: PurchaseOrderFormValues, editing: SupplierPurchase | null) => {
     if (!firestore || !business?.id) return;
     if (isReadOnlyStore) {
       toast({
         title: 'Trial Expired (Read-Only Mode)',
-        description: 'Your 30-day trial or plan has expired. Please upgrade to create purchase orders.',
+        description: 'Your 30-day trial or plan has expired. Please upgrade to record purchase bills.',
         variant: 'destructive',
       });
       return;
     }
 
-    if (!orderSupplierId) {
+    if (!values.supplierId) {
       toast({ variant: 'destructive', title: 'Supplier Required', description: 'Please pick or add a supplier.' });
       return;
     }
 
-    const validItems = orderItems.filter(i => i.productName && i.quantityOrdered > 0);
+    const markReceived = values.receiveImmediately || (editing?.status === 'received');
+    const validItems = values.items
+      .filter((i) => i.productName && (Number(i.quantityOrdered) || 0) > 0)
+      .map((i) => sanitizePurchaseItem(i, markReceived));
+
     if (validItems.length === 0) {
-      toast({ variant: 'destructive', title: 'Items Required', description: 'Please add at least one product to this order.' });
+      toast({ variant: 'destructive', title: 'Items Required', description: 'Please add at least one product to this purchase bill.' });
       return;
     }
 
     setSubmitting(true);
     try {
-      const supplier = suppliers.find(s => s.id === orderSupplierId);
-      const poNum = `PO-${Date.now().toString().slice(-6)}`;
-      const totalAmt = orderCalculatedTotal;
-      const amtPaid = Math.min(totalAmt, Math.max(0, parseFloat(orderAmountPaid) || 0));
-      const balDue = Math.max(0, totalAmt - amtPaid);
-
+      const supplier = suppliers.find((s) => s.id === values.supplierId);
+      const totals = computePurchaseTotals({
+        items: validItems,
+        discount: values.discount,
+        tax: values.tax,
+        shippingCost: values.shippingCost,
+      });
+      const totalAmt = totals.grandTotal;
+      const amtPaid = Math.min(totalAmt, Math.max(0, Number(values.amountPaid) || 0));
+      const balDue = Math.max(0, Math.round((totalAmt - amtPaid) * 100) / 100);
       const paymentStatus: 'paid' | 'partial' | 'pending' =
         balDue <= 0 ? 'paid' : amtPaid > 0 ? 'partial' : 'pending';
-
-      const payload: Omit<SupplierPurchase, 'id'> = {
-        businessId: business.id,
-        poNumber: poNum,
-        supplierId: orderSupplierId,
-        supplierName: supplier?.name || 'Supplier',
-        orderDate: Timestamp.fromDate(new Date(orderDate)),
-        deliveryDate: deliveryDate ? Timestamp.fromDate(new Date(deliveryDate)) : null,
-        items: validItems,
-        status: 'ordered',
-        paymentStatus,
-        totalAmount: totalAmt,
-        amountPaid: amtPaid,
-        balanceDue: balDue,
-        paymentMethod: orderPaymentMethod,
-        deductionSource: orderDeductionSource,
-        notes: orderNotes.trim() || undefined,
-        autoRestock,
-        autoUpdateCost,
-        createdByName: currentUserProfile?.name || 'Staff',
-        createdById: currentUserProfile?.id,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const now = new Date();
+      const actorName = currentUserProfile?.name || 'Staff';
+      const parseLocalNoonDate = (dateStr?: string): Date => {
+        if (!dateStr) return now;
+        const parsed = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T12:00:00`) : new Date(dateStr);
+        return Number.isNaN(parsed.getTime()) ? now : parsed;
       };
+      const orderDateObj = parseLocalNoonDate(values.orderDate);
+      const deliveryDateObj = values.deliveryDate ? parseLocalNoonDate(values.deliveryDate) : null;
 
-      await addDoc(collection(firestore, 'supplier_purchases'), payload);
+      if (editing) {
+        // ── EDIT EXISTING PURCHASE RECORD ──
+        const wasReceived = editing.status === 'received';
+        const nextStatus: 'ordered' | 'received' | 'cancelled' = markReceived ? 'received' : editing.status;
+        const paidDelta = Math.round((amtPaid - (editing.amountPaid || 0)) * 100) / 100;
+        const baseHistory: PurchasePaymentEntry[] = Array.isArray(editing.paymentHistory) && editing.paymentHistory.length > 0
+          ? editing.paymentHistory
+          : ((editing.amountPaid || 0) > 0
+              ? [{
+                  id: 'pp_initial',
+                  date: safeToDate(editing.orderDate)?.toISOString() || orderDateObj.toISOString(),
+                  amount: editing.amountPaid,
+                  method: editing.paymentMethod || 'bank_transfer',
+                  recordedBy: editing.createdByName || 'Staff',
+                }]
+              : []);
+        const nextPaymentHistory: PurchasePaymentEntry[] | undefined =
+          paidDelta > 0
+            ? [
+                ...baseHistory,
+                {
+                  id: `pp_edit_${Date.now()}`,
+                  date: now.toISOString(),
+                  amount: paidDelta,
+                  method: values.paymentMethod,
+                  recordedBy: actorName,
+                  note: 'Adjusted on purchase edit',
+                },
+              ]
+            : paidDelta < 0
+              ? (amtPaid > 0
+                  ? [{
+                      id: `pp_edit_${Date.now()}`,
+                      date: orderDateObj.toISOString(),
+                      amount: amtPaid,
+                      method: values.paymentMethod,
+                      recordedBy: actorName,
+                      note: 'Updated via purchase edit',
+                    }]
+                  : [])
+              : undefined;
 
-      // Auto-log initial payment to supplier as an Expense
-      if (amtPaid > 0) {
-        await addDoc(collection(firestore, 'expenses'), {
+        const updateDocPayload: Record<string, any> = {
+          supplierId: values.supplierId,
+          supplierName: supplier?.name || editing.supplierName || 'Supplier',
+          referenceNo: values.referenceNo || '',
+          orderDate: Timestamp.fromDate(orderDateObj),
+          deliveryDate: deliveryDateObj ? Timestamp.fromDate(deliveryDateObj) : null,
+          items: validItems,
+          status: nextStatus,
+          paymentStatus,
+          subtotal: totals.subtotal,
+          discount: totals.discount,
+          tax: totals.tax,
+          shippingCost: totals.shippingCost,
+          totalAmount: totalAmt,
+          amountPaid: amtPaid,
+          balanceDue: balDue,
+          paymentMethod: values.paymentMethod,
+          deductionSource: values.deductionSource,
+          notes: values.notes || '',
+          autoRestock: values.autoRestock,
+          autoUpdateCost: values.autoUpdateCost,
+          autoUpdateSellingPrice: values.autoUpdateSellingPrice,
+          editedByName: actorName,
+          editedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (nextPaymentHistory !== undefined) {
+          updateDocPayload.paymentHistory = nextPaymentHistory;
+        }
+
+        await updateDoc(doc(firestore, 'supplier_purchases', editing.id), updateDocPayload);
+
+        // Adjust supplier lifetime totals cleanly by the delta
+        const totalDelta = Math.round((totalAmt - (editing.totalAmount || 0)) * 100) / 100;
+        const debtDelta = Math.round((balDue - (editing.balanceDue || 0)) * 100) / 100;
+        if (editing.supplierId === values.supplierId) {
+          if (supplier && (totalDelta !== 0 || debtDelta !== 0)) {
+            await updateDoc(doc(firestore, 'suppliers', supplier.id), {
+              ...(totalDelta !== 0 ? { totalPurchased: increment(totalDelta) } : {}),
+              ...(debtDelta !== 0 ? { totalDebt: increment(debtDelta) } : {}),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        } else {
+          if (editing.supplierId) {
+            await updateDoc(doc(firestore, 'suppliers', editing.supplierId), {
+              totalPurchased: increment(-(editing.totalAmount || 0)),
+              totalDebt: increment(-(editing.balanceDue || 0)),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          if (supplier) {
+            await updateDoc(doc(firestore, 'suppliers', supplier.id), {
+              totalPurchased: increment(totalAmt),
+              totalDebt: increment(balDue),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        }
+
+        // Apply exact net stock/batch/price delta when received
+        if (wasReceived) {
+          const editPatches = buildPurchaseEditPatches({
+            previousItems: editing.items || [],
+            nextItems: validItems,
+            products: products || [],
+            poNumber: editing.poNumber,
+            previousAutoRestock: editing.autoRestock !== false,
+            autoRestock: values.autoRestock,
+            autoUpdateCost: values.autoUpdateCost,
+            autoUpdateSellingPrice: values.autoUpdateSellingPrice,
+            now,
+          });
+          applyProductPatchesViaQueue(editPatches, `Purchase Edit (${editing.poNumber} — ${supplier?.name || 'Supplier'})`);
+        } else if (nextStatus === 'received') {
+          const receivePatches = buildPurchaseReceivePatches({
+            items: validItems,
+            products: products || [],
+            poNumber: editing.poNumber,
+            autoRestock: values.autoRestock,
+            autoUpdateCost: values.autoUpdateCost,
+            autoUpdateSellingPrice: values.autoUpdateSellingPrice,
+            now,
+          });
+          applyProductPatchesViaQueue(receivePatches, `Purchase Restock (${editing.poNumber} — ${supplier?.name || 'Supplier'})`);
+        }
+
+        if (currentUserProfile) {
+          await logAuditEvent(firestore, business.id, currentUserProfile, {
+            action: 'purchase.edit',
+            entity: { type: 'SupplierPurchase', id: editing.id, name: editing.poNumber || 'Purchase Order' },
+            details: {
+              poNumber: editing.poNumber,
+              previousTotal: editing.totalAmount,
+              nextTotal: totalAmt,
+              itemsCount: validItems.length,
+            },
+          }).catch(() => {});
+        }
+
+        toast({
+          title: 'Purchase Record Updated',
+          description: `${editing.poNumber} updated${wasReceived || nextStatus === 'received' ? ' and inventory/prices synchronized.' : '.'}`,
+        });
+      } else {
+        // ── CREATE NEW PURCHASE BILL ──
+        const poNum = `PO-${Date.now().toString().slice(-6)}`;
+        const initialPaymentHistory: PurchasePaymentEntry[] = amtPaid > 0
+          ? [
+              {
+                id: `pp_${Date.now()}`,
+                date: orderDateObj.toISOString(),
+                amount: amtPaid,
+                method: values.paymentMethod,
+                recordedBy: actorName,
+              },
+            ]
+          : [];
+
+        const payload: Record<string, any> = {
           businessId: business.id,
-          title: `Supplier Payment (${poNum} - ${supplier?.name || 'Supplier'})`,
-          amount: amtPaid,
-          category: 'supplier_payment',
-          paymentMethod: (orderPaymentMethod as any) || 'bank_transfer',
-          deductionSource: orderDeductionSource,
-          description: `Payment for Purchase Order ${poNum} to ${supplier?.name || 'Supplier'}`,
-          date: Timestamp.fromDate(new Date(orderDate)),
-          recipient: supplier?.name || 'Supplier',
-          deductFromCashDrawer: orderPaymentMethod === 'cash',
-          status: 'paid',
-          referenceId: poNum,
-          createdByName: currentUserProfile?.name || 'Staff',
+          poNumber: poNum,
+          ...(values.referenceNo ? { referenceNo: values.referenceNo } : {}),
+          supplierId: values.supplierId,
+          supplierName: supplier?.name || 'Supplier',
+          orderDate: Timestamp.fromDate(orderDateObj),
+          deliveryDate: deliveryDateObj ? Timestamp.fromDate(deliveryDateObj) : null,
+          items: validItems,
+          status: markReceived ? 'received' : 'ordered',
+          paymentStatus,
+          subtotal: totals.subtotal,
+          discount: totals.discount,
+          tax: totals.tax,
+          shippingCost: totals.shippingCost,
+          totalAmount: totalAmt,
+          amountPaid: amtPaid,
+          balanceDue: balDue,
+          paymentMethod: values.paymentMethod,
+          deductionSource: values.deductionSource,
+          ...(initialPaymentHistory.length > 0 ? { paymentHistory: initialPaymentHistory } : {}),
+          ...(values.notes ? { notes: values.notes } : {}),
+          autoRestock: values.autoRestock,
+          autoUpdateCost: values.autoUpdateCost,
+          autoUpdateSellingPrice: values.autoUpdateSellingPrice,
+          createdByName: actorName,
           createdById: currentUserProfile?.id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
+        };
+
+        await addDoc(collection(firestore, 'supplier_purchases'), payload);
+
+        // Auto-log initial payment to supplier as an Expense
+        if (amtPaid > 0) {
+          await addDoc(collection(firestore, 'expenses'), {
+            businessId: business.id,
+            title: `Supplier Payment (${poNum} - ${supplier?.name || 'Supplier'})`,
+            amount: amtPaid,
+            category: 'supplier_payment',
+            paymentMethod: (values.paymentMethod as any) || 'bank_transfer',
+            deductionSource: values.deductionSource,
+            description: `Payment for Purchase Order ${poNum} to ${supplier?.name || 'Supplier'}`,
+            date: Timestamp.fromDate(orderDateObj),
+            recipient: supplier?.name || 'Supplier',
+            deductFromCashDrawer: values.paymentMethod === 'cash',
+            status: 'paid',
+            referenceId: poNum,
+            createdByName: actorName,
+            createdById: currentUserProfile?.id,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Update supplier's debt and lifetime spend
+        if (supplier) {
+          await updateDoc(doc(firestore, 'suppliers', supplier.id), {
+            totalPurchased: increment(totalAmt),
+            totalDebt: increment(balDue),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Restock inventory, create FEFO expiry batches, and update live cost/selling prices immediately
+        if (markReceived) {
+          const patches = buildPurchaseReceivePatches({
+            items: validItems,
+            products: products || [],
+            poNumber: poNum,
+            autoRestock: values.autoRestock,
+            autoUpdateCost: values.autoUpdateCost,
+            autoUpdateSellingPrice: values.autoUpdateSellingPrice,
+            now,
+          });
+          applyProductPatchesViaQueue(patches, `Purchase Restock (${poNum} — ${supplier?.name || 'Supplier'})`);
+        }
+
+        toast({
+          title: markReceived ? 'Purchase Saved & Inventory Restocked!' : 'Purchase Order Created',
+          description: markReceived
+            ? `${poNum} logged for ${supplier?.name}. Stock, expiry batches, and live prices updated.`
+            : `${poNum} for ${supplier?.name} logged as Ordered.`,
         });
       }
 
-      // Update supplier's debt and lifetime spend
-      if (supplier) {
-        await updateDoc(doc(firestore, 'suppliers', supplier.id), {
-          totalPurchased: increment(totalAmt),
-          totalDebt: increment(balDue),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      toast({ title: 'Purchase Order Created', description: `${poNum} for ${supplier?.name} logged.` });
       setIsAddOrderOpen(false);
+      setEditingPurchase(null);
       resetOrderForm();
     } catch (err: any) {
       console.error(err);
-      toast({ variant: 'destructive', title: 'Order Failed', description: err?.message });
+      toast({ variant: 'destructive', title: 'Purchase Save Failed', description: err?.message });
     } finally {
       setSubmitting(false);
     }
@@ -1209,51 +1506,30 @@ function ExpensesAndPurchasesContent() {
     setSubmitting(true);
 
     try {
-      const batch = writeBatch(firestore);
+      const receivedItems = (purchase.items || []).map((item) => sanitizePurchaseItem(item, true));
 
-      // 1. Mark purchase as received
-      const purchaseRef = doc(firestore, 'supplier_purchases', purchase.id);
-      batch.update(purchaseRef, {
+      // 1. Mark purchase as received with received quantities
+      await updateDoc(doc(firestore, 'supplier_purchases', purchase.id), {
         status: 'received',
+        items: receivedItems,
         updatedAt: serverTimestamp(),
       });
 
-      // 2. Increment product stocks
-      if (purchase.autoRestock !== false && purchase.items?.length > 0) {
-        for (const item of purchase.items) {
-          if (item.productId) {
-            const productRef = doc(firestore, 'products', item.productId);
-            const updatePayload: any = {
-              stock: increment(item.quantityOrdered),
-              updatedAt: serverTimestamp(),
-            };
-            if (purchase.autoUpdateCost && item.unitCost > 0) {
-              updatePayload.costPrice = item.unitCost;
-            }
-            batch.update(productRef, updatePayload);
-            
-            // Log Inventory Transaction
-            const txRef = doc(collection(firestore, 'inventory_transactions'));
-            batch.set(txRef, {
-              businessId: business.id,
-              productId: item.productId,
-              productName: item.productName || 'Unknown',
-              type: 'in',
-              quantity: item.quantityOrdered,
-              date: serverTimestamp(),
-              notes: purchase.poNumber ? `Restock (PO #${purchase.poNumber})` : 'Restock',
-              referenceId: purchase.id,
-              createdBy: currentUserProfile?.name || 'System'
-            });
-          }
-        }
-      }
-
-      await batch.commit();
+      // 2. Apply stock increments, FEFO expiry batches, and live cost/selling price updates via addToQueue (Law 1)
+      const patches = buildPurchaseReceivePatches({
+        items: receivedItems,
+        products: products || [],
+        poNumber: purchase.poNumber,
+        autoRestock: purchase.autoRestock !== false,
+        autoUpdateCost: purchase.autoUpdateCost !== false,
+        autoUpdateSellingPrice: purchase.autoUpdateSellingPrice !== false,
+        now: new Date(),
+      });
+      applyProductPatchesViaQueue(patches, `Purchase Restock (${purchase.poNumber} — ${purchase.supplierName})`);
 
       toast({
         title: 'Inventory Restocked!',
-        description: `Order ${purchase.poNumber} marked as received. Products restocked successfully.`,
+        description: `Order ${purchase.poNumber} marked received — stock, FEFO batches, and prices updated.`,
       });
       setReceivingPurchase(null);
     } catch (err: any) {
@@ -1287,11 +1563,31 @@ function ExpensesAndPurchasesContent() {
       const newBalance = Math.max(0, (purchase.totalAmount || 0) - newPaid);
       const newPaymentStatus: 'paid' | 'partial' | 'pending' = newBalance <= 0 ? 'paid' : 'partial';
 
+      const payEntry: PurchasePaymentEntry = {
+        id: `pp_${Date.now()}`,
+        date: new Date().toISOString(),
+        amount: payActual,
+        method: payMethod,
+        recordedBy: currentUserProfile?.name || 'Staff',
+      };
+      const existingHistory = Array.isArray(purchase.paymentHistory) && purchase.paymentHistory.length > 0
+        ? purchase.paymentHistory
+        : (purchase.amountPaid > 0
+            ? [{
+                id: 'pp_initial',
+                date: safeToDate(purchase.orderDate)?.toISOString() || new Date().toISOString(),
+                amount: purchase.amountPaid,
+                method: purchase.paymentMethod || 'bank_transfer',
+                recordedBy: purchase.createdByName || 'Staff',
+              }]
+            : []);
+
       await updateDoc(doc(firestore, 'supplier_purchases', purchase.id), {
         amountPaid: newPaid,
         balanceDue: newBalance,
         paymentStatus: newPaymentStatus,
         deductionSource: payDeductionSource,
+        paymentHistory: [...existingHistory, payEntry],
         updatedAt: serverTimestamp(),
       });
 
@@ -1432,52 +1728,36 @@ function ExpensesAndPurchasesContent() {
         }
       }
 
-      // 6. If the order was marked received and autoRestock was true, revert product stock
+      // 6. If the order was marked received and autoRestock was true, revert product stock & FEFO batches via addToQueue (Law 1)
       if (deletingPurchase.status === 'received' && deletingPurchase.autoRestock !== false && deletingPurchase.items?.length > 0) {
-        for (const item of deletingPurchase.items) {
-          if (item.productId) {
-            const qtyToRevert = item.quantityReceived || item.quantityOrdered || 0;
-            if (qtyToRevert > 0) {
-              try {
-                const productRef = doc(firestore, 'products', item.productId);
-                await updateDoc(productRef, {
-                  stock: increment(-qtyToRevert),
-                  updatedAt: serverTimestamp(),
-                });
-
-                const txRef = doc(collection(firestore, 'inventory_transactions'));
-                await setDoc(txRef, {
-                  businessId: business.id,
-                  productId: item.productId,
-                  productName: item.productName || 'Unknown',
-                  type: 'out',
-                  quantity: qtyToRevert,
-                  date: serverTimestamp(),
-                  notes: `Stock reversal for deleted PO #${deletingPurchase.poNumber || deletingPurchase.id.substring(0, 8)}`,
-                  referenceId: deletingPurchase.id,
-                  createdBy: currentUserProfile?.name || 'System'
-                });
-              } catch (e) {}
-            }
-          }
-        }
+        const reversalPatches = buildPurchaseDeleteReversalPatches({
+          items: deletingPurchase.items,
+          products: products || [],
+          poNumber: deletingPurchase.poNumber,
+        });
+        applyProductPatchesViaQueue(
+          reversalPatches,
+          `Stock reversal for deleted PO #${deletingPurchase.poNumber || deletingPurchase.id.substring(0, 8)}`,
+        );
       }
 
       // 7. Optimistic local state update
       setPurchases(prev => prev.filter(p => p.id !== deletingPurchase.id && (deletingPurchase.poNumber ? p.poNumber !== deletingPurchase.poNumber : true)));
 
       // 8. Log audit event
-      await logAuditEvent(firestore, business.id, currentUserProfile, {
-        action: 'purchase.delete',
-        entity: { type: 'SupplierPurchase', id: deletingPurchase.id, name: deletingPurchase.poNumber || 'Purchase Order' },
-        details: {
-          poNumber: deletingPurchase.poNumber,
-          totalAmount: deletingPurchase.totalAmount,
-          supplierName: deletingPurchase.supplierName,
-          status: deletingPurchase.status,
-          itemsCount: deletingPurchase.items?.length || 0,
-        }
-      }).catch(() => {});
+      if (currentUserProfile) {
+        await logAuditEvent(firestore, business.id, currentUserProfile, {
+          action: 'purchase.delete',
+          entity: { type: 'SupplierPurchase', id: deletingPurchase.id, name: deletingPurchase.poNumber || 'Purchase Order' },
+          details: {
+            poNumber: deletingPurchase.poNumber,
+            totalAmount: deletingPurchase.totalAmount,
+            supplierName: deletingPurchase.supplierName,
+            status: deletingPurchase.status,
+            itemsCount: deletingPurchase.items?.length || 0,
+          }
+        }).catch(() => {});
+      }
 
       toast({
         title: 'Purchase Order Deleted',
@@ -3210,7 +3490,7 @@ function ExpensesAndPurchasesContent() {
                       <TableHead>Items</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Payment</TableHead>
-                      <TableHead>Funding Source</TableHead>
+                      <TableHead>Added By</TableHead>
                       <TableHead className="text-right">Total Cost</TableHead>
                       <TableHead className="text-right">Balance Due</TableHead>
                       <TableHead className="w-[80px]"></TableHead>
@@ -3222,9 +3502,16 @@ function ExpensesAndPurchasesContent() {
                       const formattedDate = dateObj ? dateObj.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A';
 
                       return (
-                        <TableRow key={purchase.id} className="hover:bg-muted/40">
+                        <TableRow
+                          key={purchase.id}
+                          onClick={() => setViewingPurchase(purchase)}
+                          className="hover:bg-muted/40 cursor-pointer"
+                        >
                           <TableCell className="font-mono text-xs font-bold text-primary">
-                            {purchase.poNumber}
+                            <div>{purchase.poNumber}</div>
+                            {purchase.referenceNo && (
+                              <div className="text-[10px] font-normal text-muted-foreground">Ref: {purchase.referenceNo}</div>
+                            )}
                           </TableCell>
                           <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">
                             {formattedDate}
@@ -3269,21 +3556,8 @@ function ExpensesAndPurchasesContent() {
                               </Badge>
                             )}
                           </TableCell>
-                          <TableCell>
-                            {purchase.deductionSource === 'net_profit' ? (
-                              <Badge variant="outline" className="text-xs bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-300/40 flex items-center gap-1 w-fit font-medium">
-                                <Sparkles className="h-3 w-3" />
-                                <span>Net Profit</span>
-                              </Badge>
-                            ) : purchase.deductionSource === 'excluded' ? (
-                              <Badge variant="outline" className="text-xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-300/40 flex items-center gap-1 w-fit font-medium">
-                                <span>Excluded</span>
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-xs bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-300/40 flex items-center gap-1 w-fit">
-                                <span>Operational</span>
-                              </Badge>
-                            )}
+                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                            <span className="font-medium text-foreground/80">{purchase.createdByName || 'Staff'}</span>
                           </TableCell>
                           <TableCell className="text-right font-bold text-foreground font-mono">
                             {currencySymbol}{purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -3297,7 +3571,7 @@ function ExpensesAndPurchasesContent() {
                               <span className="text-muted-foreground">—</span>
                             )}
                           </TableCell>
-                          <TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -3307,7 +3581,19 @@ function ExpensesAndPurchasesContent() {
                               <DropdownMenuContent align="end">
                                 <DropdownMenuItem onClick={() => setViewingPurchase(purchase)}>
                                   <FileText className="h-4 w-4 mr-2" />
-                                  View Details & Items
+                                  View Purchase Details
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  disabled={isReadOnlyStore}
+                                  title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
+                                  onClick={() => {
+                                    setEditingPurchase(purchase);
+                                    setIsAddOrderOpen(true);
+                                  }}
+                                >
+                                  <Pencil className="h-4 w-4 mr-2" />
+                                  Edit Purchase
                                 </DropdownMenuItem>
 
                                 {purchase.status === 'ordered' && (
@@ -3866,301 +4152,26 @@ function ExpensesAndPurchasesContent() {
         </DialogContent>
       </Dialog>
 
-      {/* ======================== MODAL: NEW PURCHASE ORDER ======================== */}
-      <Dialog open={isAddOrderOpen} onOpenChange={setIsAddOrderOpen}>
-        <DialogContent className="max-w-3xl w-[95vw]">
-          <form onSubmit={handleCreatePurchaseOrder}>
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <Truck className="h-5 w-5 text-primary" />
-                New Purchase Order & Restock Bill
-              </DialogTitle>
-              <DialogDescription>
-                Record stock ordered from suppliers. When marked received, items will automatically restock into inventory.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-4 py-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="order-supplier">Supplier *</Label>
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setIsAiSupplierModalOpen(true)}
-                        className="text-xs text-orange-600 dark:text-orange-400 hover:underline inline-flex items-center gap-1 font-medium"
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        Find with AI
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsAddSupplierOpen(true)}
-                        className="text-xs text-primary hover:underline"
-                      >
-                        + Add New
-                      </button>
-                    </div>
-                  </div>
-                  <Select value={orderSupplierId} onValueChange={setOrderSupplierId}>
-                    <SelectTrigger id="order-supplier">
-                      <SelectValue placeholder="Select Supplier" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {suppliers.map(s => (
-                        <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="order-date">Order Date *</Label>
-                  <Input
-                    id="order-date"
-                    type="date"
-                    required
-                    value={orderDate}
-                    onChange={(e) => setOrderDate(e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="delivery-date">Expected Delivery (Optional)</Label>
-                  <Input
-                    id="delivery-date"
-                    type="date"
-                    value={deliveryDate}
-                    onChange={(e) => setDeliveryDate(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Product Line Items */}
-              <div className="border rounded-lg p-3 space-y-3 bg-muted/20">
-                <div className="flex items-center justify-between">
-                  <Label className="font-semibold text-sm">Product Line Items</Label>
-                  <Button type="button" variant="outline" size="sm" onClick={handleAddOrderItem} className="group hover:bg-primary hover:text-white transition-colors">
-                    <PlusCircle className="h-3.5 w-3.5 mr-1 text-orange-500 dark:text-orange-400 group-hover:text-white transition-colors" />
-                    Add Item
-                  </Button>
-                </div>
-
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {orderItems.map((item, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-background p-2 rounded-md border text-xs">
-                      <div className="col-span-5">
-                        <Label className="text-[10px] text-muted-foreground">Product</Label>
-                        <Combobox
-                          options={(products || []).map(p => ({
-                            value: p.id,
-                            label: `${p.name}${p.sku ? ` [${p.sku}]` : ''} (Stock: ${p.stock ?? 0})`
-                          }))}
-                          value={item.productId}
-                          onChange={(val) => handleOrderItemChange(idx, 'productId', val)}
-                          placeholder="Pick inventory item"
-                          searchPlaceholder="Search product or SKU..."
-                          triggerClassName="h-8 text-xs font-normal"
-                          allowDeselect={false}
-                          modal={true}
-                        />
-                      </div>
-
-                      <div className="col-span-2">
-                        <Label className="text-[10px] text-muted-foreground">Quantity</Label>
-                        <Input
-                          type="number"
-                          min="1"
-                          className="h-8 text-center"
-                          value={item.quantityOrdered}
-                          onChange={(e) => handleOrderItemChange(idx, 'quantityOrdered', e.target.value)}
-                        />
-                      </div>
-
-                      <div className="col-span-2">
-                        <Label className="text-[10px] text-muted-foreground">Unit Cost ({currencySymbol})</Label>
-                        <Input
-                          type="number"
-                          step="any"
-                          min="0"
-                          className="h-8"
-                          value={item.unitCost}
-                          onChange={(e) => handleOrderItemChange(idx, 'unitCost', e.target.value)}
-                        />
-                      </div>
-
-                      <div className="col-span-2 text-right">
-                        <Label className="text-[10px] text-muted-foreground">Total Cost</Label>
-                        <div className="font-bold text-foreground truncate">
-                          {currencySymbol}{item.totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                      </div>
-
-                      <div className="col-span-1 text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                          onClick={() => handleRemoveOrderItem(idx)}
-                          disabled={orderItems.length <= 1}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex justify-end pt-2 border-t">
-                  <div className="text-right">
-                    <span className="text-xs text-muted-foreground uppercase font-medium">Total Bill: </span>
-                    <span className="text-lg font-bold text-foreground">
-                      {currencySymbol}{orderCalculatedTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Payment & Auto Restock Options */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <Label htmlFor="amount-paid">Initial Amount Paid ({currencySymbol})</Label>
-                  <Input
-                    id="amount-paid"
-                    type="number"
-                    step="any"
-                    min="0"
-                    max={orderCalculatedTotal}
-                    placeholder="0.00"
-                    value={orderAmountPaid}
-                    onChange={(e) => setOrderAmountPaid(e.target.value)}
-                  />
-                  <p className="text-[10px] text-muted-foreground">
-                    Balance Due: {currencySymbol}{Math.max(0, orderCalculatedTotal - (parseFloat(orderAmountPaid) || 0)).toLocaleString()} (Debt)
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="payment-method">Payment Method</Label>
-                  <Select value={orderPaymentMethod} onValueChange={(v: any) => setOrderPaymentMethod(v)}>
-                    <SelectTrigger id="payment-method">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PAYMENT_METHODS.map(m => (
-                        <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              {/* Deduction / Funding Source Selection */}
-              <div className="space-y-1.5 p-3 border rounded-lg bg-muted/20">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                    <Coins className="h-3.5 w-3.5 text-primary" />
-                    Funding & Deduction Source
-                  </Label>
-                  <span className="text-[10px] text-muted-foreground">Accounting source</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                  <div
-                    onClick={() => setOrderDeductionSource('revenue')}
-                    className={cn(
-                      "cursor-pointer p-2.5 rounded-md border text-left transition-all",
-                      orderDeductionSource === 'revenue'
-                        ? "bg-primary/10 border-primary shadow-xs ring-1 ring-primary/30"
-                        : "bg-background border-border hover:bg-muted/40"
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <div className={cn("h-3 w-3 rounded-full border flex items-center justify-center", orderDeductionSource === 'revenue' ? "border-primary bg-primary" : "border-muted-foreground")}>
-                        {orderDeductionSource === 'revenue' && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
-                      </div>
-                      <span className="text-xs font-medium text-foreground">Operational (COGS)</span>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground mt-1 pl-4.5 leading-relaxed">
-                      Paid from operating cash flow. Never reduces sales revenue.
-                    </p>
-                  </div>
-
-                  <div
-                    onClick={() => setOrderDeductionSource('net_profit')}
-                    className={cn(
-                      "cursor-pointer p-2.5 rounded-md border text-left transition-all",
-                      orderDeductionSource === 'net_profit'
-                        ? "bg-purple-500/10 border-purple-500 shadow-xs ring-1 ring-purple-500/30 dark:bg-purple-950/30"
-                        : "bg-background border-border hover:bg-muted/40"
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <div className={cn("h-3 w-3 rounded-full border flex items-center justify-center", orderDeductionSource === 'net_profit' ? "border-purple-600 bg-purple-600" : "border-muted-foreground")}>
-                        {orderDeductionSource === 'net_profit' && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
-                      </div>
-                      <span className="text-xs font-medium text-purple-700 dark:text-purple-300 flex items-center gap-1">
-                        <Sparkles className="h-3 w-3" />
-                        Net Profit Reinvest
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground mt-1 pl-4.5 leading-relaxed">
-                      Reinvested from retained earnings without reducing sales revenue.
-                    </p>
-                  </div>
-
-                  <div
-                    onClick={() => setOrderDeductionSource('excluded')}
-                    className={cn(
-                      "cursor-pointer p-2.5 rounded-md border text-left transition-all",
-                      orderDeductionSource === 'excluded'
-                        ? "bg-emerald-500/10 border-emerald-500 shadow-xs ring-1 ring-emerald-500/30 dark:bg-emerald-950/30"
-                        : "bg-background border-border hover:bg-muted/40"
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <div className={cn("h-3 w-3 rounded-full border flex items-center justify-center", orderDeductionSource === 'excluded' ? "border-emerald-600 bg-emerald-600" : "border-muted-foreground")}>
-                        {orderDeductionSource === 'excluded' && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
-                      </div>
-                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-                        <Check className="h-3 w-3" />
-                        Do Not Deduct
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground mt-1 pl-4.5 leading-relaxed">
-                      Asset stock. Not deducted from net profit or sales revenue.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between p-3 border rounded-lg bg-muted/30 text-xs">
-                <div>
-                  <p className="font-semibold text-foreground">Auto-Restock on Receipt</p>
-                  <p className="text-muted-foreground">Automatically increment stock quantities when this order is marked received.</p>
-                </div>
-                <Switch checked={autoRestock} onCheckedChange={setAutoRestock} />
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsAddOrderOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={submitting || isReadOnlyStore}
-                title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
-                className="disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {submitting && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-                Create Purchase Order
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* ======================== MODAL: NEW / EDIT PURCHASE ORDER ======================== */}
+      <PurchaseOrderDialog
+        open={isAddOrderOpen}
+        onOpenChange={(open) => {
+          setIsAddOrderOpen(open);
+          if (!open) setEditingPurchase(null);
+        }}
+        editingPurchase={editingPurchase}
+        suppliers={suppliers}
+        products={products || []}
+        currencySymbol={currencySymbol}
+        isWholesaleEnabled={isWholesaleEnabled}
+        isReadOnlyStore={isReadOnlyStore}
+        submitting={submitting}
+        paymentMethods={PAYMENT_METHODS}
+        preselectedSupplierId={orderSupplierId}
+        onOpenAddSupplier={() => setIsAddSupplierOpen(true)}
+        onOpenAiSupplierFinder={() => setIsAiSupplierModalOpen(true)}
+        onSubmit={handleSavePurchaseOrder}
+      />
 
       {/* ======================== MODAL: KEENABLE AI SUPPLIER FINDER ======================== */}
       <Dialog open={isAiSupplierModalOpen} onOpenChange={setIsAiSupplierModalOpen}>
@@ -4298,79 +4309,33 @@ function ExpensesAndPurchasesContent() {
         </DialogContent>
       </Dialog>
 
-      {/* ======================== MODAL: ORDER DETAILS & ITEMS ======================== */}
-      {viewingPurchase && (
-        <Dialog open={!!viewingPurchase} onOpenChange={(open) => { if (!open) setViewingPurchase(null); }}>
-          <DialogContent className="max-w-2xl w-[95vw]">
-            <DialogHeader>
-              <DialogTitle className="flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <ReceiptText className="h-5 w-5 text-primary" />
-                  Order {viewingPurchase.poNumber}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Badge variant="outline" className="capitalize">
-                    {viewingPurchase.status}
-                  </Badge>
-                  {viewingPurchase.deductionSource === 'net_profit' ? (
-                    <Badge variant="outline" className="bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-300/40 text-xs flex items-center gap-1 font-medium">
-                      <Sparkles className="h-3 w-3" />
-                      <span>Net Profit</span>
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-300/40 text-xs">
-                      <span>Revenue</span>
-                    </Badge>
-                  )}
-                </div>
-              </DialogTitle>
-              <DialogDescription>
-                Supplier: {viewingPurchase.supplierName} • Ordered on {safeToDate(viewingPurchase.orderDate)?.toLocaleDateString()}
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-4 py-2">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Product</TableHead>
-                    <TableHead className="text-center">Qty</TableHead>
-                    <TableHead className="text-right">Unit Cost</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {viewingPurchase.items?.map((item, idx) => (
-                    <TableRow key={idx}>
-                      <TableCell className="font-medium text-xs">{item.productName}</TableCell>
-                      <TableCell className="text-center text-xs font-mono">{item.quantityOrdered}</TableCell>
-                      <TableCell className="text-right text-xs font-mono">{currencySymbol}{item.unitCost?.toLocaleString()}</TableCell>
-                      <TableCell className="text-right text-xs font-bold font-mono">{currencySymbol}{item.totalCost?.toLocaleString()}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-
-              <div className="bg-muted/30 p-3 rounded-lg flex items-center justify-between text-xs">
-                <div>
-                  <p className="text-muted-foreground">Amount Paid: <span className="font-bold text-foreground">{currencySymbol}{viewingPurchase.amountPaid?.toLocaleString()}</span></p>
-                  <p className="text-muted-foreground">Balance Due: <span className="font-bold text-rose-600">{currencySymbol}{viewingPurchase.balanceDue?.toLocaleString()}</span></p>
-                </div>
-                <div className="text-right">
-                  <span className="text-muted-foreground uppercase text-[10px]">Total Order</span>
-                  <p className="text-lg font-bold text-foreground">{currencySymbol}{viewingPurchase.totalAmount?.toLocaleString()}</p>
-                </div>
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setViewingPurchase(null)}>
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+      {/* ======================== MODAL: FULL PURCHASE DETAILS INVOICE ======================== */}
+      {(() => {
+        const liveViewingPurchase = viewingPurchase
+          ? purchases.find((p) => p.id === viewingPurchase.id) || viewingPurchase
+          : null;
+        return (
+          <PurchaseDetailsDialog
+            purchase={liveViewingPurchase}
+            supplier={liveViewingPurchase ? suppliers.find((s) => s.id === liveViewingPurchase.supplierId) || null : null}
+            businessName={business?.name}
+            businessAddress={business?.address}
+            currencySymbol={currencySymbol}
+            isReadOnlyStore={isReadOnlyStore}
+            onClose={() => setViewingPurchase(null)}
+            onEdit={(p) => {
+              setEditingPurchase(p);
+              setIsAddOrderOpen(true);
+            }}
+            onReceive={(p) => setReceivingPurchase(p)}
+            onRecordPayment={(p) => {
+              setPayingPurchase(p);
+              setPayAmount(String(p.balanceDue || 0));
+              setPayDeductionSource(p.deductionSource || 'revenue');
+            }}
+          />
+        );
+      })()}
 
       {/* ======================== MODAL: RECORD PAYMENT ======================== */}
       {payingPurchase && (

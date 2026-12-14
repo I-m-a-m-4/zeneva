@@ -39,7 +39,7 @@ import {
 function ReviewPageContent() {
     const router = useRouter();
     const { toast } = useToast();
-    const { cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, isPartialPaymentsEnabled, isPartialPayment, partialPaymentAmount, currencySymbol, resetPOS, products, receipts, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
+    const { cart, pricingTier, selectedCustomer, subtotal, tax, discount, total, paymentMethod, splitPayments = [], amountReceived, isPartialPaymentsEnabled, isPartialPayment, partialPaymentAmount, includePreviousBalance, setIncludePreviousBalance, currencySymbol, resetPOS, products, receipts, currentUserProfile, customers, autoPrint, setAutoPrint, addToQueue, holdCurrentSale, isReadOnly } = usePOS();
     const firestore = useFirestore();
     const business = useBusiness();
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
@@ -405,7 +405,10 @@ function ReviewPageContent() {
                     ? { amountPaid: 0, balanceDue: Math.round(Math.max(0, secureTotal) * 100) / 100 }
                     : {}),
             ...(activeAccountSummary.previousBalance > 0
-                ? { previousCustomerBalance: activeAccountSummary.previousBalance }
+                ? {
+                    previousCustomerBalance: activeAccountSummary.previousBalance,
+                    ...(includePreviousBalance ? {} : { includePreviousBalance: false }),
+                }
                 : {}),
             createdAt: saleDate,
             isBackdated: !!backdatedAt,
@@ -649,7 +652,7 @@ function ReviewPageContent() {
             toast({ variant: 'destructive', title: t('errors.genericTitle'), description: t('pos.completeSaleFailed') });
         }
 
-    }, [business, user, cart, pricingTier, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, isPartialPaymentsEnabled, isPartialPayment, partialPaymentAmount, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
+    }, [business, user, cart, pricingTier, products, currentUserProfile, subtotal, tax, discount, total, paymentMethod, splitPayments, currencySymbol, amountReceived, isPartialPaymentsEnabled, isPartialPayment, partialPaymentAmount, includePreviousBalance, activeAccountSummary.previousBalance, resetPOS, router, autoPrint, backdatedAt, shouldSendEmail, toast, addToQueue, displayReceipt.receiptNumber, selectedCustomer, t, locale]);
 
     // **Auto-Submit Logic**
     // We only want to trigger this ONCE when auto-prompted
@@ -695,7 +698,13 @@ function ReviewPageContent() {
                     business={business}
                     currencySymbol={currencySymbol}
                     isInvoice={activeReceipt.paymentMethod === 'Invoice'}
-                    previousBalance={activeAccountSummary.previousBalance}
+                    previousBalance={
+                        (completedReceipt
+                            ? completedReceipt.includePreviousBalance !== false
+                            : includePreviousBalance)
+                            ? activeAccountSummary.previousBalance
+                            : 0
+                    }
                     amountReceived={amountReceived}
                     showAdminDetails={isAdmin}
                 />
@@ -745,7 +754,7 @@ function ReviewPageContent() {
                             >
                                 <Printer className="me-2 h-4 w-4" /> {completedReceipt.paymentMethod === 'Invoice' ? 'Print Invoice' : 'Print Receipt'}
                             </Button>
-                            {completedReceipt.paymentMethod !== 'Invoice' && activeAccountSummary.previousBalance > 0 && (
+                            {completedReceipt.paymentMethod !== 'Invoice' && activeAccountSummary.previousBalance > 0 && completedReceipt.includePreviousBalance !== false && (
                                 <Button
                                     size="lg"
                                     variant="outline"
@@ -776,22 +785,43 @@ function ReviewPageContent() {
                         {t('pos.readyToCompleteBody')}
                     </p>
                     {activeAccountSummary.previousBalance > 0 && (
-                        <div className="rounded-lg border border-orange-500/30 bg-orange-500/[0.06] p-3 text-xs space-y-1">
+                        <div className="rounded-lg border border-orange-500/30 bg-orange-500/[0.06] p-3 text-xs space-y-2">
                             <p className="font-semibold text-orange-800 dark:text-orange-300">
                                 {selectedCustomer?.name || 'Customer'} has existing debt
                             </p>
-                            <div className="flex justify-between text-muted-foreground">
-                                <span>Previous Unpaid Debt</span>
-                                <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.previousBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            <div className="space-y-1">
+                                <div className="flex justify-between text-muted-foreground">
+                                    <span>Previous Unpaid Debt</span>
+                                    <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.previousBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                </div>
+                                <div className="flex justify-between text-muted-foreground">
+                                    <span>This Sale Unpaid</span>
+                                    <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.currentBalanceDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                </div>
+                                <div className="flex justify-between font-bold text-destructive border-t border-orange-500/20 pt-1">
+                                    <span>Total Balance After Sale</span>
+                                    <span className="font-mono">{currencySymbol}{activeAccountSummary.totalAccountBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                </div>
                             </div>
-                            <div className="flex justify-between text-muted-foreground">
-                                <span>This Sale Unpaid</span>
-                                <span className="font-mono font-semibold text-foreground">{currencySymbol}{activeAccountSummary.currentBalanceDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-orange-500/20">
+                                <Label htmlFor="review-include-bf" className="text-xs font-medium cursor-pointer leading-tight">
+                                    Reflect old debt (B/F) on this invoice
+                                </Label>
+                                <Switch
+                                    id="review-include-bf"
+                                    checked={includePreviousBalance}
+                                    onCheckedChange={setIncludePreviousBalance}
+                                />
                             </div>
-                            <div className="flex justify-between font-bold text-destructive border-t border-orange-500/20 pt-1">
-                                <span>Total Balance After Sale</span>
-                                <span className="font-mono">{currencySymbol}{activeAccountSummary.totalAccountBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                                {paymentMethod === 'Invoice'
+                                    ? (includePreviousBalance
+                                        ? 'Previous unpaid balance is included on the invoice preview.'
+                                        : 'Excluded — only this sale will appear on the invoice.')
+                                    : (includePreviousBalance
+                                        ? 'Cash thermal receipt stays clean; View/Print Invoice after sale will show this old balance.'
+                                        : 'Excluded from invoice statements for this sale.')}
+                            </p>
                         </div>
                     )}
 

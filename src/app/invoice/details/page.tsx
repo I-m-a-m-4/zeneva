@@ -275,7 +275,7 @@ function InvoiceContent() {
                 className="invoice-preview-scroll w-full max-w-2xl max-h-[calc(100vh-280px)] overflow-y-auto print:max-h-none print:overflow-visible"
             >
                 <div ref={receiptContentRef} className="rounded-lg bg-card overflow-hidden print:rounded-none print:overflow-visible">
-                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} previousBalance={accountSummary.previousBalance} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} previousBalance={invoice.includePreviousBalance === false ? 0 : accountSummary.previousBalance} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
                 </div>
             </div>
 

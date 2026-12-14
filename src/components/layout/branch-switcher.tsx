@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useRouter } from 'next/navigation';
 import { FeatureGateUpgradeCard } from '@/components/shared/feature-gate';
 import { canManageBranches, hasMultiBranchAccess } from '@/lib/branches';
-import { getCountryFromIP } from '@/lib/utils';
+import { usePricingCurrency } from '@/hooks/use-pricing-currency';
 
 interface BranchSwitcherProps {
   variant?: 'sidebar' | 'header' | 'sheet';
@@ -26,20 +26,10 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
   const { state } = useSidebar();
   const router = useRouter();
   const [showProModal, setShowProModal] = React.useState(false);
-  const [currency, setCurrency] = React.useState<'USD' | 'NGN'>('USD');
+  const { currency } = usePricingCurrency(
+    (business as any)?.country || (business as any)?.settings?.country || currentUserProfile?.country
+  );
   const isCollapsed = variant === 'sidebar' && state === 'collapsed';
-
-  React.useEffect(() => {
-    if (showProModal) {
-      getCountryFromIP().then((country) => {
-        if (country === 'Nigeria') {
-          setCurrency('NGN');
-        } else {
-          setCurrency('USD');
-        }
-      });
-    }
-  }, [showProModal]);
 
   const canSwitch = canManageBranches(currentUserProfile, business) && canSwitchBranches;
   const hasBranchAccess = hasMultiBranchAccess(business);

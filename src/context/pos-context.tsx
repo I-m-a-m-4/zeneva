@@ -95,6 +95,12 @@ import { isSubscriptionActive as resolveSubscriptionActive, isCoreFeatureBlocked
 import { trackFeature } from '@/lib/product-telemetry';
 import { useBranch } from './branch-context';
 import { recordBelongsToBranch } from '@/lib/branches';
+import {
+  computeCartSubtotal,
+  safeNonNegativeNumber,
+  sanitizeCartItems,
+  sanitizeHeldSales,
+} from '@/lib/pos-sanitization';
 
 /*
  * ── Whose data is in the local cache? ──────────────────────────────────────
@@ -271,6 +277,8 @@ interface POSContextType {
   setIsPartialPayment: (enabled: boolean) => void;
   partialPaymentAmount: number;
   setPartialPaymentAmount: (amount: number) => void;
+  includePreviousBalance: boolean;
+  setIncludePreviousBalance: (include: boolean) => void;
   addToCart: (product: Product, unitName?: string, multiplier?: number, priceOverride?: number, selectedSerialNumber?: string) => void;
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
@@ -386,6 +394,8 @@ export type POSCatalogContextType = Omit<
   | 'setIsPartialPayment'
   | 'partialPaymentAmount'
   | 'setPartialPaymentAmount'
+  | 'includePreviousBalance'
+  | 'setIncludePreviousBalance'
   | 'addToCart'
   | 'removeFromCart'
   | 'updateQuantity'
@@ -944,24 +954,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [verifyConnectivity]);
 
   // --- POS Local States ---
-  const [cart, setCart] = useState<CartItem[]>(() => secureStorage.getItem<CartItem[]>(POS_CART_KEY) || []);
+  const [cart, setCart] = useState<CartItem[]>(() => sanitizeCartItems(secureStorage.getItem<CartItem[]>(POS_CART_KEY)));
   const [pricingTier, setPricingTierState] = useState<PricingTier>(() => {
     const saved = secureStorage.getItem<PricingTier>(POS_PRICING_TIER_KEY);
     return saved === 'wholesale' ? 'wholesale' : 'retail';
   });
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(() => secureStorage.getItem<Customer>(POS_CUSTOMER_KEY));
-  const [taxRate, setTaxRate] = useState<number>(() => secureStorage.getItem<number>(POS_TAX_RATE_KEY) || 0);
-  const [discount, setDiscount] = useState<number>(() => secureStorage.getItem<number>(POS_DISCOUNT_KEY) || 0);
+  const [taxRate, setTaxRateState] = useState<number>(() => safeNonNegativeNumber(secureStorage.getItem<number>(POS_TAX_RATE_KEY), 0));
+  const [discount, setDiscountState] = useState<number>(() => safeNonNegativeNumber(secureStorage.getItem<number>(POS_DISCOUNT_KEY), 0));
+  const setTaxRate = useCallback((next: number) => setTaxRateState(safeNonNegativeNumber(next, 0)), []);
+  const setDiscount = useCallback((next: number) => setDiscountState(safeNonNegativeNumber(next, 0)), []);
   const [paymentMethod, setPaymentMethod] = useState<string>(() => secureStorage.getItem<string>(POS_PAYMENT_METHOD_KEY) || 'Cash');
   const [splitPayments, setSplitPayments] = useState<{ method: string; amount: number }[]>([]);
   const [amountReceived, setAmountReceived] = useState<number>(0);
   const [isPartialPayment, setIsPartialPayment] = useState<boolean>(false);
   const [partialPaymentAmount, setPartialPaymentAmount] = useState<number>(0);
+  const [includePreviousBalance, setIncludePreviousBalance] = useState<boolean>(true);
   const [autoPrint, setAutoPrint] = useState<boolean>(() => {
     const s = secureStorage.getItem<boolean>(POS_AUTO_PRINT_KEY);
     return s === null ? true : s;
   });
-  const [heldSales, setHeldSales] = useState<HeldSale[]>(() => secureStorage.getItem<HeldSale[]>(POS_HELD_SALES_KEY) || []);
+  const [heldSales, setHeldSales] = useState<HeldSale[]>(() => sanitizeHeldSales(secureStorage.getItem<HeldSale[]>(POS_HELD_SALES_KEY)));
   const [lastUserId, setLastUserId] = useState<string | null>(null);
   const [isSubscriptionActiveFromRust, setIsSubscriptionActiveFromRust] = useState(true);
 
@@ -4527,6 +4540,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const resetPOS = useCallback(async () => {
     setCart([]); setSelectedCustomer(null); setDiscount(0); setTaxRate(0); setPaymentMethod('Cash'); setSplitPayments([]);
     setAmountReceived(0); setIsPartialPayment(false); setPartialPaymentAmount(0);
+    setIncludePreviousBalance(true);
     setPricingTierState('retail');
     secureStorage.removeItem(POS_CART_KEY); 
     secureStorage.removeItem(POS_CUSTOMER_KEY);
@@ -5025,6 +5039,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const selectCustomer = useCallback((customer: Customer | null) => {
     setSelectedCustomer(customer);
+    setIncludePreviousBalance(true);
     if (customer && isWholesaleCustomer(customer) && canUseWholesalePricing && pricingTier !== 'wholesale') {
       setPricingTierState('wholesale');
       secureStorage.setItem(POS_PRICING_TIER_KEY, 'wholesale');
@@ -5084,6 +5099,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const removeFromCart = useCallback((cartItemId: string) => setCart(prev => prev.filter(item => getCartItemId(item) !== cartItemId)), []);
 
   const updateQuantity = useCallback((cartItemId: string, quantity: number) => {
+    // Reject non-finite values before the `<= 0` check: `NaN <= 0` is `false`
+    // in JS, which would otherwise store `quantity: NaN`, poison `total` to
+    // `NaN`, and serialize as `"total": null` when parked.
+    if (!Number.isFinite(quantity)) return;
     if (quantity <= 0) { removeFromCart(cartItemId); return; }
     
     // Stock Check for Backorder Notification (including other units of the same product in cart)
@@ -5113,15 +5132,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [removeFromCart, cart, toast, business?.settings?.allowBackorders]);
 
   const updateCartItemPrice = useCallback((cartItemId: string, newPrice?: number, newCostPrice?: number, overrideNote?: string) => {
+    const validPrice = newPrice !== undefined && Number.isFinite(newPrice) && newPrice >= 0 ? newPrice : undefined;
+    const validCost = newCostPrice !== undefined && Number.isFinite(newCostPrice) && newCostPrice >= 0 ? newCostPrice : undefined;
     setCart(prev => prev.map(item => {
       if (getCartItemId(item) === cartItemId) {
         const refOriginalPrice = item.originalPrice ?? item.product.price;
-        const priceChanged = newPrice !== undefined && Math.abs(newPrice - refOriginalPrice) > 0.001;
+        const priceChanged = validPrice !== undefined && Math.abs(validPrice - refOriginalPrice) > 0.001;
         return {
           ...item,
-          isPriceOverride: newPrice !== undefined ? priceChanged : item.isPriceOverride,
-          product: newPrice !== undefined ? { ...item.product, price: newPrice } : item.product,
-          costPriceOverride: newCostPrice,
+          isPriceOverride: validPrice !== undefined ? priceChanged : item.isPriceOverride,
+          product: validPrice !== undefined ? { ...item.product, price: validPrice } : item.product,
+          costPriceOverride: validCost,
           priceOverrideNote: overrideNote,
         };
       }
@@ -5871,9 +5892,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [businessId, firestore, user]);
 
 
-  const subtotal = useMemo(() => cart.reduce((acc, item) => acc + item.product.price * item.quantity, 0), [cart]);
-  const tax = useMemo(() => subtotal * (taxRate / 100), [subtotal, taxRate]);
-  const total = useMemo(() => subtotal + tax - discount, [subtotal, tax, discount]);
+  const subtotal = useMemo(() => computeCartSubtotal(cart), [cart]);
+  const tax = useMemo(() => {
+    const rate = safeNonNegativeNumber(taxRate, 0);
+    const computed = subtotal * (rate / 100);
+    return Number.isFinite(computed) ? computed : 0;
+  }, [subtotal, taxRate]);
+  const total = useMemo(() => {
+    const disc = safeNonNegativeNumber(discount, 0);
+    const computed = subtotal + tax - disc;
+    return Number.isFinite(computed) ? computed : 0;
+  }, [subtotal, tax, discount]);
 
   // branch-context listens for this and otherwise only catches up via a 1.5s poll,
   // which shows stale branch data for a beat after entering or leaving impersonation.
@@ -5912,12 +5941,15 @@ export function POSProvider({ children }: { children: ReactNode }) {
     // added later is counted without anyone remembering to instrument it.
     trackFeature('pos_hold_sale');
 
+    const safeItems = sanitizeCartItems(cart);
+    const safeTotal = Number.isFinite(total) ? total : computeCartSubtotal(safeItems);
+
     const newHeldSale: HeldSale = {
       id: uuidv4(),
-      items: [...cart],
+      items: safeItems,
       customer: selectedCustomer,
       timestamp: Date.now(),
-      total: total,
+      total: safeTotal,
       notes,
       pricingTier,
     };
@@ -5943,7 +5975,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     const resumedTier: PricingTier = saleToResume.pricingTier === 'wholesale' && canUseWholesalePricing ? 'wholesale' : 'retail';
     setPricingTierState(resumedTier);
     secureStorage.setItem(POS_PRICING_TIER_KEY, resumedTier);
-    setCart(saleToResume.items);
+    setCart(sanitizeCartItems(saleToResume.items));
     setSelectedCustomer(saleToResume.customer || null);
     
     // Remove from held sales
@@ -6525,6 +6557,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     pricingTier, setPricingTier,
     isPartialPayment, setIsPartialPayment,
     partialPaymentAmount, setPartialPaymentAmount,
+    includePreviousBalance, setIncludePreviousBalance,
     addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart,
     selectedCustomer: isMounted ? selectedCustomer : null, selectCustomer,
     subtotal: isMounted ? subtotal : 0,
@@ -6539,7 +6572,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     resetPOS,
     heldSales: isMounted ? heldSales : [],
     holdCurrentSale, resumeHeldSale, deleteHeldSale,
-  }), [catalogValue, isMounted, cart, pricingTier, setPricingTier, isPartialPayment, partialPaymentAmount, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart, selectedCustomer, selectCustomer, subtotal, tax, taxRate, discount, total, paymentMethod, splitPayments, amountReceived, autoPrint, resetPOS, heldSales, holdCurrentSale, resumeHeldSale, deleteHeldSale]);
+  }), [catalogValue, isMounted, cart, pricingTier, setPricingTier, isPartialPayment, partialPaymentAmount, includePreviousBalance, addToCart, removeFromCart, updateQuantity, updateCartItemPrice, clearCart, selectedCustomer, selectCustomer, subtotal, tax, taxRate, discount, total, paymentMethod, splitPayments, amountReceived, autoPrint, resetPOS, heldSales, holdCurrentSale, resumeHeldSale, deleteHeldSale]);
 
   return (
     <POSCatalogContext.Provider value={catalogValue}>

@@ -21,6 +21,7 @@ type AuditAction =
     | 'customer.create' | 'customer.update' | 'customer.delete' | 'customer.merge'
     | 'user.invite' | 'user.update_status' | 'user.impersonate' | 'user.stop_impersonate'
     | 'settings.update'
+    | 'purchase.create' | 'purchase.edit' | 'purchase.delete'
     | 'billing.grant_lifetime' | 'billing.extend_trial' | 'billing.assign_plan';
 
 /**
