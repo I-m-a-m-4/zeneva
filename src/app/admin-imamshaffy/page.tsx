@@ -18,6 +18,7 @@ import UserActivityDotPlot from '@/components/admin/charts/UserActivityDotPlot';
 import ReferralAnalyticsTab from '@/components/admin/referrals/ReferralAnalyticsTab';
 import PlatformProofCards from '@/components/admin/platform-proof-cards';
 import { AdminCatalogTab } from './components/admin-catalog-tab';
+import { isActiveRegisteredBusiness, isRegisteredUserAccount } from '@/lib/admin-metrics';
 import {
     Card,
     CardContent,
@@ -3574,7 +3575,7 @@ function AdminDashboardContent({
     }, [users, businesses, effectiveActivityByUserId, searchQuery, filterPlan, filterPlatform, sortBy]);
 
     const platformAnalytics = useMemo(() => {
-        const activeBusinesses = businesses?.filter(b => b.status !== 'deleted') || [];
+        const activeBusinesses = businesses?.filter(isActiveRegisteredBusiness) || [];
         const productsByBusiness = (products || []).reduce((acc, p) => {
             if (!acc[p.businessId]) acc[p.businessId] = [];
             acc[p.businessId].push(p);
@@ -3827,9 +3828,9 @@ function AdminDashboardContent({
         }
     }, [businesses, products, convertedReceipts, users, purchases]);
     const analyticsData = useMemo(() => {
-        const activeBusinesses = businesses?.filter(b => b.status !== 'deleted') || [];
+        const activeBusinesses = businesses?.filter(isActiveRegisteredBusiness) || [];
         const allUsers = users || [];
-        const registeredUsers = allUsers.filter(u => Boolean(u.email || u.name || u.phone));
+        const registeredUsers = allUsers.filter(isRegisteredUserAccount);
         const activeUsers = allUsers.filter(u => u.status === 'active' || u.status === 'minimized' || u.status === undefined || !u.status);
         const inactiveUsers = allUsers.filter(u => u.status === 'inactive');
 
@@ -4405,7 +4406,7 @@ function AdminDashboardContent({
 
     const handleOpenDetailModal = (type: 'active' | 'activated' | 'atRisk' | 'paying' | 'totalBusinesses' | 'inventoryActive' | 'generatingSales' | 'totalUsers' | 'onlineUsers') => {
         let modalData = { open: true, title: '', description: '', businesses: [] as BusinessInstance[] };
-        const activeBusinesses = businesses?.filter(b => b.status !== 'deleted') || [];
+        const activeBusinesses = businesses?.filter(isActiveRegisteredBusiness) || [];
 
         switch (type) {
             case 'onlineUsers':
@@ -4437,7 +4438,7 @@ function AdminDashboardContent({
                     open: true,
                     title: 'Total Registered Users',
                     description: 'Complete register of all registered user accounts active across all businesses.',
-                    users: (users || []).filter(u => Boolean(u.email || u.name || u.phone))
+                    users: (users || []).filter(isRegisteredUserAccount)
                 });
                 return;
             case 'activated':

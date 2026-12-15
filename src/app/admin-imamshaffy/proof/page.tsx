@@ -23,6 +23,7 @@ import {
     Eye,
 } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { isActiveRegisteredBusiness, isRegisteredUserAccount } from '@/lib/admin-metrics';
 import type { BusinessInstance, Product, Receipt, UserProfile } from '@/types';
 import { AppConfig } from '@/lib/config';
 import { cn } from '@/lib/utils';
@@ -305,11 +306,11 @@ export default function AdminProofStudioPage() {
 
     // Live verified metrics computed strictly from Firestore
     const metrics: LiveProofMetrics = useMemo(() => {
-        const activeBusinesses = (businesses || []).filter((b) => b.status !== 'deleted');
+        const activeBusinesses = (businesses || []).filter(isActiveRegisteredBusiness);
         const bizById = new Map<string, BusinessInstance>();
         for (const b of activeBusinesses) bizById.set(b.id, b);
 
-        const registeredUsers = (users || []).filter((u) => Boolean(u.email || u.name || u.phone));
+        const registeredUsers = (users || []).filter(isRegisteredUserAccount);
 
         const countrySet = new Set<string>();
         const industrySet = new Set<string>();

@@ -8,6 +8,10 @@ import {
   isNigeriaCountry,
   normalizeCountryCode,
 } from '../../../src/lib/geo-pricing';
+import {
+  isActiveRegisteredBusiness,
+  isRegisteredUserAccount,
+} from '../../../src/lib/admin-metrics';
 import type { LabContext } from '../sqlite-harness';
 
 function walkFiles(dir: string, out: string[] = []): string[] {
@@ -301,5 +305,35 @@ export async function run(_context: LabContext) {
     middlewareSrc.includes('zeneva_geo_country') && middlewareSrc.includes('x-vercel-ip-country'),
     'middleware.ts must stamp zeneva_geo_country edge cookie for zero-flicker regional pricing',
   );
+
+  // ── 8. /api/admin/seo Auth Gate, No Ghost Doc Creation & Admin Metric Filters ──
+  // `/api/admin/seo` must enforce super-admin auth on GET/POST and must NEVER call
+  // `.set({ ... }, { merge: true })` on `users` or `businessInstances` (which let
+  // unauthenticated probes mint phantom user & business documents).
+  const seoRouteSrc = readFileSync(join(projectRoot, 'src/app/api/admin/seo/route.ts'), 'utf8');
+  assert.ok(
+    seoRouteSrc.includes('requireSuperAdmin') &&
+      seoRouteSrc.includes('authorizeSeoAdmin(req)') &&
+      /export async function GET\(req: NextRequest\)[\s\S]{0,160}authorizeSeoAdmin\(req\)/.test(seoRouteSrc) &&
+      /export async function POST\(req: NextRequest\)[\s\S]{0,160}authorizeSeoAdmin\(req\)/.test(seoRouteSrc),
+    '/api/admin/seo GET and POST must enforce authorizeSeoAdmin / requireSuperAdmin',
+  );
+  assert.equal(
+    /collection\(['"](users|businessInstances)['"]\)\.doc\([^)]+\)\.set\(/.test(seoRouteSrc),
+    false,
+    '/api/admin/seo must NEVER use .set(..., { merge: true }) on users or businessInstances (use exists check + .update() to block ghost document creation)',
+  );
+
+  // Pure admin metric predicates must reject bare phantom stubs while keeping real accounts/businesses
+  assert.equal(isRegisteredUserAccount({ id: 'NOPE_1', phone: '+10000000001' }), false);
+  assert.equal(isRegisteredUserAccount({ id: 'empty_1', status: 'active' }), false);
+  assert.equal(isRegisteredUserAccount({ id: 'real_1', email: 'owner@shop.ng' }), true);
+  assert.equal(isRegisteredUserAccount({ id: 'real_2', name: 'Grace Store' }), true);
+  assert.equal(isRegisteredUserAccount({ id: 'real_3', phone: '+2348012345678', businessId: 'biz_1', role: 'staff' }), true);
+
+  assert.equal(isActiveRegisteredBusiness({ id: 'NOPE_BI' }), false);
+  assert.equal(isActiveRegisteredBusiness({ id: 'del_1', name: 'Old', status: 'deleted' }), false);
+  assert.equal(isActiveRegisteredBusiness({ id: 'real_unnamed', ownerId: 'u_1', status: 'active', plan: 'starter' }), true);
+  assert.equal(isActiveRegisteredBusiness({ id: 'real_named', name: 'Innolight Global Ltd', status: 'active' }), true);
 }
 

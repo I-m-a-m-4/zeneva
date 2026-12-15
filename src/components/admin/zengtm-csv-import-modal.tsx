@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { adminAuthFetch } from '@/lib/admin-auth-fetch';
 import {
   Upload,
   FileSpreadsheet,
@@ -217,7 +218,7 @@ export function ZenGtmCsvImportModal({
     setImporting(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

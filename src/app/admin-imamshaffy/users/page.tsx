@@ -90,6 +90,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { downloadCsv } from '@/lib/csv';
+import { isRegisteredUserAccount } from '@/lib/admin-metrics';
 import { UserPresence, formatDuration, toDate, buildEffectiveUserActivityMap } from '@/components/admin/user-detail/user-primitives';
 import {
   businessIndex,
@@ -318,8 +319,8 @@ export default function UsersPage() {
 
   const summary = React.useMemo(() => {
     const all = users ?? [];
-    const registered = all.filter(u => Boolean(u.email || u.name || u.phone));
-    const incomplete = all.filter(u => !u.email && !u.name && !u.phone);
+    const registered = all.filter(isRegisteredUserAccount);
+    const incomplete = all.filter(u => !isRegisteredUserAccount(u));
     const counts = segmentCounts(registered);
     const curVersion = (AppConfig.version || '').replace(/^v/i, '').trim();
     const upgraded = all.filter(u => {
@@ -382,7 +383,7 @@ export default function UsersPage() {
     const term = search.trim().toLowerCase();
 
     const filtered = (users ?? []).filter(u => {
-      const isRegistered = Boolean(u.email || u.name || u.phone);
+      const isRegistered = isRegisteredUserAccount(u);
       if (accountTypeFilter === 'registered' && !isRegistered) return false;
       if (accountTypeFilter === 'incomplete' && isRegistered) return false;
 

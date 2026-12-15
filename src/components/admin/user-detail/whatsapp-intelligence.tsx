@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { adminAuthFetch } from '@/lib/admin-auth-fetch';
 import { AppConfig } from '@/lib/config';
 import type { BusinessInstance, UserProfile } from '@/types';
 import { formatDuration, toDate, UserPresence } from './user-primitives';
@@ -256,7 +257,7 @@ export function CustomerIntelligenceTab({
 
     setLookingUpId(user.id);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -298,7 +299,7 @@ export function CustomerIntelligenceTab({
     if (!editingUser || !inputPhone.trim()) return;
     setIsSavingPhone(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

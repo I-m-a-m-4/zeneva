@@ -18,6 +18,7 @@
 import * as React from 'react';
 import { Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { adminAuthFetch } from '@/lib/admin-auth-fetch';
 import { doc, runTransaction } from 'firebase/firestore';
 import { format, formatDistanceToNow } from 'date-fns';
 import {
@@ -212,7 +213,7 @@ function UserDetailContent() {
 
         setIsLookingUpPhone(true);
         try {
-            const res = await fetch('/api/admin/seo', {
+            const res = await adminAuthFetch('/api/admin/seo', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -249,7 +250,7 @@ function UserDetailContent() {
         if (!user || !phoneInput.trim()) return;
         setIsSavingPhone(true);
         try {
-            const res = await fetch('/api/admin/seo', {
+            const res = await adminAuthFetch('/api/admin/seo', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

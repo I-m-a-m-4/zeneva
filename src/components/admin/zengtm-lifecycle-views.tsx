@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { adminAuthFetch } from '@/lib/admin-auth-fetch';
 import {
   RefreshCw,
   Mail,
@@ -270,7 +271,7 @@ export function ZenGtmLifecycleViews({
     setRescueModalOpen(true);
     setRescueLoading(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -304,7 +305,7 @@ export function ZenGtmLifecycleViews({
     if (!rescueMerchant) return;
     setDispatchingRescueEmail(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -343,7 +344,7 @@ export function ZenGtmLifecycleViews({
   const runAutopilotRescueNow = async (dryRun = false) => {
     setAutopilotRunning(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -387,7 +388,7 @@ export function ZenGtmLifecycleViews({
     }
     setDispatchingAdbId(merchant.businessId);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -423,7 +424,7 @@ export function ZenGtmLifecycleViews({
 
   const markManualWaSent = async (businessId: string) => {
     try {
-      await fetch('/api/admin/seo', {
+      await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -450,7 +451,7 @@ export function ZenGtmLifecycleViews({
       const domainGuess =
         row.domain ||
         (row.email && !/gmail|yahoo|outlook|hotmail|icloud/i.test(row.email) ? row.email.split('@')[1] : undefined);
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -495,7 +496,7 @@ export function ZenGtmLifecycleViews({
     }
     setSendingId(rowKey);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'send_lifecycle_action_email', ...payload }),

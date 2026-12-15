@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireSuperAdmin, corsHeaders } from '../_guard';
 import { google } from 'googleapis';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -2410,7 +2411,45 @@ async function fetchCompetitorsFromDb(): Promise<any[]> {
   return DEFAULT_COMPETITORS;
 }
 
-export async function GET() {
+export async function OPTIONS() {
+  return NextResponse.json({}, { headers: corsHeaders });
+}
+
+function isSafeDocId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && !value.includes('/');
+}
+
+/**
+ * Super-admin gate for `/api/admin/seo`.
+ * - Production: strictly requires a verified Super-Admin Firebase ID token (`requireSuperAdmin`)
+ *   or matching `CRON_SECRET` Bearer token.
+ * - Local dev (`NODE_ENV !== 'production'`): also permits loopback daemon calls (`127.0.0.1` / `localhost`)
+ *   when no `x-forwarded-for` proxy header is present so `scripts/zengtm-daemon.mjs` keeps running locally.
+ */
+async function authorizeSeoAdmin(req: NextRequest): Promise<NextResponse | null> {
+  const authHeader = req.headers.get('authorization') || req.headers.get('Authorization') || '';
+  const bearer = /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1]?.trim();
+
+  if (bearer && process.env.CRON_SECRET && bearer === process.env.CRON_SECRET) {
+    return null;
+  }
+
+  if (process.env.NODE_ENV !== 'production' && !req.headers.get('x-forwarded-for')) {
+    const host = (req.headers.get('host') || '').toLowerCase();
+    if (host.startsWith('127.0.0.1:') || host.startsWith('localhost:') || host === '127.0.0.1' || host === 'localhost') {
+      return null;
+    }
+  }
+
+  const auth = await requireSuperAdmin(req);
+  if (!auth.ok) return auth.res;
+  return null;
+}
+
+export async function GET(req: NextRequest) {
+  const denied = await authorizeSeoAdmin(req);
+  if (denied) return denied;
+
   const keyPath = findGscKey();
   let gscConnected = false;
   let queries: any[] = [];
@@ -2596,6 +2635,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await authorizeSeoAdmin(req);
+  if (denied) return denied;
+
   try {
     const body = await req.json();
     const { action, domain, query } = body;
@@ -4143,6 +4185,8 @@ Return ONLY valid JSON matching this exact structure:
         const results: Array<{ campaignId: string; discovered: number; verified: number; confirmedDeliverable: number }> = [];
         const baseOrigin = req.nextUrl.origin;
 
+        const forwardedAuth = req.headers.get('authorization') || req.headers.get('Authorization');
+
         // Run in 2 fast parallel waves of 3 campaigns so we don't overload local sockets
         for (let i = 0; i < campIds.length; i += 3) {
           const wave = campIds.slice(i, i + 3);
@@ -4151,7 +4195,10 @@ Return ONLY valid JSON matching this exact structure:
               try {
                 const r = await fetch(`${baseOrigin}/api/admin/seo`, {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(forwardedAuth ? { Authorization: forwardedAuth } : {}),
+                  },
                   body: JSON.stringify({
                     action: 'run_zengtm_auto_worker',
                     campaignId: cId,
@@ -6915,23 +6962,33 @@ Return ONLY valid JSON matching this exact structure:
         }
       }
 
-      // Auto-save to Firestore if found and autoSave is true
+      // Auto-save to Firestore ONLY on existing documents — never `.set({ merge: true })`
+      // on arbitrary IDs, which would mint phantom ghost users/businesses!
+      let saved = false;
       if (foundPhone && autoSave && adminFirestore) {
         try {
-          if (userId) {
-            await adminFirestore.collection('users').doc(userId).set({
-              phone: foundPhone,
-              phoneSource: 'Neural Web Search',
-              phoneDiscoveredAt: new Date().toISOString(),
-            }, { merge: true });
-          }
-          if (businessId) {
-            await adminFirestore.collection('businessInstances').doc(businessId).set({
-              phone: foundPhone,
-              settings: {
+          if (isSafeDocId(userId)) {
+            const userRef = adminFirestore.collection('users').doc(userId.trim());
+            const userSnap = await userRef.get();
+            if (userSnap.exists) {
+              await userRef.update({
                 phone: foundPhone,
-              },
-            }, { merge: true });
+                phoneSource: 'Neural Web Search',
+                phoneDiscoveredAt: new Date().toISOString(),
+              });
+              saved = true;
+            }
+          }
+          if (isSafeDocId(businessId)) {
+            const bizRef = adminFirestore.collection('businessInstances').doc(businessId.trim());
+            const bizSnap = await bizRef.get();
+            if (bizSnap.exists) {
+              await bizRef.update({
+                phone: foundPhone,
+                'settings.phone': foundPhone,
+              });
+              saved = true;
+            }
           }
         } catch (saveErr) {
           console.warn('[Phone Lookup AutoSave Error]', saveErr);
@@ -6944,38 +7001,55 @@ Return ONLY valid JSON matching this exact structure:
         phone: foundPhone,
         source: sourceUrl,
         snippet,
-        saved: !!(foundPhone && autoSave && (userId || businessId)),
+        saved,
       });
     }
 
     // 16. UPDATE USER & BUSINESS PHONE
     if (action === 'update_user_phone') {
       const { userId, businessId, phone } = body;
-      if (!phone) {
+      const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+      if (!cleanPhone) {
         return NextResponse.json({ error: 'phone is required' }, { status: 400 });
       }
+      if (!isSafeDocId(userId) && !isSafeDocId(businessId)) {
+        return NextResponse.json({ error: 'A valid userId or businessId is required' }, { status: 400 });
+      }
 
+      let updatedAny = false;
       if (adminFirestore) {
-        if (userId) {
-          await adminFirestore.collection('users').doc(userId).set({
-            phone: phone.trim(),
-            phoneSource: 'Manual Admin Entry',
-            phoneDiscoveredAt: new Date().toISOString(),
-          }, { merge: true });
+        if (isSafeDocId(userId)) {
+          const userRef = adminFirestore.collection('users').doc(userId.trim());
+          const userSnap = await userRef.get();
+          if (userSnap.exists) {
+            await userRef.update({
+              phone: cleanPhone,
+              phoneSource: 'Manual Admin Entry',
+              phoneDiscoveredAt: new Date().toISOString(),
+            });
+            updatedAny = true;
+          }
         }
-        if (businessId) {
-          await adminFirestore.collection('businessInstances').doc(businessId).set({
-            phone: phone.trim(),
-            settings: {
-              phone: phone.trim(),
-            },
-          }, { merge: true });
+        if (isSafeDocId(businessId)) {
+          const bizRef = adminFirestore.collection('businessInstances').doc(businessId.trim());
+          const bizSnap = await bizRef.get();
+          if (bizSnap.exists) {
+            await bizRef.update({
+              phone: cleanPhone,
+              'settings.phone': cleanPhone,
+            });
+            updatedAny = true;
+          }
         }
+      }
+
+      if (!updatedAny) {
+        return NextResponse.json({ error: 'Target user or business not found' }, { status: 404 });
       }
 
       return NextResponse.json({
         success: true,
-        phone: phone.trim(),
+        phone: cleanPhone,
       });
     }
 

@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { adminAuthFetch } from '@/lib/admin-auth-fetch';
 import { AiVisibilityPlaybook } from './ai-visibility-playbook';
 
 interface QueryItem {
@@ -264,7 +265,7 @@ export default function SeoStudioPage() {
 
   const fetchApiTelemetry = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_api_usage_telemetry' }),
@@ -352,7 +353,7 @@ export default function SeoStudioPage() {
 
   const fetchData = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/seo');
+      const res = await adminAuthFetch('/api/admin/seo');
       const data = await res.json();
       if (data.success) {
         if (data.semrush) setSemrush(data.semrush);
@@ -379,7 +380,7 @@ export default function SeoStudioPage() {
 
   const fetchCampaignStats = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_all_campaigns_stats' }),
@@ -399,7 +400,7 @@ export default function SeoStudioPage() {
     setZengtmSubView('leads');
     setLoadingLeads(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_campaign_leads', campaignId: camp.id }),
@@ -426,7 +427,7 @@ export default function SeoStudioPage() {
     setInfiniteStatusText(`ZenGTM Autonomous Engine researching "${campTitle}" via Exa + Tavily + DNS MX...`);
 
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -462,7 +463,7 @@ export default function SeoStudioPage() {
     const q = customQuery || googlePlacesQuery;
     setHuntingGooglePlaces(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -516,7 +517,7 @@ export default function SeoStudioPage() {
 
     setAnalyzingCompetitor(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -543,7 +544,7 @@ export default function SeoStudioPage() {
     setDeepDiveLoading(true);
     setDeepDiveData(null);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'exa_competitor_deep_dive', domain }),
@@ -568,7 +569,7 @@ export default function SeoStudioPage() {
 
     setExaQueryLoading(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'exa_neural_query', query: exaCustomQuery.trim() }),
@@ -631,7 +632,7 @@ export default function SeoStudioPage() {
 
   const handleDeleteCompetitor = async (id: string) => {
     try {
-      await fetch('/api/admin/seo', {
+      await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'delete_competitor', id }),
@@ -646,7 +647,7 @@ export default function SeoStudioPage() {
   const handleIndexNowSubmit = async () => {
     setSubmittingIndexNow(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'submit_indexnow' }),
@@ -666,7 +667,7 @@ export default function SeoStudioPage() {
   const handleAutoDiscoverCompetitors = async () => {
     setAutoDiscoveringCompetitors(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'auto_discover_competitors' }),
@@ -690,7 +691,7 @@ export default function SeoStudioPage() {
     setSelectedCampaign(camp);
     setLoadingLeads(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -718,7 +719,7 @@ export default function SeoStudioPage() {
   const handleGenerateCampaigns = async (customPrompt?: string) => {
     setGeneratingCampaigns(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'generate_icp_campaigns', customPrompt }),
@@ -765,7 +766,7 @@ export default function SeoStudioPage() {
 
     setSendingLeadEmailId(lead.id);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -841,7 +842,7 @@ export default function SeoStudioPage() {
       setBatchProgress({ current: i + 1, total: readyLeads.length, leadName: lead.company });
 
       try {
-        const res = await fetch('/api/admin/seo', {
+        const res = await adminAuthFetch('/api/admin/seo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -904,7 +905,7 @@ export default function SeoStudioPage() {
   const handleVerifySingleEmail = async (lead: LeadItem) => {
     setVerifyingEmailId(lead.id);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -949,7 +950,7 @@ export default function SeoStudioPage() {
 
     for (const lead of unverifiedLeads) {
       try {
-        const res = await fetch('/api/admin/seo', {
+        const res = await adminAuthFetch('/api/admin/seo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -991,7 +992,7 @@ export default function SeoStudioPage() {
     setPitchHtml('<p class="text-slate-400 italic">Generating pitch via Groq...</p>');
 
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1036,7 +1037,7 @@ export default function SeoStudioPage() {
 
     setDispatchingPitch(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1104,7 +1105,7 @@ export default function SeoStudioPage() {
     const targetPhone = fcAuditResult?.whatsapp || fcAuditLead?.phone || '';
     setDispatchingMetaWa(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1145,7 +1146,7 @@ export default function SeoStudioPage() {
 
     try {
       // 1. Trigger Firecrawl Deep Inspection
-      const fcRes = await fetch('/api/admin/seo', {
+      const fcRes = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1169,7 +1170,7 @@ export default function SeoStudioPage() {
       setFcAuditResult(auditSummary);
 
       // 2. Craft Safe Anti-Ban WhatsApp Pitch
-      const waRes = await fetch('/api/admin/seo', {
+      const waRes = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1233,7 +1234,7 @@ export default function SeoStudioPage() {
   const fetchBlogAttribution = React.useCallback(async () => {
     setLoadingBlogAttribution(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_blog_attribution' }),
@@ -1266,7 +1267,7 @@ export default function SeoStudioPage() {
         .map((line) => line.trim())
         .filter(Boolean);
 
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { adminAuthFetch } from '@/lib/admin-auth-fetch';
 import {
   CheckCircle2,
   Sparkles,
@@ -752,7 +753,7 @@ export default function ZenGtmDedicatedPage() {
       } catch (_) {}
     }
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_icp_campaigns', forceRefresh }),
@@ -802,7 +803,7 @@ export default function ZenGtmDedicatedPage() {
     }
     setLoadingLeads(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_campaign_leads', campaignId, forceRefresh }),
@@ -834,7 +835,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchOffers = useCallback(async (campaignId: string, forceRefresh = false) => {
     setLoadingOffers(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_campaign_offers', campaignId, forceRefresh }),
@@ -855,12 +856,12 @@ export default function ZenGtmDedicatedPage() {
     setLoadingUsage(true);
     try {
       const [usageRes, poolRes] = await Promise.all([
-        fetch('/api/admin/seo', {
+        adminAuthFetch('/api/admin/seo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'get_campaign_api_usage', campaignId }),
         }),
-        fetch('/api/admin/seo', {
+        adminAuthFetch('/api/admin/seo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'get_sender_pool', forceRefresh }),
@@ -886,7 +887,7 @@ export default function ZenGtmDedicatedPage() {
   // Fetch sent outreach history (lazy-loaded on Emails tab — cached in Upstash Redis)
   const fetchSentOutreachHistory = useCallback(async (forceRefresh = false) => {
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'check_email_history', email: '', forceRefresh }),
@@ -904,7 +905,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchLifecycleSnapshot = useCallback(async (forceRefresh = false) => {
     setLoadingLifecycle(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_gtm_lifecycle_snapshot', forceRefresh }),
@@ -924,7 +925,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchAnalytics = useCallback(async (forceRefresh = false) => {
     setLoadingAnalytics(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_zengtm_analytics', forceRefresh }),
@@ -944,7 +945,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchLookalikeRuns = useCallback(async (forceRefresh = false) => {
     setLoadingLookalikes(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_lookalike_runs', forceRefresh }),
@@ -973,7 +974,7 @@ export default function ZenGtmDedicatedPage() {
       description: 'Profiling buyer DNA via Keenable/Firecrawl/Groq and hunting neural twins via Exa /findSimilar...',
     });
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'find_lookalike_clients', ...params }),
@@ -1003,7 +1004,7 @@ export default function ZenGtmDedicatedPage() {
     seedNiche: string,
   ) => {
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1036,7 +1037,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchSocialMentions = useCallback(async (forceRefresh = false) => {
     setLoadingMentions(true);
     try {
-      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+      const res = await adminAuthFetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_social_mentions', forceRefresh }),
@@ -1067,7 +1068,7 @@ export default function ZenGtmDedicatedPage() {
       description: `Searching ${params.channels.length} channels (X, Reddit, Nairaland, Quora, etc.) via Keenable, Exa & Tavily...`,
     });
     try {
-      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+      const res = await adminAuthFetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'scan_social_mentions', ...params }),
@@ -1100,7 +1101,7 @@ export default function ZenGtmDedicatedPage() {
     linkMode: SocialLinkMode;
   }): Promise<string | null> => {
     try {
-      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+      const res = await adminAuthFetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'draft_social_reply', ...params }),
@@ -1134,7 +1135,7 @@ export default function ZenGtmDedicatedPage() {
     suggestedReply?: string;
   }) => {
     try {
-      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+      const res = await adminAuthFetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'update_social_mention_status', ...params }),
@@ -1158,7 +1159,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchCompetitorIntel = useCallback(async (forceRefresh = false) => {
     setLoadingCompetitors(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_competitor_intel', forceRefresh }),
@@ -1183,7 +1184,7 @@ export default function ZenGtmDedicatedPage() {
       description: 'Mining public complaints, pricing changes & publicly cited customer stores...',
     });
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'scan_competitor_intel', competitorId: cleanId }),
@@ -1213,7 +1214,7 @@ export default function ZenGtmDedicatedPage() {
   ) => {
     setPushingCustomerDomain(customer.domain);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1242,7 +1243,7 @@ export default function ZenGtmDedicatedPage() {
   const handleGenerateLeadBrief = async (lead: LeadItem) => {
     setGeneratingBrief(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1293,7 +1294,7 @@ export default function ZenGtmDedicatedPage() {
       const offerToUse = explicitOffer || offers.find((o) => o.active) || offers[0] || null;
       if (offerToUse) setSelectedOfferForLead(offerToUse);
 
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1372,7 +1373,7 @@ export default function ZenGtmDedicatedPage() {
 
     setSendingSingle(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1428,7 +1429,7 @@ export default function ZenGtmDedicatedPage() {
   const handleVerifySingle = async (lead: LeadItem, autoTriggerCraft = false) => {
     setVerifyingLeadId(lead.id);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1511,7 +1512,7 @@ export default function ZenGtmDedicatedPage() {
       );
 
       try {
-        const res = await fetch('/api/admin/seo', {
+        const res = await adminAuthFetch('/api/admin/seo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1556,7 +1557,7 @@ export default function ZenGtmDedicatedPage() {
   const handleToggleGaussianAutopilot = async () => {
     const nextState = !engineState.autopilotEnabled;
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'toggle_zengtm_autopilot', enabled: nextState }),
@@ -1594,7 +1595,7 @@ export default function ZenGtmDedicatedPage() {
         const waveResults = await Promise.all(
           wave.map(async (cId) => {
             try {
-              const r = await fetch('/api/admin/seo', {
+              const r = await adminAuthFetch('/api/admin/seo', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -1644,7 +1645,7 @@ export default function ZenGtmDedicatedPage() {
       description: 'Discovering fresh leads, verifying on Port 25, and dispatching to verified inboxes with human timing...',
     });
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1678,7 +1679,7 @@ export default function ZenGtmDedicatedPage() {
     const next = !offer.active;
     setOffers((prev) => prev.map((o) => (o.id === offer.id ? { ...o, active: next } : o)));
     try {
-      await fetch('/api/admin/seo', {
+      await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'toggle_campaign_offer', offerId: offer.id, active: next }),
@@ -1698,7 +1699,7 @@ export default function ZenGtmDedicatedPage() {
     }
     setSavingOffer(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1735,7 +1736,7 @@ export default function ZenGtmDedicatedPage() {
     const nextReplied = !record.replied;
     setSentRecords((prev) => prev.map((r) => (r.id === record.id ? { ...r, replied: nextReplied } : r)));
     try {
-      await fetch('/api/admin/seo', {
+      await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'mark_outreach_replied', recordId: record.id, replied: nextReplied }),
@@ -1755,7 +1756,7 @@ export default function ZenGtmDedicatedPage() {
   const handleSyncReplies = async () => {
     setSyncingReplies(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'sync_zengtm_replies' }),
@@ -1784,7 +1785,7 @@ export default function ZenGtmDedicatedPage() {
     }
     setSavingSender(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1821,7 +1822,7 @@ export default function ZenGtmDedicatedPage() {
         s.id === sender.id ? { ...s, active: next, pausedReason: next ? null : 'Paused by operator' } : s,
       ),
     );
-    await fetch('/api/admin/seo', {
+    await adminAuthFetch('/api/admin/seo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'toggle_sender_inbox', senderId: sender.id, active: next }),
@@ -1832,7 +1833,7 @@ export default function ZenGtmDedicatedPage() {
   const handleDeleteSenderInbox = async (sender: SenderInboxItem) => {
     if (sender.isEnvDefault) return;
     setSenderPool((prev) => prev.filter((s) => s.id !== sender.id));
-    await fetch('/api/admin/seo', {
+    await adminAuthFetch('/api/admin/seo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'delete_sender_inbox', senderId: sender.id }),
@@ -1846,7 +1847,7 @@ export default function ZenGtmDedicatedPage() {
       description: 'Looking up LinkedIn Founders/MDs & verifying firstname@domain over M365 HTTPS at $0...',
     });
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'upgrade_m365_founders', campaignId: selectedCampaign.id }),
@@ -1920,7 +1921,7 @@ export default function ZenGtmDedicatedPage() {
   const handleCraftCompellingWaPitch = async (lead: LeadItem, silent = false) => {
     setCraftingWaLeadId(lead.id);
     try {
-      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+      const res = await adminAuthFetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2021,7 +2022,7 @@ export default function ZenGtmDedicatedPage() {
   const fetchAdbPhoneStatus = useCallback(async (showToast = false) => {
     setCheckingAdbPhone(true);
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_adb_phone_status' }),
@@ -2077,7 +2078,7 @@ export default function ZenGtmDedicatedPage() {
 
     setUsbBusyLeadId(lead.id);
     try {
-      const res = await fetch(`${apiBase()}/api/admin/seo`, {
+      const res = await adminAuthFetch(`${apiBase()}/api/admin/seo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2291,7 +2292,7 @@ export default function ZenGtmDedicatedPage() {
     );
     if (!edited || !edited.trim()) return;
     try {
-      const res = await fetch('/api/admin/seo', {
+      const res = await adminAuthFetch('/api/admin/seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2342,7 +2343,7 @@ export default function ZenGtmDedicatedPage() {
 
     const nowIso = new Date().toISOString();
     setLeads((prev) => prev.map((l) => (l.id === lead.id ? { ...l, whatsappSentAt: nowIso } : l)));
-    await fetch('/api/admin/seo', {
+    await adminAuthFetch('/api/admin/seo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -5515,7 +5516,7 @@ export default function ZenGtmDedicatedPage() {
                 setIsDiscovering(true);
                 try {
                   const isGlobal = !discoveryCity.trim() || /^global$/i.test(discoveryCity.trim());
-                  const res = await fetch('/api/admin/seo', {
+                  const res = await adminAuthFetch('/api/admin/seo', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
