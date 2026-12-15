@@ -22,10 +22,12 @@ import { format } from 'date-fns';
 import { 
     ArrowLeft, Bot, Sparkles, BrainCircuit, Lightbulb, Package, Loader2, Trash2, Pencil, 
     Wallet, Scale, Ruler, History, AlertTriangle, CheckCircle2, MoreVertical, Plus, ChevronRight,
-    Receipt, FileText, Clock, ShoppingBag, PlusCircle
+    Receipt as ReceiptIcon, FileText, Clock, ShoppingBag, PlusCircle, RotateCcw
 } from 'lucide-react';
 import EditCustomerDialog from '@/components/customers/edit-customer-dialog';
 import { RecordPaymentDialog } from '@/components/invoices/record-payment-dialog';
+import { CollectCustomerDebtDialog } from '@/components/invoices/collect-customer-debt-dialog';
+import { ProcessRefundDialog } from '@/components/receipts/process-refund-dialog';
 import {
     hasReceiptBalanceDue,
     isReceiptPartiallyPaid,
@@ -33,6 +35,7 @@ import {
     receiptBalanceDue,
     receiptPaymentStatus,
 } from '@/lib/payments';
+import { isReceiptFullyRefunded } from '@/lib/refunds';
 import { getCachedCustomerReceipts, syncCustomersToOffline } from '@/lib/sqlite-sync';
 import {
     AlertDialog,
@@ -126,19 +129,17 @@ function CustomerDetailContent() {
     });
     const [isFetchingReceipts, setIsFetchingReceipts] = React.useState(true);
 
-    // Sync incoming receipts reactive to pos-context hydration
+    // Sync incoming receipts reactive to pos-context hydration (updating existing docs when payments/refunds change!)
     React.useEffect(() => {
         if (allReceipts && customerId) {
-            const matching = allReceipts.filter(r => r.customer?.id === customerId);
+            const matching = allReceipts.filter(r => r.customer?.id === customerId || r.customerId === customerId);
             if (matching.length > 0) {
                 setAllCustomerReceipts(prev => {
-                    const merged = [...prev];
+                    const byId = new Map(prev.map(existing => [existing.id, existing]));
                     matching.forEach(m => {
-                        if (!merged.some(existing => existing.id === m.id)) {
-                            merged.push(m);
-                        }
+                        byId.set(m.id, m);
                     });
-                    return merged.sort((a, b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
+                    return Array.from(byId.values()).sort((a, b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
                 });
             }
         }
@@ -187,13 +188,21 @@ function CustomerDetailContent() {
                 const docs = snap.docs.map(d => ({ ...d.data(), id: d.id } as Receipt));
                 
                 setAllCustomerReceipts(prev => {
-                    const merged = [...prev];
+                    const byId = new Map(prev.map(existing => [existing.id, existing]));
                     docs.forEach(rd => {
-                        if (!merged.find(m => m.id === rd.id)) {
-                            merged.push(rd);
+                        const prevDoc = byId.get(rd.id);
+                        if (!prevDoc) {
+                            byId.set(rd.id, rd);
+                        } else {
+                            // Prefer the version with more recorded payments/refunds so fresh optimistic updates aren't overwritten
+                            const prevCount = (prevDoc.payments?.length || 0) + (prevDoc.refunds?.length || 0);
+                            const nextCount = (rd.payments?.length || 0) + (rd.refunds?.length || 0);
+                            if (nextCount >= prevCount) {
+                                byId.set(rd.id, rd);
+                            }
                         }
                     });
-                    return merged.sort((a,b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
+                    return Array.from(byId.values()).sort((a,b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
                 });
             } catch (err) {
                 console.error("Failed to fetch customer history from Firestore:", err);
@@ -212,6 +221,8 @@ function CustomerDetailContent() {
     const [customerToDelete, setCustomerToDelete] = React.useState<Customer | null>(null);
     const [customerToEdit, setCustomerToEdit] = React.useState<Customer | null>(null);
     const [receiptToPay, setReceiptToPay] = React.useState<Receipt | null>(null);
+    const [receiptToRefund, setReceiptToRefund] = React.useState<Receipt | null>(null);
+    const [isCollectDepositOpen, setIsCollectDepositOpen] = React.useState(false);
     const [isDeleting, setIsDeleting] = React.useState(false);
 
     const unpaidReceipts = React.useMemo(() => {
@@ -564,12 +575,25 @@ function CustomerDetailContent() {
                             </div>
                             <div className="col-span-2 pt-2">
                                 <Separator className="my-2" />
-                                <div className={`p-3 rounded-lg flex items-center justify-between ${totalDebt > 0 ? 'bg-destructive/10 border border-destructive/20 text-destructive' : 'bg-primary/10 border border-primary/20 text-primary'}`}>
-                                    <div className="text-left">
-                                        <p className="text-xs font-semibold uppercase tracking-wider">{t('customers.outstandingDebt')}</p>
-                                        <p className="text-xl font-black">{currencySymbol}{(totalDebt || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                                <div className={`p-3 rounded-lg space-y-2.5 ${totalDebt > 0 ? 'bg-destructive/10 border border-destructive/20 text-destructive' : 'bg-primary/10 border border-primary/20 text-primary'}`}>
+                                    <div className="flex items-center justify-between">
+                                        <div className="text-left">
+                                            <p className="text-xs font-semibold uppercase tracking-wider">{t('customers.outstandingDebt')}</p>
+                                            <p className="text-xl font-black">{currencySymbol}{(totalDebt || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                                        </div>
+                                        <Wallet className="h-6 w-6 opacity-50" />
                                     </div>
-                                    <Wallet className="h-6 w-6 opacity-50" />
+                                    {totalDebt > 0 && !isReadOnlyStore && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() => setIsCollectDepositOpen(true)}
+                                            className="w-full h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                                        >
+                                            <Wallet className="me-1.5 h-3.5 w-3.5" />
+                                            Collect Debt Deposit
+                                        </Button>
+                                    )}
                                 </div>
                                 {displayCustomer.createdAt && (
                                     <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
@@ -826,14 +850,28 @@ function CustomerDetailContent() {
                                                 </div>
                                             </div>
                                             {!isReadOnlyStore && (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    className="h-7 px-2 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
-                                                    onClick={() => setReceiptToPay(receipt)}
-                                                >
-                                                    Pay
-                                                </Button>
+                                                <>
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-7 px-2 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                        onClick={() => setReceiptToPay(receipt)}
+                                                    >
+                                                        Pay
+                                                    </Button>
+                                                    {!isReceiptFullyRefunded(receipt) && (
+                                                        <Button
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-7 px-2 text-xs border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                                                            onClick={() => setReceiptToRefund(receipt)}
+                                                            title="Return items & reduce debt or refund change"
+                                                        >
+                                                            <RotateCcw className="h-3 w-3 sm:mr-1" />
+                                                            <span className="hidden sm:inline">Return</span>
+                                                        </Button>
+                                                    )}
+                                                </>
                                             )}
                                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
                                                 <Link href={detailHref}><ChevronRight className="h-4 w-4" /></Link>
@@ -860,7 +898,7 @@ function CustomerDetailContent() {
                 <Card className="bg-card border-border/60 shadow-sm">
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                         <div>
-                            <CardTitle className="flex items-center gap-2"><Receipt className="text-primary h-5 w-5" /> {t('customers.recentReceipts')}</CardTitle>
+                            <CardTitle className="flex items-center gap-2"><ReceiptIcon className="text-primary h-5 w-5" /> {t('customers.recentReceipts')}</CardTitle>
                             <CardDescription>{t('customers.recentReceiptsDesc')}</CardDescription>
                         </div>
                     </CardHeader>
@@ -1087,6 +1125,27 @@ function CustomerDetailContent() {
                 open={!!receiptToPay}
                 onOpenChange={(open) => !open && setReceiptToPay(null)}
                 via="customers"
+                onSuccess={(updated) => {
+                    setAllCustomerReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+                }}
+            />
+
+            <CollectCustomerDebtDialog
+                customerName={displayCustomer.name}
+                unpaidReceipts={unpaidReceipts}
+                open={isCollectDepositOpen}
+                onOpenChange={setIsCollectDepositOpen}
+                via="customers"
+                onSuccess={(updatedList) => {
+                    const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
+                    setAllCustomerReceipts((prev) => prev.map((r) => updatedMap.get(r.id) || r));
+                }}
+            />
+
+            <ProcessRefundDialog
+                receipt={receiptToRefund}
+                open={!!receiptToRefund}
+                onOpenChange={(open) => !open && setReceiptToRefund(null)}
                 onSuccess={(updated) => {
                     setAllCustomerReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
                 }}

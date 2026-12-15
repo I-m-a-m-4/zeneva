@@ -92,7 +92,7 @@ const compareStructuredData = {
         '@type': 'Offer',
         price: '0',
         priceCurrency: 'NGN',
-        description: 'Free 1-User Plan available with unlimited offline sales.',
+        description: 'Automatic 14-day free Pro trial on signup with full offline POS, up to 5 staff, and up to 3 branches.',
       },
     },
     {
@@ -112,7 +112,7 @@ const compareStructuredData = {
           name: 'How does Zeneva compare to Loyverse?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'While Loyverse offers a basic free POS, it charges separate monthly subscription fees for employee management and advanced inventory, lacks a built-in online storefront, does not offer automated WhatsApp receipts, and has no native Windows desktop app. Zeneva includes unified multi-branch inventory, WhatsApp receipts, and a free forever starter tier.',
+            text: 'While Loyverse offers a basic free POS, it charges separate monthly subscription fees for employee management and advanced inventory, lacks a built-in online storefront, does not offer automated WhatsApp receipts, and has no native Windows desktop app. Zeneva includes unified multi-branch inventory, WhatsApp receipts, and starts every store with a full 14-day Pro trial with no credit card required.',
           },
         },
         {
@@ -141,10 +141,10 @@ const compareStructuredData = {
         },
         {
           '@type': 'Question',
-          name: 'Does Zeneva offer a free plan?',
+          name: 'Does Zeneva offer a free trial?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes. Zeneva offers a Free Forever Starter Plan for 1 user/register with full offline POS, unlimited sales recording, customer management, and essential inventory. No credit card required.',
+            text: 'Yes. Every new store automatically starts with a 14-day free Pro trial including full offline POS, unlimited products, up to 5 staff accounts, up to 3 branches, Smart Bulk Import, and an online storefront. No credit card required.',
           },
         },
       ],

@@ -10,6 +10,7 @@ import type {
   Product,
   Receipt,
   RefundMethod,
+  RefundSettlementMode,
   SaleRefundItem,
   SaleRefundRecord,
 } from '@/types';
@@ -24,6 +25,7 @@ const num = (v: any): number => {
 };
 
 export const REFUND_METHODS: RefundMethod[] = ['Cash', 'Bank Transfer', 'Card', 'Store Credit'];
+export const ALL_REFUND_METHODS: RefundMethod[] = ['Cash', 'Bank Transfer', 'Card', 'Store Credit', 'Debt Credit'];
 
 export const REFUND_REASONS = [
   'Customer returned item',
@@ -51,6 +53,56 @@ export function receiptRefundedAmount(receipt: Partial<Receipt> | null | undefin
   if (explicit > 0) return round2(Math.min(total, explicit));
   if (receipt.status === 'refunded') return round2(total);
   return 0;
+}
+
+/**
+ * Total physical cash / transfer / card / store-credit amount handed back to the customer
+ * across all refunds on this receipt (excludes portions credited purely against unpaid debt).
+ */
+export function receiptCashRefundedAmount(receipt: Partial<Receipt> | null | undefined): number {
+  if (!receipt) return 0;
+  const total = Math.max(0, num(receipt.total));
+  const list = Array.isArray(receipt.refunds) ? receipt.refunds : [];
+  if (list.length > 0) {
+    const sum = list.reduce((acc, entry) => {
+      if (!entry) return acc;
+      if (typeof entry.cashReturned === 'number' && Number.isFinite(entry.cashReturned)) {
+        return acc + Math.max(0, entry.cashReturned);
+      }
+      if (entry.method === 'Debt Credit' || entry.settlementMode === 'deduct_debt') {
+        const debtPart = typeof entry.debtReduced === 'number' && Number.isFinite(entry.debtReduced)
+          ? Math.max(0, entry.debtReduced)
+          : Math.max(0, num(entry.amount));
+        return acc + Math.max(0, num(entry.amount) - debtPart);
+      }
+      return acc + Math.max(0, num(entry.amount));
+    }, 0);
+    return round2(Math.min(total, sum));
+  }
+  const explicit = Math.max(0, num(receipt.refundedAmount));
+  if (explicit > 0) return round2(Math.min(total, explicit));
+  if (receipt.status === 'refunded') return round2(total);
+  return 0;
+}
+
+/**
+ * Total debt balance forgiven/reduced by returned items on this receipt.
+ */
+export function receiptDebtReducedAmount(receipt: Partial<Receipt> | null | undefined): number {
+  if (!receipt) return 0;
+  const list = Array.isArray(receipt.refunds) ? receipt.refunds : [];
+  if (list.length === 0) return 0;
+  const sum = list.reduce((acc, entry) => {
+    if (!entry) return acc;
+    if (typeof entry.debtReduced === 'number' && Number.isFinite(entry.debtReduced)) {
+      return acc + Math.max(0, entry.debtReduced);
+    }
+    if (entry.method === 'Debt Credit') {
+      return acc + Math.max(0, num(entry.amount));
+    }
+    return acc;
+  }, 0);
+  return round2(sum);
 }
 
 /**
@@ -229,9 +281,17 @@ export type RefundPlanResult =
       ok: true;
       refundRecord: SaleRefundRecord;
       isFullRefund: boolean;
-      nextStatus: 'partially_refunded' | 'refunded';
+      nextStatus: 'partially_refunded' | 'refunded' | 'unpaid' | 'partially_paid';
       nextRefundedAmount: number;
       remainingAfter: number;
+      /** Portion of this refund applied directly against unpaid debt balance. */
+      debtReduced: number;
+      /** Portion of this refund returned physically (Cash / Transfer / Card / Store Credit). */
+      cashReturned: number;
+      /** Remaining unpaid customer balance on this invoice/receipt after this return. */
+      nextBalanceDue: number;
+      /** Cumulative gross amount paid on this receipt (unchanged by debt-credit returns). */
+      nextAmountPaid: number;
       restockByProduct: RestockLinePlan[];
       loyaltyPointsDelta: number;
       updatedReceipt: Receipt;
@@ -241,15 +301,37 @@ export type RefundPlanResult =
       reason: string;
     };
 
+function deriveGrossPaidOnReceipt(receipt: Partial<Receipt>): number {
+  const total = Math.max(0, num(receipt.total));
+  const paymentsList = Array.isArray(receipt.payments) ? receipt.payments : [];
+  if (paymentsList.length > 0) {
+    const sum = paymentsList.reduce((acc, entry) => acc + Math.max(0, num(entry?.amount)), 0);
+    if (receipt.status === 'paid' && receipt.balanceDue === 0 && sum < total - 0.01) {
+      return round2(total);
+    }
+    return round2(Math.min(total, sum));
+  }
+  if (typeof receipt.amountPaid === 'number' && Number.isFinite(receipt.amountPaid)) {
+    return round2(Math.max(0, Math.min(total, receipt.amountPaid)));
+  }
+  if (receipt.status === 'unpaid' || receipt.status === 'pending') return 0;
+  if (!receipt.status && receipt.paymentMethod === 'Invoice') return 0;
+  return round2(total);
+}
+
 /**
  * Build a validated, deterministic refund plan for a full or partial sale return.
  *
  * Invariants enforced:
- * 1. Cannot refund an unpaid/pending invoice (no money collected — void/cancel instead).
- * 2. Cannot exceed remaining un-refunded quantity on any line (blocks double refunds).
- * 3. Returning ALL remaining units refunds the exact remaining `receiptNetTotal`
+ * 1. Physical cash/transfer refunds cannot exceed net cash actually collected from the customer
+ *    (blocks fake cash payouts against unpaid credit invoices).
+ * 2. Setting `settlementMode: 'deduct_debt'` (or `method: 'Debt Credit'`) allows returning items
+ *    on unpaid or partially-paid invoices to reduce the customer's `balanceDue` cleanly; if the
+ *    return value exceeds remaining debt on a part-paid bill, only the excess is returned as cash.
+ * 3. Cannot exceed remaining un-refunded quantity on any line (blocks double refunds).
+ * 4. Returning ALL remaining units refunds the exact remaining `receiptNetTotal`
  *    (zero rounding penny drift across discounts and tax).
- * 4. Restock quantities ALWAYS multiply by `normalizeMultiplier(line.multiplier)` and
+ * 5. Restock quantities ALWAYS multiply by `normalizeMultiplier(line.multiplier)` and
  *    respect `restock === true && receipt.stockDeducted !== false` (services are skipped).
  */
 export function buildRefundPlan(params: {
@@ -257,6 +339,12 @@ export function buildRefundPlan(params: {
   /** Line quantities to refund. Pass `undefined` or `'full'` to refund all remaining items. */
   items?: RefundLineRequest[] | 'full';
   method: RefundMethod;
+  /**
+   * When the receipt still has an unpaid balance (`balanceDue > 0`), controls whether
+   * returned items reduce the customer's debt first (`'deduct_debt'`) or hand back
+   * physical cash/transfer change (`'cash_refund'`, capped at net cash collected).
+   */
+  settlementMode?: RefundSettlementMode;
   reason: string;
   restock?: boolean;
   refundId: string;
@@ -271,30 +359,38 @@ export function buildRefundPlan(params: {
     return { ok: false, reason: 'Receipt not found.' };
   }
 
-  if (receipt.status === 'unpaid' || receipt.status === 'pending') {
+  const remainingTotal = receiptNetTotal(receipt);
+  const grossPaid = deriveGrossPaidOnReceipt(receipt);
+  const priorCashRefunded = receiptCashRefundedAmount(receipt);
+  const netCashHeld = round2(Math.max(0, grossPaid - priorCashRefunded));
+  const currentBalanceDue = round2(Math.max(0, remainingTotal - netCashHeld));
+  const effectiveSettlementMode: RefundSettlementMode =
+    params.settlementMode ??
+    (method === 'Debt Credit' ? 'deduct_debt' : 'cash_refund');
+
+  if (
+    (receipt.status === 'unpaid' || receipt.status === 'pending' || (currentBalanceDue > 0.01 && netCashHeld <= 0.01)) &&
+    effectiveSettlementMode !== 'deduct_debt'
+  ) {
     return {
       ok: false,
-      reason: 'This invoice has not been paid yet. Void or cancel it instead of issuing a refund.',
+      reason: 'This invoice has not been paid yet. Choose "Deduct from Customer Debt" to return items and reduce their balance, or void/cancel the invoice.',
     };
   }
 
-  const remainingTotal = receiptNetTotal(receipt);
-  // If this sale was only partially paid, never refund more cash than the customer actually paid.
-  const receiptTotalGross = Math.max(0, num(receipt.total));
-  const paymentsList = Array.isArray(receipt.payments) ? receipt.payments : [];
-  const recordedPaid =
-    paymentsList.length > 0
-      ? Math.min(receiptTotalGross, paymentsList.reduce((acc, entry) => acc + Math.max(0, num(entry?.amount)), 0))
-      : typeof receipt.amountPaid === 'number' && Number.isFinite(receipt.amountPaid)
-        ? Math.max(0, Math.min(receiptTotalGross, receipt.amountPaid))
-        : null;
-  const paidCap =
-    recordedPaid !== null && (receipt.status === 'partially_paid' || recordedPaid < receiptTotalGross - 0.01)
-      ? round2(Math.max(0, recordedPaid - receiptRefundedAmount(receipt)))
-      : remainingTotal;
-  const maxRefundableCash = Math.min(remainingTotal, paidCap);
-  if (isReceiptFullyRefunded(receipt) || maxRefundableCash <= 0) {
-    return { ok: false, reason: 'This sale has already been fully refunded.' };
+  const maxRefundableValue =
+    effectiveSettlementMode === 'deduct_debt'
+      ? remainingTotal
+      : Math.min(remainingTotal, netCashHeld);
+
+  if (isReceiptFullyRefunded(receipt) || maxRefundableValue <= 0) {
+    return {
+      ok: false,
+      reason:
+        effectiveSettlementMode === 'cash_refund' && currentBalanceDue > 0.01
+          ? 'No paid cash remains on this invoice to return physically. Choose "Deduct from Customer Debt" instead.'
+          : 'This sale has already been fully refunded.',
+    };
   }
 
   const refundableLines = receiptRemainingRefundableLines(receipt);
@@ -401,13 +497,29 @@ export function buildRefundPlan(params: {
     }
   }
 
-  // Exact remaining total on full refund prevents ₦0.01 rounding leftovers (and never refunds unpaid debt).
+  // Returning ALL remaining items on a partially-paid bill always clears the remaining
+  // unpaid debt balance first and caps physical cash returned at `netCashHeld` (you cannot
+  // leave an unpaid balance on a 100%-returned order, nor refund unpaid debt as cash).
+  const fullReturnClearsDebt = isReturningAllRemaining && currentBalanceDue > 0.009;
+  const resolvedSettlementMode: RefundSettlementMode = fullReturnClearsDebt
+    ? 'deduct_debt'
+    : effectiveSettlementMode;
+
+  // Exact remaining total on full refund prevents ₦0.01 rounding leftovers.
   const refundAmount = isReturningAllRemaining
-    ? maxRefundableCash
-    : round2(Math.min(maxRefundableCash, rawSum));
+    ? remainingTotal
+    : round2(Math.min(resolvedSettlementMode === 'deduct_debt' ? remainingTotal : maxRefundableValue, rawSum));
 
   if (refundAmount <= 0) {
     return { ok: false, reason: 'Calculated refund amount must be greater than zero.' };
+  }
+
+  // In physical cash_refund mode on a partial return of a part-paid bill, warn clearly if selected items exceed cash actually paid.
+  if (!isReturningAllRemaining && resolvedSettlementMode === 'cash_refund' && rawSum > netCashHeld + 0.01) {
+    return {
+      ok: false,
+      reason: `Selected return (${rawSum.toLocaleString()}) exceeds cash paid so far (${netCashHeld.toLocaleString()}). Switch to "Deduct from Customer Debt" to offset the unpaid balance first.`,
+    };
   }
 
   // Adjust last item's display refundAmount by any tiny rounding residual so lines sum to refundAmount.
@@ -420,16 +532,39 @@ export function buildRefundPlan(params: {
     }
   }
 
+  // Split refund amount cleanly between debt reduction and physical cash/transfer payout.
+  let debtReduced = 0;
+  let cashReturned = 0;
+  if (resolvedSettlementMode === 'deduct_debt' && currentBalanceDue > 0.009) {
+    debtReduced = round2(Math.min(currentBalanceDue, refundAmount));
+    cashReturned = round2(Math.max(0, refundAmount - debtReduced));
+  } else {
+    debtReduced = 0;
+    cashReturned = refundAmount;
+  }
+
   const alreadyRefunded = receiptRefundedAmount(receipt);
   const nextRefundedAmount = round2(Math.min(receiptTotal, alreadyRefunded + refundAmount));
   const remainingAfter = round2(Math.max(0, receiptTotal - nextRefundedAmount));
+  const nextNetCashHeld = round2(Math.max(0, netCashHeld - cashReturned));
+  const rawNextBalanceDue = round2(Math.max(0, remainingAfter - nextNetCashHeld));
+  const nextBalanceDue = rawNextBalanceDue <= 0.01 ? 0 : rawNextBalanceDue;
+  const nextAmountPaid = grossPaid;
   const isFullRefund = remainingAfter <= 0.01 || isReturningAllRemaining;
-  const nextStatus: 'partially_refunded' | 'refunded' = isFullRefund ? 'refunded' : 'partially_refunded';
+
+  const nextStatus: 'partially_refunded' | 'refunded' | 'unpaid' | 'partially_paid' = isFullRefund
+    ? 'refunded'
+    : nextBalanceDue > 0.01
+      ? (nextNetCashHeld > 0.009 ? 'partially_paid' : 'unpaid')
+      : 'partially_refunded';
 
   const nowDate = params.now ?? new Date();
   const createdAtIso = nowDate.toISOString();
   const cleanReason = String(params.reason ?? '').trim() || 'Customer returned item';
-  const safeMethod: RefundMethod = REFUND_METHODS.includes(method) ? method : 'Cash';
+  const safeMethod: RefundMethod =
+    debtReduced > 0 && cashReturned <= 0.009
+      ? 'Debt Credit'
+      : (ALL_REFUND_METHODS.includes(method) && method !== 'Debt Credit' ? method : 'Cash');
 
   const refundRecord: SaleRefundRecord = {
     id: refundId,
@@ -439,6 +574,9 @@ export function buildRefundPlan(params: {
     method: safeMethod,
     reason: cleanReason,
     amount: refundAmount,
+    settlementMode: resolvedSettlementMode,
+    debtReduced,
+    cashReturned,
     items: refundItems,
     restock: shouldRestock,
     via: params.via ?? 'pos',
@@ -465,6 +603,8 @@ export function buildRefundPlan(params: {
     refundedAmount: nextRefundedAmount,
     refunds: [...existingRefunds, refundRecord],
     lastRefundedAt: createdAtIso,
+    amountPaid: nextAmountPaid,
+    balanceDue: nextBalanceDue,
   };
 
   return {
@@ -474,6 +614,10 @@ export function buildRefundPlan(params: {
     nextStatus,
     nextRefundedAmount,
     remainingAfter,
+    debtReduced,
+    cashReturned,
+    nextBalanceDue,
+    nextAmountPaid,
     restockByProduct: Array.from(restockMap.values()),
     loyaltyPointsDelta,
     updatedReceipt,

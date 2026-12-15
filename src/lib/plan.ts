@@ -3,17 +3,20 @@ import { safeToDate } from '@/lib/utils';
 /**
  * Plan entitlements — the single source of truth.
  *
- * New users start on a 30-day Starter trial that unlocks **Pro-tier features**
+ * New users start on a 14-day Pro Free Trial that unlocks **Pro-tier features**
  * (up to 5 staff, unlimited bulk product image import, web image search, Pro
  * reports, email receipts, developer integrations, up to 3 branches) so
  * merchants can experience Zeneva Pro before paying.
+ *
+ * Businesses created before `TRIAL_14_DAY_CUTOFF_MS` are grandfathered on their
+ * original 30-day Pro trial so existing trialing merchants are never shortened.
  *
  * `effectivePlan` always reflects the true billing tier (`'starter'` during a
  * free trial) so MRR, admin analytics, and AI credit cost controls never treat
  * trial accounts as paying subscribers. `featurePlan` promotes active trials
  * to `'pro'` purely for product feature entitlements.
  *
- * Once the 30-day trial finishes (or a paid Pro/Business subscription lapses):
+ * Once the free trial finishes (or a paid Pro/Business subscription lapses):
  * - `isTrialActive` returns `false` and `featurePlan` drops back to `'starter'`.
  * - The account switches to Read-Only mode (`isCoreFeatureBlocked` / `isAccountReadOnly` is true).
  * - Sales recording (POS checkout) and data modifications (inventory/customer additions and edits) are blocked.
@@ -196,8 +199,39 @@ export function isPaidPlanExpired(business: BusinessLike): boolean {
   return expiry.getTime() <= Date.now();
 }
 
+/** Official Pro Free Trial length for new businesses created on or after rollout. */
+export const TRIAL_DURATION_DAYS = 14;
+
+/** Grandfathered Pro Free Trial length for businesses created before the 14-day rollout. */
+export const LEGACY_TRIAL_DURATION_DAYS = 30;
+
 /**
- * Number of days remaining in the 30-day trial for Starter users.
+ * Rollout cutoff for the 14-day Pro Free Trial policy (2026-12-14T19:15:00Z).
+ * Businesses created strictly before this timestamp keep their original 30-day
+ * trial so currently trialing merchants are not shortened retroactively.
+ */
+export const TRIAL_14_DAY_CUTOFF_MS = Date.UTC(2026, 11, 14, 19, 15, 0);
+
+/**
+ * Trial length (in days) applicable to a given business:
+ * 30 days for grandfathered pre-cutoff accounts, 14 days for all new signups.
+ */
+export function getTrialDurationDays(business: BusinessLike): number {
+  const created = safeToDate(business?.createdAt);
+  if (
+    created &&
+    !Number.isNaN(created.getTime()) &&
+    created.getTime() > 0 &&
+    created.getTime() < TRIAL_14_DAY_CUTOFF_MS
+  ) {
+    return LEGACY_TRIAL_DURATION_DAYS;
+  }
+  return TRIAL_DURATION_DAYS;
+}
+
+/**
+ * Number of days remaining in the Pro Free Trial (14 days for new signups;
+ * 30 days for grandfathered pre-cutoff accounts).
  * Paid plans or lifetime access return 0.
  */
 export function getTrialDaysRemaining(business: BusinessLike): number {
@@ -220,13 +254,15 @@ export function getTrialDaysRemaining(business: BusinessLike): number {
   const now = new Date();
   const diffTime = now.getTime() - created.getTime();
   const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-  
-  const remaining = 30 - diffDays;
+  const durationDays = getTrialDurationDays(business);
+
+  const remaining = durationDays - diffDays;
   return Math.max(0, remaining);
 }
 
 /**
- * True when a Starter plan is older than 30 days or past its trial expiry date.
+ * True when a Starter trial account is past its trial duration (14 days for new
+ * signups, 30 days for grandfathered pre-cutoff accounts) or explicit `trialExpiresAt`.
  */
 export function isTrialExpired(business: BusinessLike): boolean {
   if (!business) return false;
@@ -248,11 +284,12 @@ export function isTrialExpired(business: BusinessLike): boolean {
   const now = new Date();
   const diffTime = now.getTime() - created.getTime();
   const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-  return diffDays > 30;
+  const durationDays = getTrialDurationDays(business);
+  return diffDays >= durationDays;
 }
 
 /**
- * True when a Starter account is currently inside its active 30-day free trial.
+ * True when a Starter account is currently inside its active Pro Free Trial.
  *
  * Paid plans (including lapsed ones), lifetime accounts, deleted/blocked
  * businesses, and expired trials all return `false`.
@@ -268,7 +305,7 @@ export function isTrialActive(business: BusinessLike): boolean {
 
 /**
  * Core operations (recording sales, adding products, modifying stock or customer data)
- * are blocked once a 30-day trial or paid subscription has expired, turning the
+ * are blocked once the free Pro trial or paid subscription has expired, turning the
  * store into Read-Only mode.
  */
 export function isCoreFeatureBlocked(business: BusinessLike): boolean {
@@ -281,7 +318,7 @@ export function isCoreFeatureBlocked(business: BusinessLike): boolean {
     return isPaidPlanExpired(business);
   }
 
-  // Starter account past its 30-day trial
+  // Starter account past its Pro Free Trial
   return isTrialExpired(business);
 }
 
@@ -308,12 +345,13 @@ export function effectivePlan(business: BusinessLike): PlanId {
 /**
  * The product feature tier unlocked right now.
  *
- * Active 30-day free trials (`isTrialActive`) receive **Pro** feature access
+ * Active Pro Free Trials (`isTrialActive` — 14 days for new signups, 30 days
+ * for grandfathered pre-cutoff accounts) receive **Pro** feature access
  * (5 staff accounts, unlimited bulk product image import, web image search,
  * Pro reports, up to 3 branches, email receipts, developer tools) while
  * `effectivePlan` keeps reporting `'starter'` for billing and MRR.
  *
- * The instant the 30-day trial expires (or an account is blocked/deleted),
+ * The instant the trial expires (or an account is blocked/deleted),
  * `featurePlan` drops back to `'starter'`.
  */
 export function featurePlan(business: BusinessLike): PlanId {
@@ -326,7 +364,7 @@ export function productLimit(business: BusinessLike): number {
   return PRODUCT_LIMITS[featurePlan(business)];
 }
 
-/** Staff-account cap in force right now (5 during active 30-day Pro trial). */
+/** Staff-account cap in force right now (5 during active Pro Free Trial). */
 export function staffLimit(business: BusinessLike): number {
   return STAFF_LIMITS[featurePlan(business)];
 }
@@ -341,7 +379,7 @@ export function aiImageDailyLimit(business: BusinessLike): number {
   return AI_IMAGE_DAILY_LIMITS[effectivePlan(business)];
 }
 
-/** Pro-tier features: unlocked for active 30-day trials, Pro, Business, and lifetime. */
+/** Pro-tier features: unlocked for active Pro Free Trials, Pro, Business, and lifetime. */
 export function hasProFeatures(business: BusinessLike): boolean {
   const plan = featurePlan(business);
   return plan === 'pro' || plan === 'business';

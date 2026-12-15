@@ -101,7 +101,7 @@ export function HeroInputForm() {
             <div className="mt-2.5 flex items-center justify-center lg:justify-start gap-2.5 text-[11px] sm:text-xs text-slate-500 font-medium tracking-tight">
                 <span className="flex items-center gap-1 text-emerald-600 font-semibold">
                     <svg className="w-3.5 h-3.5 text-emerald-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"></path></svg>
-                    Free 1-User Plan
+                    14-Day Free Pro Trial
                 </span>
                 <span className="text-slate-300">•</span>
                 <span>No card needed</span>

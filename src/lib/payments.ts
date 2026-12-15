@@ -7,7 +7,7 @@
  */
 
 import type { PaymentRecordMethod, Receipt, SalePaymentRecord } from '@/types';
-import { receiptNetTotal, receiptRefundedAmount, receiptRefundStatus } from '@/lib/refunds';
+import { receiptCashRefundedAmount, receiptNetTotal, receiptRefundStatus } from '@/lib/refunds';
 
 const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -55,28 +55,31 @@ export function receiptAmountPaid(receipt: Partial<Receipt> | null | undefined):
 }
 
 /**
+ * Net cash/value actually retained by the store (amount paid minus physical cash refunds returned).
+ * Debt-credit returns reduce `receiptNetTotal` without reducing cash held.
+ */
+export function receiptNetCollected(receipt: Partial<Receipt> | null | undefined): number {
+  if (!receipt) return 0;
+  const paid = receiptAmountPaid(receipt);
+  const cashRefunded = receiptCashRefundedAmount(receipt);
+  return round2(Math.max(0, paid - cashRefunded));
+}
+
+/**
  * Remaining unpaid balance owed by the customer on this receipt/invoice.
  * Always `0` for fully paid or fully refunded receipts.
+ *
+ * Accounting identity: `balanceDue = max(0, receiptNetTotal - receiptNetCollected)`.
+ * - Debt-credit return reduces `netTotal` while keeping `netCollected` fixed -> debt shrinks!
+ * - Physical cash refund reduces both `netTotal` and `netCollected` equally -> debt stays unchanged!
  */
 export function receiptBalanceDue(receipt: Partial<Receipt> | null | undefined): number {
   if (!receipt) return 0;
   if (receipt.status === 'refunded' || receiptRefundStatus(receipt) === 'refunded') return 0;
   const netOwed = receiptNetTotal(receipt);
-  const paid = receiptAmountPaid(receipt);
-  const due = round2(Math.max(0, netOwed - paid));
+  const netCollected = receiptNetCollected(receipt);
+  const due = round2(Math.max(0, netOwed - netCollected));
   return due <= 0.01 ? 0 : due;
-}
-
-/**
- * Net cash/value actually retained by the store (amount paid minus refunds returned).
- * Equals `receiptNetTotal` for fully paid receipts, `amountPaid` for un-refunded
- * partially paid receipts, and `0` for unpaid invoices.
- */
-export function receiptNetCollected(receipt: Partial<Receipt> | null | undefined): number {
-  if (!receipt) return 0;
-  const paid = receiptAmountPaid(receipt);
-  const refunded = receiptRefundedAmount(receipt);
-  return round2(Math.max(0, paid - refunded));
 }
 
 /**
@@ -122,16 +125,17 @@ export function receiptPaymentStatus(
   if (!receipt) return 'paid';
   const refundState = receiptRefundStatus(receipt);
   if (refundState === 'refunded') return 'refunded';
-  if (refundState === 'partially_refunded') return 'partially_refunded';
 
   const due = receiptBalanceDue(receipt);
-  if (due <= 0.01) return 'paid';
+  if (due > 0.01) {
+    const netCollected = receiptNetCollected(receipt);
+    if (netCollected > 0.009) return 'partially_paid';
+    if (receipt.status === 'pending') return 'pending';
+    return 'unpaid';
+  }
 
-  const paid = receiptAmountPaid(receipt);
-  if (paid > 0.009) return 'partially_paid';
-
-  if (receipt.status === 'pending') return 'pending';
-  return 'unpaid';
+  if (refundState === 'partially_refunded') return 'partially_refunded';
+  return 'paid';
 }
 
 /**
@@ -274,8 +278,10 @@ export function buildPaymentPlan(params: {
   const appliedAmount = rawAmount >= currentBalance - 0.01 ? currentBalance : rawAmount;
   const currentPaid = receiptAmountPaid(receipt);
   const netOwed = receiptNetTotal(receipt);
-  const nextAmountPaid = round2(Math.min(netOwed, currentPaid + appliedAmount));
-  const rawRemaining = round2(Math.max(0, netOwed - nextAmountPaid));
+  const cashRefunded = receiptCashRefundedAmount(receipt);
+  const nextAmountPaid = round2(Math.min(round2(netOwed + cashRefunded), currentPaid + appliedAmount));
+  const nextNetCollected = round2(Math.max(0, nextAmountPaid - cashRefunded));
+  const rawRemaining = round2(Math.max(0, netOwed - nextNetCollected));
   const isFullSettlement = rawRemaining <= 0.01;
   const nextBalanceDue = isFullSettlement ? 0 : rawRemaining;
   const nextStatus: 'paid' | 'partially_paid' = isFullSettlement ? 'paid' : 'partially_paid';
@@ -442,5 +448,77 @@ export function computeCustomerAccountSummary(params: {
     currentBalanceDue,
     totalAccountBalance: round2(snapPrev + currentBalanceDue),
     openPreviousInvoicesCount: snapPrev > 0 ? 1 : 0,
+  };
+}
+
+export interface CustomerDepositAllocationLine {
+  receipt: Receipt;
+  previousDue: number;
+  appliedAmount: number;
+  remainingDue: number;
+  willClear: boolean;
+}
+
+export interface CustomerDepositAllocationPlan {
+  totalDebtBefore: number;
+  totalApplied: number;
+  remainingDebtAfter: number;
+  excessAmount: number;
+  allocations: CustomerDepositAllocationLine[];
+}
+
+/**
+ * Pure FIFO allocator for lump-sum customer debt deposits (e.g. a customer owes
+ * ₦448,200 across 4 unpaid bills and deposits ₦100,000 or ₦200,000).
+ *
+ * Always pays off the oldest open invoice first, rolling any remainder to the
+ * next oldest invoice cleanly with zero penny drift.
+ */
+export function allocateCustomerDepositFIFO(params: {
+  unpaidReceipts: ReadonlyArray<Receipt>;
+  depositAmount: number;
+}): CustomerDepositAllocationPlan {
+  const open = (params.unpaidReceipts || [])
+    .map((receipt) => ({
+      receipt,
+      due: receiptBalanceDue(receipt),
+      createdMs: toComparableTimestampMs(receipt.createdAt),
+    }))
+    .filter((entry) => entry.due > 0.009)
+    .sort((a, b) => {
+      if (a.createdMs !== b.createdMs) return a.createdMs - b.createdMs;
+      return String(a.receipt.id).localeCompare(String(b.receipt.id));
+    });
+
+  const totalDebtBefore = round2(open.reduce((s, e) => s + e.due, 0));
+  let remaining = round2(Math.max(0, num(params.depositAmount)));
+  const allocations: CustomerDepositAllocationLine[] = [];
+
+  for (const entry of open) {
+    if (remaining <= 0.009) break;
+    const take = remaining >= entry.due - 0.01 ? entry.due : round2(Math.min(entry.due, remaining));
+    const remAfter = round2(Math.max(0, entry.due - take));
+    const willClear = remAfter <= 0.01;
+    allocations.push({
+      receipt: entry.receipt,
+      previousDue: entry.due,
+      appliedAmount: take,
+      remainingDue: willClear ? 0 : remAfter,
+      willClear,
+    });
+    remaining = round2(Math.max(0, remaining - take));
+  }
+
+  const totalApplied = round2(allocations.reduce((s, a) => s + a.appliedAmount, 0));
+  const rawRemainingDebt = round2(Math.max(0, totalDebtBefore - totalApplied));
+  const remainingDebtAfter = rawRemainingDebt <= 0.01 ? 0 : rawRemainingDebt;
+  const excessAmount = remaining <= 0.01 ? 0 : remaining;
+
+  return {
+    totalDebtBefore,
+    totalApplied,
+    remainingDebtAfter,
+    excessAmount,
+    allocations,
   };
 }

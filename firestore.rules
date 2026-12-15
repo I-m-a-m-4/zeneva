@@ -527,11 +527,13 @@ service cloud.firestore {
                                   (isRequestingUserStaff() &&
                                    hasPermission('record_sales') &&
                                    request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'amountPaid', 'balanceDue', 'payments', 'lastPaymentAt', 'updatedAt'])) ||
-                                  // 2. Sale refund flow (staff with void_sales). Original items, total,
+                                  // 2. Sale refund / item return flow (staff with void_sales). Supports
+                                  //    both cash/transfer returns and reducing unpaid debt (`balanceDue` / `amountPaid`)
+                                  //    on credit/part-paid invoices. Original items, total, subtotal,
                                   //    businessId, and createdAt remain strictly immutable.
                                   (isRequestingUserStaff() &&
                                    hasPermission('void_sales') &&
-                                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'refundedAmount', 'refunds', 'lastRefundedAt', 'updatedAt']))
+                                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'refundedAmount', 'refunds', 'lastRefundedAt', 'balanceDue', 'amountPaid', 'updatedAt']))
                                 ));
         allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
                                 isRequestingUserStaff() &&

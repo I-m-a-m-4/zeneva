@@ -209,9 +209,9 @@ const USE_CASES: UseCase[] = [
     icon: Store,
     pain: 'One person runs the whole shop, the power and the data are both unreliable, and there is no software budget.',
     solves: [
-      { label: 'Free forever on Starter', detail: 'Up to 50 products, one staff account and 3 Zen AI credits a month at no cost. No trial, no card.' },
+      { label: '14-day free Pro trial', detail: 'Start automatically on full Pro features — unlimited products, up to 5 staff, offline POS, and 3 Zen AI trial credits. No card needed.' },
       { label: 'Runs on what you own', detail: 'Windows and macOS desktop, Android, iOS, or just the browser.' },
-      { label: 'A lapsed plan never locks the till', detail: 'If a paid plan expires you drop back to Starter. The register does not stop mid-sale.' },
+      { label: 'Your data always stays yours', detail: 'If a trial or plan ends, your account enters Read-Only mode with all sales, receipts, and stock records safely preserved until you upgrade.' },
     ],
     offline: 'Everything a single-till shop does day to day works with no internet at all.',
     keywords: ['kiosk', 'mini-mart', 'corner shop', 'small business', 'free', 'single till'],
@@ -925,18 +925,18 @@ export default function UseCasesPage() {
             className="uc-rise font-bricolage text-3xl font-bold tracking-[-0.01em] md:text-4xl"
             style={stagger(1)}
           >
-            Start on the plan that costs nothing
+            Start your 14-day free Pro trial
           </h2>
           <p
             className="uc-rise mx-auto mt-4 max-w-xl leading-[1.7] text-[var(--uc-ink-soft)]"
             style={stagger(2)}
           >
-            Starter is free forever — no trial, no card. Add products, ring up a sale, then pull
+            Every new store starts with full Pro access for 14 days — no card required. Add products, ring up a sale, then pull
             the plug and see what still works.
           </p>
           <div className="uc-rise mt-9 flex flex-col justify-center gap-3 sm:flex-row" style={stagger(3)}>
             <Link href="/signup" className={BTN_PRIMARY}>
-              Get started for free <ArrowRight className="h-4 w-4" />
+              Start 14-day Pro trial <ArrowRight className="h-4 w-4" />
             </Link>
             <Link href="/contact" className={BTN_SECONDARY}>
               Talk to us

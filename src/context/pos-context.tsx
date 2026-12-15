@@ -1,9 +1,9 @@
 'use client';
 
 import { createContext, useContext, useState, ReactNode, useEffect, useMemo, useCallback, useRef } from 'react';
-import type { Customer, Product, ProductBatch, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier, RefundMethod, SaleRefundRecord, PaymentRecordMethod, SalePaymentRecord } from '@/types';
+import type { Customer, Product, ProductBatch, CartItem, BusinessInstance, Receipt, UserProfile, OnlineOrder, QueuedAction, BusinessStats, AuditLog, HeldSale, PricingTier, RefundMethod, RefundSettlementMode, SaleRefundRecord, PaymentRecordMethod, SalePaymentRecord } from '@/types';
 import { buildRefundPlan, receiptRefundedAmount, type RefundLineRequest } from '@/lib/refunds';
-import { buildPaymentPlan, receiptAmountPaid, receiptBalanceDue } from '@/lib/payments';
+import { buildPaymentPlan, receiptAmountPaid, receiptBalanceDue, receiptPaymentStatus } from '@/lib/payments';
 import { addBatchToProduct, deductBatchesFEFO, hasActiveBatches, restoreBatchesOnReturn } from '@/lib/batches';
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
@@ -368,6 +368,7 @@ interface POSContextType {
     receipt: Receipt;
     items?: RefundLineRequest[] | 'full';
     method: RefundMethod;
+    settlementMode?: RefundSettlementMode;
     reason: string;
     restock?: boolean;
     via?: 'pos' | 'zen-ai';
@@ -1595,13 +1596,20 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 Number(next.total) || 0,
                 Math.round((receiptRefundedAmount(next) + (Number(act.payload.refundRecord.amount) || 0)) * 100) / 100,
               );
-              const nextStatus = nextRefunded >= (Number(next.total) || 0) - 0.01 ? 'refunded' : 'partially_refunded';
-              next = {
+              const candidate: Receipt = {
                 ...next,
-                status: nextStatus,
                 refundedAmount: nextRefunded,
                 refunds: updatedRefunds,
                 lastRefundedAt: act.payload.refundRecord.createdAt,
+              };
+              const nextBalanceDue = receiptBalanceDue(candidate);
+              const nextAmountPaid = receiptAmountPaid(candidate);
+              const nextStatus = receiptPaymentStatus({ ...candidate, balanceDue: nextBalanceDue, amountPaid: nextAmountPaid });
+              next = {
+                ...candidate,
+                status: nextStatus,
+                amountPaid: nextAmountPaid,
+                balanceDue: nextBalanceDue,
               };
             }
           }
@@ -3890,13 +3898,38 @@ export function POSProvider({ children }: { children: ReactNode }) {
                   const appliedAmount = Math.round(Math.min(liveRemaining, Math.max(0, Number(refundRecord.amount) || 0)) * 100) / 100;
                   if (appliedAmount <= 0) return;
 
+                  const liveBalanceBefore = receiptBalanceDue(liveReceipt);
+                  const liveAmountPaid = receiptAmountPaid(liveReceipt);
+                  const settlementMode: RefundSettlementMode =
+                    refundRecord.settlementMode ??
+                    (refundRecord.method === 'Debt Credit' ? 'deduct_debt' : 'cash_refund');
+                  const debtReduced =
+                    settlementMode === 'deduct_debt' && liveBalanceBefore > 0.009
+                      ? Math.round(Math.min(liveBalanceBefore, appliedAmount) * 100) / 100
+                      : 0;
+                  const cashReturned = Math.round(Math.max(0, appliedAmount - debtReduced) * 100) / 100;
+
                   const cleanRecord: SaleRefundRecord = {
                     ...refundRecord,
                     amount: appliedAmount,
+                    settlementMode,
+                    debtReduced,
+                    cashReturned,
+                    method: debtReduced > 0 && cashReturned <= 0.009 ? 'Debt Credit' : refundRecord.method,
                   };
                   const nextRefundedAmount = Math.round(Math.min(liveTotal, liveRefunded + appliedAmount) * 100) / 100;
-                  const nextStatus: 'partially_refunded' | 'refunded' =
-                    nextRefundedAmount >= liveTotal - 0.01 ? 'refunded' : 'partially_refunded';
+                  const updatedRefunds = [...liveRefunds, cleanRecord];
+                  const candidateAfterRefund: Receipt = {
+                    ...liveReceipt,
+                    refundedAmount: nextRefundedAmount,
+                    refunds: updatedRefunds,
+                    amountPaid: liveAmountPaid,
+                  };
+                  const nextBalanceDue = receiptBalanceDue(candidateAfterRefund);
+                  const nextStatus = receiptPaymentStatus({
+                    ...candidateAfterRefund,
+                    balanceDue: nextBalanceDue,
+                  });
 
                   // All reads MUST precede writes inside a Firestore transaction.
                   const productBalances = new Map<string, number>();
@@ -3926,11 +3959,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     }
                   }
 
-                  const updatedRefunds = [...liveRefunds, cleanRecord];
                   transaction.update(receiptRef, {
                     status: nextStatus,
                     refundedAmount: nextRefundedAmount,
                     refunds: updatedRefunds,
+                    amountPaid: liveAmountPaid,
+                    balanceDue: nextBalanceDue,
                     lastRefundedAt: serverTimestamp(),
                     updatedAt: serverTimestamp(),
                   });
@@ -4002,6 +4036,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     status: nextStatus,
                     refundedAmount: nextRefundedAmount,
                     refunds: updatedRefunds,
+                    amountPaid: liveAmountPaid,
+                    balanceDue: nextBalanceDue,
                     lastRefundedAt: cleanRecord.createdAt,
                   };
                 });
@@ -4383,7 +4419,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       toast({
         variant: 'destructive',
         title: 'Trial Expired (Read-Only Mode)',
-        description: 'Your 30-day trial or plan has expired. Please upgrade to a paid plan to record sales and make changes.',
+        description: 'Your free Pro trial or plan has expired. Please upgrade to a paid plan to record sales and make changes.',
       });
       return null;
     }
@@ -6030,6 +6066,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     receipt: Receipt;
     items?: RefundLineRequest[] | 'full';
     method: RefundMethod;
+    settlementMode?: RefundSettlementMode;
     reason: string;
     restock?: boolean;
     via?: 'pos' | 'zen-ai';
@@ -6043,6 +6080,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       receipt: params.receipt,
       items: params.items,
       method: params.method,
+      settlementMode: params.settlementMode,
       reason: params.reason,
       restock: params.restock,
       refundId,
@@ -6071,7 +6109,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
           loyaltyPointsDelta: plan.loyaltyPointsDelta,
         },
       },
-      `${plan.isFullRefund ? 'Full' : 'Partial'} refund on #${rNum} (${sym}${plan.refundRecord.amount.toLocaleString()})`,
+      `${plan.isFullRefund ? 'Full' : 'Partial'} return on #${rNum} (${sym}${plan.refundRecord.amount.toLocaleString()})`,
     );
 
     if (!queuedId) {
@@ -6079,10 +6117,20 @@ export function POSProvider({ children }: { children: ReactNode }) {
     }
 
     trackFeature('sale_refund_processed');
+    const summaryParts: string[] = [];
+    if (plan.debtReduced > 0) {
+      summaryParts.push(`${sym}${plan.debtReduced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} deducted from debt`);
+    }
+    if (plan.cashReturned > 0) {
+      summaryParts.push(`${sym}${plan.cashReturned.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} returned via ${plan.refundRecord.method}`);
+    }
+    if (plan.restockByProduct.length > 0) {
+      summaryParts.push('stock restored');
+    }
     toast({
       variant: 'success',
-      title: plan.isFullRefund ? 'Full Refund Processed' : 'Partial Refund Processed',
-      description: `${sym}${plan.refundRecord.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} refunded via ${plan.refundRecord.method}${plan.restockByProduct.length > 0 ? ' · stock restored' : ''}.`,
+      title: plan.isFullRefund ? 'Full Return / Refund Processed' : 'Return / Refund Processed',
+      description: summaryParts.join(' · ') || `${sym}${plan.refundRecord.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} refunded.`,
     });
 
     return {
@@ -6324,16 +6372,24 @@ export function POSProvider({ children }: { children: ReactNode }) {
           } else if (act.type === 'refund-receipt' && act.payload?.refundRecord) {
             const existing = Array.isArray(next.refunds) ? next.refunds : [];
             if (!existing.some((entry: any) => entry?.id === act.payload.refundRecord.id)) {
+              const updatedRefunds = [...existing, act.payload.refundRecord];
               const nextRefunded = Math.min(
                 Number(next.total) || 0,
                 Math.round((receiptRefundedAmount(next) + (Number(act.payload.refundRecord.amount) || 0)) * 100) / 100,
               );
-              next = {
+              const candidate: Receipt = {
                 ...next,
-                status: nextRefunded >= (Number(next.total) || 0) - 0.01 ? 'refunded' : 'partially_refunded',
                 refundedAmount: nextRefunded,
-                refunds: [...existing, act.payload.refundRecord],
+                refunds: updatedRefunds,
                 lastRefundedAt: act.payload.refundRecord.createdAt,
+              };
+              const nextBalanceDue = receiptBalanceDue(candidate);
+              const nextAmountPaid = receiptAmountPaid(candidate);
+              next = {
+                ...candidate,
+                status: receiptPaymentStatus({ ...candidate, balanceDue: nextBalanceDue, amountPaid: nextAmountPaid }),
+                amountPaid: nextAmountPaid,
+                balanceDue: nextBalanceDue,
               };
             }
           }

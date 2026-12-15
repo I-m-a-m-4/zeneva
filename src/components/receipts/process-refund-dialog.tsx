@@ -40,7 +40,8 @@ import {
   REFUND_REASONS,
   type RefundLineRequest,
 } from '@/lib/refunds';
-import type { Receipt, RefundMethod } from '@/types';
+import { receiptBalanceDue, receiptNetCollected } from '@/lib/payments';
+import type { Receipt, RefundMethod, RefundSettlementMode } from '@/types';
 import { cn } from '@/lib/utils';
 
 interface ProcessRefundDialogProps {
@@ -60,6 +61,7 @@ export function ProcessRefundDialog({
 
   const [mode, setMode] = React.useState<'full' | 'partial'>('full');
   const [quantities, setQuantities] = React.useState<Record<number, number>>({});
+  const [settlementMode, setSettlementMode] = React.useState<RefundSettlementMode>('cash_refund');
   const [method, setMethod] = React.useState<RefundMethod>('Cash');
   const [reasonPreset, setReasonPreset] = React.useState<string>(REFUND_REASONS[0]);
   const [customReason, setCustomReason] = React.useState('');
@@ -70,6 +72,9 @@ export function ProcessRefundDialog({
     () => receiptRemainingRefundableLines(receipt),
     [receipt],
   );
+  const currentDebtDue = receipt ? receiptBalanceDue(receipt) : 0;
+  const currentNetPaid = receipt ? receiptNetCollected(receipt) : 0;
+  const hasDebtBalance = currentDebtDue > 0.01;
 
   // Reset form cleanly whenever a new receipt opens
   React.useEffect(() => {
@@ -80,6 +85,8 @@ export function ProcessRefundDialog({
       init[line.lineIndex] = line.remainingQuantity;
     }
     setQuantities(init);
+    const due = receiptBalanceDue(receipt);
+    setSettlementMode(due > 0.01 ? 'deduct_debt' : 'cash_refund');
     const defaultMethod: RefundMethod =
       receipt.paymentMethod === 'Bank Transfer'
         ? 'Bank Transfer'
@@ -109,13 +116,14 @@ export function ProcessRefundDialog({
       receipt,
       items: selectedItems,
       method,
+      settlementMode: hasDebtBalance ? settlementMode : 'cash_refund',
       reason: effectiveReason,
       restock,
       refundId: 'preview',
       business,
       products,
     });
-  }, [receipt, selectedItems, method, effectiveReason, restock, business, products]);
+  }, [receipt, selectedItems, method, hasDebtBalance, settlementMode, effectiveReason, restock, business, products]);
 
   const handleQtyChange = (lineIndex: number, maxQty: number, nextVal: number) => {
     const clamped = Math.max(0, Math.min(maxQty, Math.round(nextVal * 100) / 100));
@@ -144,6 +152,7 @@ export function ProcessRefundDialog({
         receipt,
         items: selectedItems,
         method,
+        settlementMode: hasDebtBalance ? settlementMode : 'cash_refund',
         reason: effectiveReason,
         restock,
         via: 'pos',
@@ -189,22 +198,86 @@ export function ProcessRefundDialog({
 
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
           {/* Receipt financial context */}
-          <div className="grid grid-cols-3 gap-2 rounded-lg border bg-muted/30 p-3 text-xs">
+          <div className={cn('grid gap-2 rounded-lg border bg-muted/30 p-3 text-xs', hasDebtBalance ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3')}>
             <div>
               <p className="text-muted-foreground">Original Total</p>
               <p className="font-semibold tabular-nums mt-0.5">{fmt(receipt.total)}</p>
             </div>
+            {hasDebtBalance && (
+              <div>
+                <p className="text-muted-foreground">Paid So Far</p>
+                <p className="font-semibold tabular-nums mt-0.5 text-emerald-600 dark:text-emerald-400">
+                  {fmt(currentNetPaid)}
+                </p>
+              </div>
+            )}
+            {hasDebtBalance && (
+              <div>
+                <p className="text-muted-foreground">Current Debt</p>
+                <p className="font-bold tabular-nums mt-0.5 text-destructive">
+                  {fmt(currentDebtDue)}
+                </p>
+              </div>
+            )}
+            {!hasDebtBalance && (
+              <div>
+                <p className="text-muted-foreground">Already Refunded</p>
+                <p className="font-semibold tabular-nums mt-0.5 text-amber-600 dark:text-amber-400">
+                  {fmt(alreadyRefunded)}
+                </p>
+              </div>
+            )}
             <div>
-              <p className="text-muted-foreground">Already Refunded</p>
-              <p className="font-semibold tabular-nums mt-0.5 text-amber-600 dark:text-amber-400">
-                {fmt(alreadyRefunded)}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Refundable</p>
+              <p className="text-muted-foreground">Returnable Value</p>
               <p className="font-bold tabular-nums mt-0.5 text-foreground">{fmt(remainingTotal)}</p>
             </div>
           </div>
+
+          {/* Debt Reduction vs Physical Cash Change selector (for unpaid or partially paid bills) */}
+          {hasDebtBalance && (
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">How should this return be settled?</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSettlementMode('deduct_debt')}
+                  className={cn(
+                    'rounded-lg border px-3 py-2.5 text-left transition-all cursor-pointer',
+                    settlementMode === 'deduct_debt'
+                      ? 'border-emerald-600 bg-emerald-500/10 text-foreground ring-1 ring-emerald-500/30'
+                      : 'border-border bg-background text-muted-foreground hover:bg-muted/40',
+                  )}
+                >
+                  <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    Deduct from Customer Debt
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Subtracts return value from their {fmt(currentDebtDue)} unpaid balance first.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  disabled={currentNetPaid <= 0.01}
+                  onClick={() => setSettlementMode('cash_refund')}
+                  className={cn(
+                    'rounded-lg border px-3 py-2.5 text-left transition-all',
+                    currentNetPaid <= 0.01
+                      ? 'opacity-45 cursor-not-allowed bg-muted/20 border-border'
+                      : settlementMode === 'cash_refund'
+                        ? 'border-primary bg-primary/10 text-foreground ring-1 ring-primary/30 cursor-pointer'
+                        : 'border-border bg-background text-muted-foreground hover:bg-muted/40 cursor-pointer',
+                  )}
+                >
+                  <p className="text-xs font-bold">Return Physical Change</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {currentNetPaid <= 0.01
+                      ? 'No cash collected yet on this unpaid bill.'
+                      : `Hand back Cash/Transfer (up to ${fmt(currentNetPaid)} paid) & keep debt as-is.`}
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Full vs Partial mode switch */}
           <div className="grid grid-cols-2 gap-2">
@@ -327,23 +400,27 @@ export function ProcessRefundDialog({
 
           {/* Refund method + reason */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs">Refund Method</Label>
-              <Select value={method} onValueChange={(v) => setMethod(v as RefundMethod)}>
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {REFUND_METHODS.map((m) => (
-                    <SelectItem key={m} value={m} className="text-xs">
-                      {m}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {(!hasDebtBalance || settlementMode === 'cash_refund' || (preview?.ok && preview.cashReturned > 0.01)) && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">
+                  {hasDebtBalance && settlementMode === 'deduct_debt' ? 'Excess Change Method' : 'Refund Method'}
+                </Label>
+                <Select value={method} onValueChange={(v) => setMethod(v as RefundMethod)}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {REFUND_METHODS.map((m) => (
+                      <SelectItem key={m} value={m} className="text-xs">
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
-            <div className="space-y-1.5">
+            <div className={cn('space-y-1.5', hasDebtBalance && settlementMode === 'deduct_debt' && !(preview?.ok && preview.cashReturned > 0.01) && 'sm:col-span-2')}>
               <Label className="text-xs">Reason</Label>
               <Select value={reasonPreset} onValueChange={setReasonPreset}>
                 <SelectTrigger className="h-9 text-xs">
@@ -399,24 +476,40 @@ export function ProcessRefundDialog({
 
           {/* Live refund summary / validation banner */}
           {preview && preview.ok ? (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1.5">
               <div className="flex items-center justify-between font-bold text-sm text-foreground">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4 text-amber-600" />
-                  Refund Amount
+                  Return Value
                 </span>
                 <span className="tabular-nums text-amber-700 dark:text-amber-300">
                   {fmt(preview.refundRecord.amount)}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              {preview.debtReduced > 0 && (
+                <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <span>Deducted from Customer Debt</span>
+                  <span className="tabular-nums">-{fmt(preview.debtReduced)} (New Debt: {fmt(preview.nextBalanceDue)})</span>
+                </div>
+              )}
+              {preview.cashReturned > 0 && (
+                <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                  <span>Physical Change to Return ({preview.refundRecord.method})</span>
+                  <span className="tabular-nums">{fmt(preview.cashReturned)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
                 <span>
-                  Status after refund:{' '}
+                  Status after return:{' '}
                   <strong className="text-foreground">
-                    {preview.isFullRefund ? 'Fully Refunded' : 'Partially Refunded'}
+                    {preview.isFullRefund
+                      ? 'Fully Refunded'
+                      : preview.nextBalanceDue > 0.01
+                        ? `Owes ${fmt(preview.nextBalanceDue)}`
+                        : 'Partially Refunded (Cleared)'}
                   </strong>
                 </span>
-                <span className="tabular-nums">Net retained: {fmt(preview.remainingAfter)}</span>
+                <span className="tabular-nums">Net bill: {fmt(preview.remainingAfter)}</span>
               </div>
               {preview.restockByProduct.length > 0 && (
                 <p className="text-[11px] text-emerald-700 dark:text-emerald-400">

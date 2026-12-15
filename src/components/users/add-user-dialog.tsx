@@ -18,7 +18,7 @@ import { sendInvitationEmail } from '@/lib/email';
 import { v4 as uuidv4 } from 'uuid';
 import { usePOS } from '@/context/pos-context';
 import { useBranch } from '@/context/branch-context';
-import { effectivePlan, isCoreFeatureBlocked, isTrialActive, staffLimit } from '@/lib/plan';
+import { effectivePlan, getTrialDurationDays, isCoreFeatureBlocked, isTrialActive, staffLimit } from '@/lib/plan';
 
 interface AddUserDialogProps {
     isOpen: boolean;
@@ -49,7 +49,7 @@ export default function AddUserDialog({ isOpen, onOpenChange, businessId, busine
     const [isSubmitting, setIsSubmitting] = React.useState(false);
 
     const onProTrial = isTrialActive(business);
-    const planLabel = onProTrial ? '30-day Pro trial' : `${effectivePlan(business)} plan`;
+    const planLabel = onProTrial ? `${getTrialDurationDays(business)}-day Pro trial` : `${effectivePlan(business)} plan`;
     const limit = staffLimit(business);
     const isReadOnly = isCoreFeatureBlocked(business);
     const totalCurrentSlots = currentUserCount + pendingInvitationCount;

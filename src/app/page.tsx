@@ -103,13 +103,13 @@ const faqItems = [
         qKey: "landing.faq5q",
         aKey: "landing.faq5a",
         question: "Can I manage multiple business locations?",
-        answer: "Yes. Zeneva’s Enterprise Plus plan allows you to sync stock levels, track staff movements, and view unified analytics across multiple storefronts or warehouses from one dashboard."
+        answer: "Yes. Zeneva Pro (and your 14-day Pro trial) supports up to 3 branches, and Zeneva Business gives you unlimited storefronts and warehouses with synced stock levels, staff permissions, and unified analytics from one dashboard."
     },
     {
         qKey: "landing.faq6q",
         aKey: "landing.faq6a",
         question: "Does Zeneva support international payments?",
-        answer: "Yes! Zeneva supports international payments via Paystack. You can accept USD and other global currencies from customers anywhere in the world on our Pro and Enterprise plans."
+        answer: "Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro and Business plans."
     },
     {
         qKey: "landing.faq7q",

@@ -102,7 +102,7 @@ export default function DownloadPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [charIndex, setCharIndex] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
-  const phrases = ["Enter your work email", "Start free, stay free", "Unlock Zen AI insights", "Join 30+ smart retailers"];
+  const phrases = ["Enter your work email", "14-day free Pro trial", "Unlock Zen AI insights", "Powering ₦500M+ in retail sales"];
 
   useEffect(() => {
     setMounted(true);
@@ -747,7 +747,7 @@ export default function DownloadPage() {
                         Download Zeneva Today
                     </h2>
                     <p className="text-slate-400 text-lg font-medium max-w-2xl mx-auto mb-16 leading-relaxed">
-                        Available on the Microsoft Store for Windows desktops and Google Play Store for Android devices. Start free instantly — no trial, no credit card required.
+                        Available on the Microsoft Store for Windows desktops and Google Play Store for Android devices. Start your 14-day free Pro trial instantly — no credit card required.
                     </p>
 
                     {/* Store Badges */}

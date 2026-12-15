@@ -498,7 +498,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                     <div className="mt-4 p-5 sm:p-6 bg-gradient-to-br from-orange-50/90 via-amber-50/60 to-orange-50/90 border border-orange-200/90 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left shadow-sm">
                       <div>
                         <div className="flex items-center justify-center sm:justify-start gap-2 mb-1.5">
-                          <span className="text-[10px] font-black uppercase tracking-wider bg-primary text-white px-2 py-0.5 rounded-full">Free 1-User Plan</span>
+                          <span className="text-[10px] font-black uppercase tracking-wider bg-primary text-white px-2 py-0.5 rounded-full">14-Day Free Pro Trial</span>
                           <span className="text-xs text-slate-600 font-medium">• No credit card needed</span>
                         </div>
                         <h5 className="font-bold text-slate-950 text-base sm:text-lg">Ready to test Zeneva on your shop counter?</h5>
@@ -931,7 +931,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
               <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
               <p className="text-xs font-bold text-slate-950 truncate">Zeneva Retail POS</p>
             </div>
-            <p className="text-[10px] text-slate-500 truncate">Free 1-user plan &bull; Works offline</p>
+            <p className="text-[10px] text-slate-500 truncate">14-day free Pro trial &bull; Works offline</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <Link

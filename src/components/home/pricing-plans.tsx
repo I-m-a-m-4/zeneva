@@ -52,7 +52,13 @@ export function PricingPlans() {
                     <p className="mt-4 text-slate-600 text-sm">{t('pricing.starterDesc')}</p>
 
                     <div className="mt-4">
-                        <span className="text-4xl font-bold tracking-tight">{t('pricing.free')}</span>
+                        <span className="text-4xl font-bold tracking-tight text-slate-900">
+                            {isResolved ? (currency === 'NGN' ? '₦0' : '$0') : t('pricing.free')}
+                        </span>
+                        <span className="text-base font-medium text-slate-500"> / 14 days</span>
+                        <div className="text-xs text-slate-500 font-medium mt-1">
+                            Full Pro features · No credit card required
+                        </div>
                     </div>
                     <ul className="mt-6 space-y-4 text-sm text-slate-700">
                         <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF1')}</li>

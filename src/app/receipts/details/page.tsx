@@ -386,7 +386,7 @@ function ReceiptContent() {
         <Button onClick={handleShare} variant="outline">
           <Share2 className="mr-2 h-4 w-4" /> Share
         </Button>
-        {canVoid && !isReceiptFullyRefunded(receipt) && receipt.status !== 'unpaid' && receipt.status !== 'pending' && (
+        {canVoid && !isReceiptFullyRefunded(receipt) && (
           <Button
             onClick={() => setIsRefundDialogOpen(true)}
             variant="outline"

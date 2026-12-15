@@ -142,9 +142,9 @@ const COMPARISON_FEATURES: FeatureRow[] = [
   },
   {
     category: 'Pricing & Economics',
-    name: 'Free Forever Starter Plan',
-    description: 'Full offline POS, unlimited sales transactions, single lane, zero card markup.',
-    zeneva: 'Free Forever ($0)',
+    name: 'Full-Access Free Pro Trial',
+    description: '14-day full Pro trial on signup: unlimited products, up to 5 staff, 3 branches, offline POS, zero card required.',
+    zeneva: '14-Day Free Pro Trial ($0)',
     loyverse: 'Free (Paid Add-ons)',
     square: 'Free (Charges 2.6% + 10¢)',
     bumpa: 'Trial Only',
@@ -165,7 +165,7 @@ const COMPARISON_FEATURES: FeatureRow[] = [
 const FAQ_ITEMS = [
   {
     q: 'Why should I switch from Loyverse to Zeneva?',
-    a: 'Loyverse starts free, but quickly becomes expensive because employee management, advanced inventory, and integrations require separate monthly subscriptions per store. Furthermore, Loyverse lacks a native Windows desktop app, has no built-in WhatsApp receipt dispatch, and does not provide AI demand forecasting. Zeneva provides all of these natively with a free forever tier for 1 user.'
+    a: 'Loyverse starts free, but quickly becomes expensive because employee management, advanced inventory, and integrations require separate monthly subscriptions per store. Furthermore, Loyverse lacks a native Windows desktop app, has no built-in WhatsApp receipt dispatch, and does not provide AI demand forecasting. Zeneva bundles all of these into one transparent Pro plan — starting with an automatic 14-day free Pro trial.'
   },
   {
     q: 'How does Zeneva differ from Square POS?',
@@ -185,7 +185,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How much does Zeneva cost?',
-    a: 'Zeneva offers a 30-day free trial with full Pro access (unlimited products, full offline POS). Paid plans with up to 5 staff, multi-branch management, and Zen AI analytics start at ₦13,000 / month ($10/mo internationally).'
+    a: 'Every new store automatically starts with a 14-day free Pro trial (unlimited products, up to 5 staff, up to 3 branches, full offline POS — no card required). Paid plans start at ₦13,000 / month ($10/mo internationally) for Pro and ₦33,000 / month ($30/mo) for Business.'
   }
 ];
 
@@ -260,7 +260,7 @@ export default function CompareContent() {
           </div>
 
           <p className="text-xs text-slate-500 mt-4">
-            Free 1-User Plan • No credit card needed • Setup in 2 mins
+            14-Day Free Pro Trial • No credit card needed • Setup in 2 mins
           </p>
         </div>
       </section>
@@ -549,7 +549,7 @@ export default function CompareContent() {
             </div>
 
             <p className="text-xs text-slate-400 mt-6">
-              Free 1-User Plan • No card needed • Setup in 2 mins
+              14-Day Free Pro Trial • No card needed • Setup in 2 mins
             </p>
           </div>
         </div>

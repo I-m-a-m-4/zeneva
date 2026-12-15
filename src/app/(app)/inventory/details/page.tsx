@@ -76,6 +76,7 @@ import { LineChart, Line, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveCo
 import { isCoreFeatureBlocked } from '@/lib/plan';
 import { diffChangedProductFields } from '@/lib/product-write-guards';
 import { createBatchId, toExpiryIsoDate } from '@/lib/batches';
+import { parseExpiryDate } from '@/lib/expiry';
 import { ProductBatchesCard } from '@/components/inventory/product-batches-card';
 import { apiBase } from '@/lib/platform';
 import { UpgradeOverlay } from '@/components/shared/upgrade-overlay';
@@ -128,6 +129,26 @@ import {
 import { ProductStockHistoryChart } from '@/components/inventory/product-stock-history-chart';
 import { TransactionDetailsModal } from '@/components/inventory/transaction-details-modal';
 
+const roundStockQty = (n: number): number => {
+    const num = Number(n);
+    if (!Number.isFinite(num)) return 0;
+    return Math.round(num * 10000) / 10000;
+};
+
+const extractFirstFormError = (errors: Record<string, any>): string | null => {
+    for (const value of Object.values(errors || {})) {
+        if (!value) continue;
+        if (typeof value.message === 'string' && value.message.trim()) {
+            return value.message;
+        }
+        if (typeof value === 'object') {
+            const nested = extractFirstFormError(value);
+            if (nested) return nested;
+        }
+    }
+    return null;
+};
+
 const makeProductSchema = (t: (key: string) => string) => z.object({
     name: z.string().min(3, t('inventory.valNameMin')),
     description: z.string().optional(),
@@ -136,13 +157,25 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
         (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
         z.coerce.number().min(0, t('inventory.valPricePositive')).optional()
     ),
-    costPrice: z.coerce.number().min(0, t('inventory.valCostPositive')).optional(),
-    stock: z.coerce.number().int(t('inventory.valStockWhole')),
+    costPrice: z.preprocess(
+        (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+        z.coerce.number().min(0, t('inventory.valCostPositive')).optional()
+    ),
+    stock: z.coerce.number().finite().transform((n) => roundStockQty(n)),
     sku: z.string().optional(),
-    expiryDate: z.date().optional(),
+    expiryDate: z.preprocess(
+        (val) => {
+            if (val === '' || val === null || val === undefined) return undefined;
+            return parseExpiryDate(val) ?? undefined;
+        },
+        z.date().optional()
+    ),
     category: z.string().optional(),
     categoryType: z.enum(['product', 'service']).default('product'),
-    lowStockThreshold: z.coerce.number().min(0).optional(),
+    lowStockThreshold: z.preprocess(
+        (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+        z.coerce.number().min(0).optional()
+    ),
 
     // Advanced Features & Electronics Tracking
     type: z.enum(['single', 'variant', 'composite']).default('single'),
@@ -975,6 +1008,7 @@ function EditProductContent() {
         if (product) {
             form.reset({
                 ...product,
+                expiryDate: parseExpiryDate(product.expiryDate) ?? undefined,
                 wholesalePrice: sanitizeOptionalUomPrice(product.wholesalePrice),
                 categoryType: product.categoryType || 'product',
                 type: product.type || 'single',
@@ -1150,6 +1184,15 @@ function EditProductContent() {
             // synchronized to the earliest active batch — never overwrite it from the top field.
             if (Array.isArray(product.batches) && product.batches.length > 0) {
                 delete candidateValues.expiryDate;
+            } else {
+                const normalizedExpiry = toExpiryIsoDate(values.expiryDate);
+                if (normalizedExpiry) {
+                    candidateValues.expiryDate = normalizedExpiry;
+                } else if (product.expiryDate) {
+                    candidateValues.expiryDate = null;
+                } else {
+                    delete candidateValues.expiryDate;
+                }
             }
 
             // Only send fields that ACTUALLY changed compared to `product`.
@@ -1173,8 +1216,8 @@ function EditProductContent() {
             // NEVER via an absolute `stock: N` overwrite in `update-product`.
             // This composes cleanly with concurrent cashier sales and writes the matching
             // `inventory_transactions` + `auditLogs` rows atomically using Firestore's live stock.
-            if (submittedStock !== product.stock) {
-                const adjustment = submittedStock - (product.stock || 0);
+            const adjustment = roundStockQty(submittedStock - (Number(product.stock) || 0));
+            if (Math.abs(adjustment) > 0.00001) {
                 const cleanBatchExpiry = adjustment > 0 ? toExpiryIsoDate(newBatchExpiryDate) : undefined;
                 const cleanBatchLot = adjustment > 0 && newBatchNumber.trim() ? newBatchNumber.trim() : undefined;
                 addToQueue({
@@ -1361,6 +1404,24 @@ function EditProductContent() {
     const isLoading = !isMounted || isProductLoading || !firestore;
     const canManageProduct = currentUserProfile?.role === 'admin' || currentUserProfile?.role === 'manager';
 
+    const handleInvalidSubmit = React.useCallback((errors: any) => {
+        const firstMsg = extractFirstFormError(errors) || 'Please check the highlighted fields before saving.';
+        toast({
+            variant: 'destructive',
+            title: 'Cannot Save Product',
+            description: firstMsg,
+        });
+        if (typeof document !== 'undefined') {
+            requestAnimationFrame(() => {
+                const el = document.querySelector('[aria-invalid="true"]') as HTMLElement | null;
+                if (el) {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    el.focus?.();
+                }
+            });
+        }
+    }, [toast]);
+
     if (isLoading) {
         return <EditProductSkeleton />;
     }
@@ -1371,7 +1432,7 @@ function EditProductContent() {
 
     return (
         <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="grid flex-1 auto-rows-max gap-4 w-full max-w-full px-1.5 sm:px-0 overflow-x-hidden">
+            <form onSubmit={form.handleSubmit(onSubmit, handleInvalidSubmit)} noValidate className="grid flex-1 auto-rows-max gap-4 w-full max-w-full px-1.5 sm:px-0 overflow-x-hidden">
                 <div className="flex flex-wrap items-center gap-2 sm:gap-4">
                     <Button variant="outline" size="icon" className="h-7 w-7" asChild>
                         <Link href="/inventory">
@@ -1876,7 +1937,7 @@ function EditProductContent() {
                                                             })()}
                                                             onChange={(e) => {
                                                                 const val = e.target.value;
-                                                                field.onChange(val ? new Date(val) : undefined);
+                                                                field.onChange(val ? (parseExpiryDate(val) ?? undefined) : undefined);
                                                             }}
                                                         />
                                                     </FormControl>
@@ -1896,9 +1957,10 @@ function EditProductContent() {
                                             control={form.control}
                                             name="stock"
                                             render={({ field }) => {
-                                                const currentStock = product?.stock || 0;
-                                                const newTotal = typeof field.value === 'number' ? field.value : parseInt(field.value || '0', 10);
-                                                const addedAmount = newTotal - currentStock;
+                                                const currentStock = roundStockQty(product?.stock || 0);
+                                                const rawVal = typeof field.value === 'number' ? field.value : parseFloat(String(field.value ?? '0'));
+                                                const newTotal = roundStockQty(Number.isFinite(rawVal) ? rawVal : currentStock);
+                                                const addedAmount = roundStockQty(newTotal - currentStock);
 
                                                 return (
                                                     <FormItem className="sm:col-span-2 md:col-span-4 border border-border/60 p-4 rounded-2xl bg-card shadow-sm">
@@ -1929,20 +1991,22 @@ function EditProductContent() {
                                                                 currentStock={currentStock}
                                                                 onApplyCount={(counted, mode) => {
                                                                     if (mode === 'add') {
-                                                                        setQuantityToAddInput(String(counted));
-                                                                        field.onChange(currentStock + counted);
+                                                                        const safeCounted = roundStockQty(counted);
+                                                                        setQuantityToAddInput(String(safeCounted));
+                                                                        field.onChange(roundStockQty(currentStock + safeCounted));
                                                                         toast({
                                                                             title: "Stock Restock Applied 📦",
-                                                                            description: `Added +${counted} units of ${product?.name || 'product'} to stock.`,
+                                                                            description: `Added +${safeCounted} units of ${product?.name || 'product'} to stock.`,
                                                                             variant: "success",
                                                                         });
                                                                     } else {
-                                                                        const added = counted - currentStock;
+                                                                        const safeCounted = roundStockQty(counted);
+                                                                        const added = roundStockQty(safeCounted - currentStock);
                                                                         setQuantityToAddInput(String(added));
-                                                                        field.onChange(counted);
+                                                                        field.onChange(safeCounted);
                                                                         toast({
                                                                             title: "Total Stock Updated 📦",
-                                                                            description: `Stock level set to ${counted} units.`,
+                                                                            description: `Stock level set to ${safeCounted} units.`,
                                                                             variant: "success",
                                                                         });
                                                                     }
@@ -1974,26 +2038,28 @@ function EditProductContent() {
                                                             {product ? (
                                                                 <Input 
                                                                     type="number" 
-                                                                    placeholder="e.g. 9 to add 9 more units" 
+                                                                    step="any"
+                                                                    placeholder="e.g. 9 (decimals like 0.5 or -0.4 allowed)" 
                                                                     value={quantityToAddInput} 
                                                                     disabled={!canManageProduct} 
                                                                     onChange={(e) => {
                                                                         const val = e.target.value;
                                                                         setQuantityToAddInput(val);
-                                                                        const parsed = parseInt(val || '0', 10);
-                                                                        const safeAdded = isNaN(parsed) ? 0 : parsed;
-                                                                        field.onChange(currentStock + safeAdded);
+                                                                        const parsed = parseFloat(val);
+                                                                        const safeAdded = Number.isFinite(parsed) ? roundStockQty(parsed) : 0;
+                                                                        field.onChange(roundStockQty(currentStock + safeAdded));
                                                                     }}
                                                                 />
                                                             ) : (
                                                                 <Input 
                                                                     type="number" 
+                                                                    step="any"
                                                                     placeholder="e.g. 10" 
                                                                     value={field.value ?? 0} 
                                                                     disabled={!canManageProduct} 
                                                                     onChange={(e) => {
-                                                                        const val = parseInt(e.target.value || '0', 10);
-                                                                        field.onChange(isNaN(val) ? 0 : val);
+                                                                        const parsed = parseFloat(e.target.value);
+                                                                        field.onChange(Number.isFinite(parsed) ? roundStockQty(parsed) : 0);
                                                                     }}
                                                                 />
                                                             )}

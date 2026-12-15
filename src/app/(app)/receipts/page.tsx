@@ -1166,7 +1166,7 @@ function ReceiptsContent() {
                                       {canVoid && (
                                         <>
                                           <DropdownMenuSeparator />
-                                          {!isReceiptFullyRefunded(receipt) && receipt.status !== 'unpaid' && receipt.status !== 'pending' && (
+                                          {!isReceiptFullyRefunded(receipt) && (
                                             <DropdownMenuItem
                                               className="text-amber-700 dark:text-amber-400 focus:text-amber-700 cursor-pointer"
                                               onSelect={(e) => {

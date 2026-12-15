@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload, BarChart3, Users, FileDigit, ArrowUpRight, CheckCircle2, Wallet } from "lucide-react";
+import { Eye, Inbox, Share2, Search, MoreHorizontal, Trash2, CheckCircle, Loader2, Upload, BarChart3, Users, FileDigit, ArrowUpRight, CheckCircle2, Wallet, RotateCcw } from "lucide-react";
 import type { Receipt } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePOS } from '@/context/pos-context';
@@ -52,11 +52,15 @@ import {
     isInvoiceOverdue,
 } from "@/components/invoices/invoice-analytics";
 import { RecordPaymentDialog } from "@/components/invoices/record-payment-dialog";
+import { CollectCustomerDebtDialog } from "@/components/invoices/collect-customer-debt-dialog";
+import { ProcessRefundDialog } from "@/components/receipts/process-refund-dialog";
+import { isReceiptFullyRefunded } from "@/lib/refunds";
 import {
     hasReceiptBalanceDue,
     isCreditOrInvoiceReceipt,
     receiptAmountPaid,
     receiptBalanceDue,
+    resolveReceiptCustomerId,
 } from "@/lib/payments";
 
 function InvoiceRowSkeleton() {
@@ -95,6 +99,8 @@ export default function InvoicesPage() {
     const [updatingId, setUpdatingId] = React.useState<string | null>(null);
     const [invoiceToDelete, setInvoiceToDelete] = React.useState<Receipt | null>(null);
     const [invoiceToPay, setInvoiceToPay] = React.useState<Receipt | null>(null);
+    const [invoiceToRefund, setInvoiceToRefund] = React.useState<Receipt | null>(null);
+    const [debtorToCollect, setDebtorToCollect] = React.useState<{ name: string; receipts: Receipt[] } | null>(null);
     const [selectedInvoices, setSelectedInvoices] = React.useState<Set<string>>(new Set());
     const [isDeleting, setIsDeleting] = React.useState(false);
     const [isBulkVoidDialogOpen, setIsBulkVoidDialogOpen] = React.useState(false);
@@ -767,6 +773,21 @@ export default function InvoicesPage() {
                                                         {canVoid && (
                                                             <>
                                                                 <DropdownMenuSeparator />
+                                                                {!isReceiptFullyRefunded(invoice) && (
+                                                                    <DropdownMenuItem
+                                                                        className="cursor-pointer text-amber-700 dark:text-amber-400"
+                                                                        disabled={isReadOnlyStore}
+                                                                        title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
+                                                                        onSelect={(e) => {
+                                                                            e.preventDefault();
+                                                                            if (isReadOnlyStore) return;
+                                                                            setInvoiceToRefund(invoice);
+                                                                        }}
+                                                                    >
+                                                                        <RotateCcw className="me-2 h-4 w-4" />
+                                                                        Return / Refund Items
+                                                                    </DropdownMenuItem>
+                                                                )}
                                                                 <DropdownMenuItem 
                                                                     className="text-destructive cursor-pointer" 
                                                                     disabled={isReadOnlyStore}
@@ -915,6 +936,29 @@ export default function InvoicesPage() {
                                                         </TableCell>
                                                         <TableCell className="text-right">
                                                             <div className="inline-flex items-center gap-1.5 justify-end">
+                                                                {!isReadOnlyStore && debtor.dueAmount > 0.01 && (
+                                                                    <Button
+                                                                        variant="outline"
+                                                                        size="sm"
+                                                                        className="h-8 text-xs gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                                        onClick={() => {
+                                                                            const matchingOpen = allInvoices.filter((inv) => {
+                                                                                if (!hasReceiptBalanceDue(inv)) return false;
+                                                                                if (debtor.customerId) {
+                                                                                    return resolveReceiptCustomerId(inv) === debtor.customerId;
+                                                                                }
+                                                                                const invName = (inv.customer?.name || inv.customerName || '').trim().toLowerCase();
+                                                                                return invName === debtor.name.trim().toLowerCase();
+                                                                            });
+                                                                            if (matchingOpen.length > 0) {
+                                                                                setDebtorToCollect({ name: debtor.name, receipts: matchingOpen });
+                                                                            }
+                                                                        }}
+                                                                    >
+                                                                        <Wallet className="h-3.5 w-3.5" />
+                                                                        <span>Deposit</span>
+                                                                    </Button>
+                                                                )}
                                                                 <Button
                                                                     variant="outline"
                                                                     size="sm"
@@ -969,6 +1013,20 @@ export default function InvoicesPage() {
                 open={!!invoiceToPay}
                 onOpenChange={(open) => !open && setInvoiceToPay(null)}
                 via="invoices"
+            />
+
+            <CollectCustomerDebtDialog
+                customerName={debtorToCollect?.name || ''}
+                unpaidReceipts={debtorToCollect?.receipts || []}
+                open={!!debtorToCollect}
+                onOpenChange={(open) => !open && setDebtorToCollect(null)}
+                via="invoices"
+            />
+
+            <ProcessRefundDialog
+                receipt={invoiceToRefund}
+                open={!!invoiceToRefund}
+                onOpenChange={(open) => !open && setInvoiceToRefund(null)}
             />
 
             {/* Single Invoice Void Dialog */}

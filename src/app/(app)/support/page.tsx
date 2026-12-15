@@ -353,7 +353,7 @@ const faqItems: { question: string; answer: React.ReactNode; id?: string; tags: 
   {
       question: "Does Zeneva offer a free trial for the Pro features?",
       tags: ["trial", "pricing", "pro", "free"],
-      answer: <p className="text-sm">We don't run a trial — we do something better. Our **Starter plan is free forever** (up to 50 products), so there's no countdown and nothing gets taken away. When you need more products, more staff accounts or Zen AI, you can upgrade to Pro or Business at any time, and drop back to Starter whenever you like without losing any of your data.</p>
+      answer: <p className="text-sm">Yes! Every new store automatically starts on a <strong>14-day free Pro trial</strong> with no credit card required — unlocking unlimited products, up to 5 staff accounts, up to 3 branches, offline POS, Smart Bulk Import, Pro reports, and 3 Zen AI trial credits. After 14 days, your account switches to Read-Only mode (all your data stays safely preserved) until you upgrade to Pro or Business.</p>
   }
 ];
 

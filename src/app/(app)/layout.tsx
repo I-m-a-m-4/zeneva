@@ -38,7 +38,7 @@ import { GiftModal } from '@/components/shared/gift-modal';
 import { usePOSCatalog } from '@/context/pos-context';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeToDate, getCountryFromIP } from '@/lib/utils';
-import { isPaidPlan, getTrialDaysRemaining, isPaidPlanExpired, isCoreFeatureBlocked, isTrialActive, isFoundingMerchantEmail } from '@/lib/plan';
+import { isPaidPlan, getTrialDaysRemaining, getTrialDurationDays, isPaidPlanExpired, isCoreFeatureBlocked, isTrialActive, isFoundingMerchantEmail } from '@/lib/plan';
 import { isBusinessOwner } from '@/lib/permissions';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -255,7 +255,9 @@ export default function AuthenticatedLayout({
   const isPremium = businessInstance?.plan === 'pro' || businessInstance?.plan === 'business';
   const isReadOnly = businessInstance ? isCoreFeatureBlocked(businessInstance) : false;
   const trialDaysRemaining = businessInstance ? getTrialDaysRemaining(businessInstance) : null;
-  const showTrialWarning = !isPremium && !isReadOnly && trialDaysRemaining !== null && trialDaysRemaining > 0 && trialDaysRemaining <= 7;
+  const trialDurationDays = businessInstance ? getTrialDurationDays(businessInstance) : 14;
+  const trialWarningThreshold = trialDurationDays <= 14 ? 5 : 7;
+  const showTrialWarning = !isPremium && !isReadOnly && trialDaysRemaining !== null && trialDaysRemaining > 0 && trialDaysRemaining <= trialWarningThreshold;
   const [isDesktopApp, setIsDesktopApp] = React.useState(false);
 
   React.useEffect(() => {
@@ -1802,7 +1804,7 @@ export default function AuthenticatedLayout({
                   <div className="flex items-center gap-2 text-red-700 dark:text-red-400 text-xs sm:text-sm font-medium min-w-0">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
                     <span className="truncate sm:whitespace-normal">
-                      Your 30-day trial or plan has expired. Please upgrade your plan to record sales and manage inventory.
+                      Your free Pro trial or plan has expired. Please upgrade your plan to record sales and manage inventory.
                     </span>
                   </div>
                   <Button size="sm" className="h-7 text-xs bg-red-600 hover:bg-red-700 text-white shrink-0 shadow-sm" asChild>
@@ -1815,7 +1817,7 @@ export default function AuthenticatedLayout({
                   <div className="flex items-center gap-2 text-orange-800 dark:text-orange-300 text-xs sm:text-sm font-medium min-w-0">
                     <Clock className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
                     <span className="truncate sm:whitespace-normal">
-                      Your 30-day Pro trial expires in <strong>{trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'}</strong>. Upgrade your plan to keep full Pro access and uninterrupted trading.
+                      Your {trialDurationDays}-day Pro trial expires in <strong>{trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'}</strong>. Upgrade your plan to keep full Pro access and uninterrupted trading.
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

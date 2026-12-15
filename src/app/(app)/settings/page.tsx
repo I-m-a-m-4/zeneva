@@ -2309,7 +2309,7 @@ function SettingsPageContent() {
                             <CardFooter>
                                 <p className="text-xs text-muted-foreground italic">
                                     {updateStatus.isStoreInstall && !isMobile
-                                        ? 'Microsoft Store sometimes caches the listing for hours after an update is approved. Click "Open Store Updates" and hit "Get updates" in the Store Library, or click "Check for Updates" to download the latest signed release directly with live progress.'
+                                        ? 'Zeneva automatically downloads new signed updates in the background and switches you cleanly to the self-updating desktop edition (removing the old Microsoft Store copy so you never have duplicate icons).'
                                         : t('settings.updatesNote')}
                                 </p>
                             </CardFooter>

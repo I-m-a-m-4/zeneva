@@ -75,9 +75,10 @@ export const createUserProfileDocument = async (
       businessId = businessDocRef.id;
       userRole = 'admin';
       surveyCompleted = false;
-      // No trial date. Starter is free forever, so a countdown here would be a
-      // lie — and it used to be read as a lockout deadline. `trialExpiresAt` is
-      // now written only by the billing flow, for real paying customers.
+      // New Starter businesses automatically receive a 14-day Pro Free Trial
+      // computed from `createdAt` in `src/lib/plan.ts` (pre-cutoff businesses
+      // remain grandfathered on 30 days). `trialExpiresAt` is reserved for
+      // explicit billing/referral extensions.
       let localTimezone = 'Africa/Lagos';
       try {
           localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Lagos';

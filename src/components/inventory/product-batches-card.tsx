@@ -79,7 +79,8 @@ export function ProductBatchesCard({
 
   const handleAddBatch = () => {
     if (!canEdit) return;
-    const qty = Number(addQty);
+    const rawQty = Number(addQty);
+    const qty = Number.isFinite(rawQty) ? Math.round(rawQty * 10000) / 10000 : NaN;
     if (!Number.isFinite(qty) || qty <= 0) {
       toast({
         variant: 'destructive',
@@ -155,7 +156,8 @@ export function ProductBatchesCard({
 
   const handleSaveEdit = (batchId: string) => {
     if (!canEdit) return;
-    const parsedQty = Number(editQty);
+    const rawQty = Number(editQty);
+    const parsedQty = Number.isFinite(rawQty) ? Math.round(rawQty * 10000) / 10000 : NaN;
     if (!Number.isFinite(parsedQty) || parsedQty < 0) {
       toast({
         variant: 'destructive',
@@ -258,7 +260,8 @@ export function ProductBatchesCard({
                 <Input
                   id="new-batch-qty"
                   type="number"
-                  min={1}
+                  step="any"
+                  min={0.0001}
                   placeholder="e.g. 50"
                   value={addQty}
                   onChange={(e) => setAddQty(e.target.value)}
@@ -333,6 +336,7 @@ export function ProductBatchesCard({
                         <Label className="text-[11px]">Quantity ({baseUnitLabel})</Label>
                         <Input
                           type="number"
+                          step="any"
                           min={0}
                           value={editQty}
                           onChange={(e) => setEditQty(e.target.value)}

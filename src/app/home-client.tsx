@@ -115,11 +115,11 @@ const faqItems = [
     },
     {
         question: "Can I manage multiple business locations?",
-        answer: "Yes. Zeneva’s Enterprise Plus plan allows you to sync stock levels, track staff movements, and view unified analytics across multiple storefronts or warehouses from one dashboard."
+        answer: "Yes. Zeneva Pro (and your 14-day Pro trial) supports up to 3 branches, and Zeneva Business gives you unlimited storefronts and warehouses with synced stock levels, staff permissions, and unified analytics from one dashboard."
     },
     {
         question: "Does Zeneva support international payments?",
-        answer: "Yes! Zeneva now supports international payments via Paystack. You can accept USD and other global currencies from customers anywhere in the world on our Pro and Enterprise plans."
+        answer: "Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro and Business plans."
     },
     {
         question: "Can Zeneva replace my existing POS or inventory system?",
@@ -229,7 +229,7 @@ export default function Home() {
     const [isDeleting, setIsDeleting] = useState(false);
     const [charIndex, setCharIndex] = useState(0);
 
-    const phrases = ["Enter your work email", "Start free, stay free", "Unlock Zen AI insights", "Join 30+ smart retailers"];
+    const phrases = ["Enter your work email", "14-day free Pro trial", "Unlock Zen AI insights", "Powering ₦500M+ in retail sales"];
 
     useEffect(() => {
         const timeout = setTimeout(() => {
@@ -1137,7 +1137,7 @@ export default function Home() {
                                     Choose the Perfect Plan for Your Business
                                 </h2>
                                 <p className="text-lg text-slate-500 tracking-tight font-dm-sans">
-                                    Start free and stay free for as long as you like — no trial, no countdown, no credit card. Upgrade the day your shop outgrows it.
+                                    Every new store starts with a free 14-day Pro trial — full Pro features unlocked, no credit card required. Upgrade to Pro or Business when you are ready.
                                 </p>
                             </div>
 
@@ -1160,25 +1160,26 @@ export default function Home() {
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                                {/* Starter Plan */}
+                                {/* 14-Day Pro Trial */}
                                 <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-lg shadow-sm">
-                                    <h3 className="text-lg font-semibold leading-5">Starter</h3>
-                                    <p className="mt-4 text-slate-500 text-sm">For new businesses getting started with inventory management.</p>
+                                    <h3 className="text-lg font-semibold leading-5">14-Day Pro Trial</h3>
+                                    <p className="mt-4 text-slate-500 text-sm">Automatic on signup — experience full Zeneva Pro features before paying a kobo.</p>
 
                                     <div className="mt-4">
-                                        <span className="text-4xl font-bold tracking-tight">Free</span>
+                                        <span className="text-4xl font-bold tracking-tight">₦0</span>
+                                        <span className="text-base font-medium text-slate-500"> / 14 days</span>
                                     </div>
                                     <ul className="mt-6 space-y-4 text-sm">
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Up to 50 products</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> 1 Staff Account</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Standard POS (Unlimited Sales)</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Basic Analytics</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Invoicing & Receipts</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> <b>Free Online Storefront</b></li>
+                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Unlimited products & offline POS</li>
+                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Up to 5 Staff Accounts (RBAC)</li>
+                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Up to 3 Store Branches</li>
+                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Smart Bulk Import & Pro Reports</li>
+                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Invoicing, Receipts & 3 Zen AI Credits</li>
+                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> <b>Free Online Storefront · No Card Needed</b></li>
                                     </ul>
                                     <div className="mt-auto pt-6">
                                         <Button asChild size="lg" className="w-full">
-                                            <Link href="/signup">Get Started for Free</Link>
+                                            <Link href="/signup">Start 14-Day Free Pro Trial</Link>
                                         </Button>
                                     </div>
                                 </div>

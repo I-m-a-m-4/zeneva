@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react';
 import { Clock, ShieldCheck, RefreshCw } from 'lucide-react';
 import { format } from 'date-fns';
 import { safeToDate } from '@/lib/utils';
-import { isPaidPlan, isPaidPlanExpired, effectivePlan, isTrialExpired, getTrialDaysRemaining } from '@/lib/plan';
+import { isPaidPlan, isPaidPlanExpired, effectivePlan, isTrialExpired, getTrialDaysRemaining, getTrialDurationDays } from '@/lib/plan';
 
 interface TrialCountdownProps {
   /** The business whose billing status is being shown. */
@@ -21,8 +21,8 @@ interface TrialCountdownProps {
  * Shows:
  * - Paid plan counting down to renewal
  * - Paid plan that has lapsed (Read-Only Mode)
- * - 30-day trial countdown
- * - 30-day trial ended (Read-Only Mode)
+ * - Active Pro free trial countdown (14 days for new signups; 30 days for grandfathered accounts)
+ * - Free trial ended (Read-Only Mode)
  */
 const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate }) => {
     const paid = isPaidPlan(business);
@@ -30,6 +30,7 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
     const plan = effectivePlan(business);
     const trialExpired = isTrialExpired(business);
     const trialDays = getTrialDaysRemaining(business);
+    const trialDurationDays = getTrialDurationDays(business);
 
     const renewalDate = React.useMemo(() => {
         const candidate = business?.trialExpiresAt ? safeToDate(business.trialExpiresAt) : (expiryDate ?? null);
@@ -90,7 +91,7 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
             <div className="flex items-center gap-3">
                 <RefreshCw className="h-8 w-8 text-amber-500" />
                 <div>
-                    <p className="text-lg font-semibold text-amber-600">30-Day Free Trial Ended — Read-Only Mode</p>
+                    <p className="text-lg font-semibold text-amber-600">{trialDurationDays}-Day Pro Free Trial Ended — Read-Only Mode</p>
                     <p className="text-xs text-muted-foreground">
                         Your products, receipts, and customers are safely preserved. Upgrade to Pro or Business to record sales and make changes.
                     </p>
@@ -99,13 +100,13 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
         );
     }
 
-    // Active 30-day trial.
+    // Active Pro free trial.
     if (!paid) {
         return (
             <div className="flex items-center gap-3">
                 <Clock className="h-8 w-8 text-orange-500" />
                 <div>
-                    <p className="text-lg font-semibold text-orange-600">30-Day Pro Free Trial — {trialDays} {trialDays === 1 ? 'day' : 'days'} remaining</p>
+                    <p className="text-lg font-semibold text-orange-600">{trialDurationDays}-Day Pro Free Trial — {trialDays} {trialDays === 1 ? 'day' : 'days'} remaining</p>
                     <p className="text-xs text-muted-foreground">
                         Full Pro access unlocked (up to 5 staff, bulk product image import, multi-branch &amp; Pro reports). Upgrade anytime to continue without interruption.
                     </p>

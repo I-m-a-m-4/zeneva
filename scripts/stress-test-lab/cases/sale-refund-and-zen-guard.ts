@@ -190,8 +190,8 @@ export async function run() {
     assert.equal(importedPlan.restockByProduct.length, 0, 'stockDeducted: false must suppress phantom restock');
   }
 
-  // 3. Unpaid invoice cannot be refunded
-  const unpaidInvoice: Receipt = { ...baseReceipt, id: 'inv-1', paymentMethod: 'Invoice', status: 'unpaid' };
+  // 3. Unpaid invoice cannot be physically cash-refunded, BUT CAN be returned with `deduct_debt` to reduce customer debt
+  const unpaidInvoice: Receipt = { ...baseReceipt, id: 'inv-1', paymentMethod: 'Invoice', status: 'unpaid', amountPaid: 0, balanceDue: 30000 };
   const unpaidPlan = buildRefundPlan({
     receipt: unpaidInvoice,
     items: 'full',
@@ -200,7 +200,50 @@ export async function run() {
     refundId: 'ref-inv',
     products,
   });
-  assert.equal(unpaidPlan.ok, false, 'Unpaid invoices cannot be refunded');
+  assert.equal(unpaidPlan.ok, false, 'Unpaid invoices cannot be physically refunded as cash');
+
+  // 3b. Returning 1 Carton on unpaid ₦30,000 invoice via `deduct_debt` reduces debt & restocks without handing out cash
+  const unpaidDebtReturn = buildRefundPlan({
+    receipt: unpaidInvoice,
+    items: [{ lineIndex: 0, quantity: 1 }],
+    method: 'Debt Credit',
+    settlementMode: 'deduct_debt',
+    reason: 'Customer returned unopened carton from credit bill',
+    restock: true,
+    refundId: 'ref-inv-debt-1',
+    products,
+    now: new Date('2026-12-07T11:30:00Z'),
+  });
+  assert.equal(unpaidDebtReturn.ok, true, 'Unpaid invoice return with deduct_debt must succeed');
+  if (unpaidDebtReturn.ok) {
+    assert.equal(unpaidDebtReturn.debtReduced, 10754.72);
+    assert.equal(unpaidDebtReturn.cashReturned, 0, 'Unpaid debt-credit return must hand out ₦0 physical cash');
+    assert.equal(unpaidDebtReturn.nextBalanceDue, 19245.28, 'Remaining debt must drop from ₦30,000 by exact returned value');
+    assert.equal(unpaidDebtReturn.nextStatus, 'unpaid');
+    assert.equal(unpaidDebtReturn.restockByProduct[0]?.baseUnits, 12);
+    assert.equal(unpaidDebtReturn.refundRecord.method, 'Debt Credit');
+  }
+
+  // 3c. Returning ALL remaining items on unpaid invoice via `deduct_debt` clears debt to ₦0 and marks refunded
+  if (unpaidDebtReturn.ok) {
+    const unpaidFullReturn = buildRefundPlan({
+      receipt: unpaidDebtReturn.updatedReceipt,
+      items: 'full',
+      method: 'Debt Credit',
+      settlementMode: 'deduct_debt',
+      reason: 'Customer returned rest of order',
+      restock: true,
+      refundId: 'ref-inv-debt-2',
+      products,
+      now: new Date('2026-12-07T12:30:00Z'),
+    });
+    assert.equal(unpaidFullReturn.ok, true);
+    if (unpaidFullReturn.ok) {
+      assert.equal(unpaidFullReturn.nextBalanceDue, 0);
+      assert.equal(unpaidFullReturn.cashReturned, 0);
+      assert.equal(unpaidFullReturn.nextStatus, 'refunded');
+    }
+  }
 
   // 4. Optimistic product stock overlay applies pending refund-receipt restocks
   const overlayed = applyQueuedProductActions(products, [
@@ -351,8 +394,8 @@ export async function run() {
   const receiptRuleBlock = rulesSrc.slice(receiptRuleStart, nextRuleStart > receiptRuleStart ? nextRuleStart : receiptRuleStart + 3000);
   assert.ok(
     receiptRuleBlock.includes("hasPermission('void_sales')") &&
-      receiptRuleBlock.includes("hasOnly(['status', 'refundedAmount', 'refunds', 'lastRefundedAt', 'updatedAt'])"),
-    'Receipt refund rule must require void_sales and strictly limit mutable keys to refund fields',
+      receiptRuleBlock.includes("hasOnly(['status', 'refundedAmount', 'refunds', 'lastRefundedAt', 'balanceDue', 'amountPaid', 'updatedAt'])"),
+    'Receipt refund rule must require void_sales and strictly limit mutable keys to refund & balance fields',
   );
   assert.ok(
     !receiptRuleBlock.includes("hasOnly(['status', 'total'"),

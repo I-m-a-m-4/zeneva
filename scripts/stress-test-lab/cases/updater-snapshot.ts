@@ -65,7 +65,12 @@ export async function run(context: LabContext) {
   assert.ok(statusSrc.includes('requestUpdateCheck'), 'update-status must expose requestUpdateCheck');
   assert.ok(statusSrc.includes('isStoreInstall'), 'update-status must track Microsoft Store install state');
   assert.ok(updaterSrc.includes('onCheckRequested(runUpdateCheck)'), 'TauriUpdater must register shared check handler');
-  assert.ok(updaterSrc.includes('if (isStoreInstall && !manual)'), 'TauriUpdater must skip silent background download on Store builds while honoring manual triggers');
+  assert.ok(!updaterSrc.includes('if (isStoreInstall && !manual)'), 'TauriUpdater must automatically check and download signed updates on Microsoft Store builds too');
+  assert.ok(
+    updaterSrc.includes("invoke<StandaloneInstall | null>('standalone_install_status')") &&
+      updaterSrc.includes("invoke('launch_standalone_app'"),
+    'TauriUpdater must hand off directly to the newly installed standalone build on Store restarts so WindowsInstallCoordinator uproots the old Store copy',
+  );
   assert.ok(titleBarSrc.includes("update.phase === 'downloading' || update.phase === 'ready'"), 'DesktopTitleBar must only show pill during downloading/ready phases');
   assert.ok(settingsSrc.includes('useUpdateStatus()'), 'Settings Updates card must subscribe to shared update status');
   assert.ok(settingsSrc.includes('requestUpdateCheck({ manual: true })'), 'Settings Check for Updates must trigger shared TauriUpdater flow');

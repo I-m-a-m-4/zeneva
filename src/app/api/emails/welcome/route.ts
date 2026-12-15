@@ -61,7 +61,7 @@ export async function POST(req: Request) {
         <img src="https://res.cloudinary.com/dd1czj85j/image/upload/v1789026565/zeneva/zeneva_email_3d_first_sale_1789026565531.jpg" alt="Welcome to Zeneva" width="280" height="280" style="display: block; border-radius: 24px; width: 100%; max-width: 280px; height: auto; margin: 0 auto;" />
       </div>
       <p style="font-size: 16px; color: #4b5563; line-height: 1.6; margin-bottom: 24px; text-align: center;">
-        Hi ${name}, ${bName} is ready for your first catalog item. Add an item, snap a barcode, or record a quick sale in under 30 seconds.
+        Hi ${name}, ${bName} is live on your free 14-day Pro trial (no card required — full Pro features unlocked). Add an item, snap a barcode, or record a quick sale in under 30 seconds.
       </p>
       <div style="text-align: center; margin-top: 32px;">
         <a href="https://zeneva.space/dashboard" style="background-color: #ea580c; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 9999px; font-weight: bold; display: inline-block;">

@@ -396,7 +396,9 @@ export interface SalePaymentRecord {
     via?: 'pos' | 'invoices' | 'receipts' | 'customers' | 'zen-ai';
 }
 
-export type RefundMethod = 'Cash' | 'Card' | 'Bank Transfer' | 'Store Credit';
+export type RefundMethod = 'Cash' | 'Card' | 'Bank Transfer' | 'Store Credit' | 'Debt Credit';
+
+export type RefundSettlementMode = 'deduct_debt' | 'cash_refund';
 
 export interface SaleRefundItem {
     lineIndex: number;
@@ -418,6 +420,12 @@ export interface SaleRefundRecord {
     method: RefundMethod;
     reason: string;
     amount: number;
+    /** How this return was settled when the invoice had an unpaid balance ('deduct_debt' vs 'cash_refund'). */
+    settlementMode?: RefundSettlementMode;
+    /** Portion of `amount` applied directly to reduce the customer's unpaid balance on this invoice. */
+    debtReduced?: number;
+    /** Portion of `amount` physically refunded to the customer via Cash / Bank Transfer / Card / Store Credit. */
+    cashReturned?: number;
     items: SaleRefundItem[];
     restock: boolean;
     via?: 'pos' | 'zen-ai';

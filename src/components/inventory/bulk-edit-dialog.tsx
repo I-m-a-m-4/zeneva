@@ -233,14 +233,14 @@ export default function BulkEditDialog({
           case 'stock_add': {
             const delta = parseFloat(trimmed);
             if (Number.isFinite(delta)) {
-              next[product.id] = { ...row, stock: row.stock + delta };
+              next[product.id] = { ...row, stock: Math.round((row.stock + delta) * 10000) / 10000 };
             }
             break;
           }
           case 'stock_exact': {
             const val = parseFloat(trimmed);
             if (Number.isFinite(val)) {
-              next[product.id] = { ...row, stock: val };
+              next[product.id] = { ...row, stock: Math.round(val * 10000) / 10000 };
             }
             break;
           }
@@ -728,6 +728,7 @@ export default function BulkEditDialog({
                           <TableCell className="py-2">
                             <Input
                               type="number"
+                              step="any"
                               value={row.stock}
                               onChange={(e) =>
                                 handleFieldChange(product.id, 'stock', e.target.value)

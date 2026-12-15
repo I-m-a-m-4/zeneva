@@ -363,7 +363,7 @@ export const RestockSheetProposal = React.memo(function RestockSheetProposal({
     if (isReadOnly) {
       toast({
         title: 'Trial Expired (Read-Only Mode)',
-        description: 'Your 30-day trial or plan has expired. Please upgrade to record stock updates.',
+        description: 'Your free Pro trial or plan has expired. Please upgrade to record stock updates.',
         variant: 'destructive',
       });
       return;

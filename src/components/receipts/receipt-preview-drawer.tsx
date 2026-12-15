@@ -238,7 +238,7 @@ export function ReceiptPreviewDrawer({
               </Button>
               {canVoid && (
                 <div className="flex items-center gap-1.5">
-                  {onRequestRefund && !isReceiptFullyRefunded(receipt) && receipt.status !== 'unpaid' && receipt.status !== 'pending' && (
+                  {onRequestRefund && !isReceiptFullyRefunded(receipt) && (
                     <Button
                       variant="outline"
                       size="sm"

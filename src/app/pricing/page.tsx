@@ -5,14 +5,14 @@ import PricingContent from './pricing-content';
 export const metadata: Metadata = {
   title: 'Pricing Plans | Zeneva POS & Inventory Management',
   description:
-    'Transparent POS and inventory management pricing for Nigerian and global retailers. Start at ₦0/$0 on Starter, or scale with Pro (₦13,000/$10/mo) and Business (₦33,000/$30/mo) — billed monthly or yearly.',
+    'Transparent POS and inventory management pricing for Nigerian and global retailers. Start with a free 14-day Pro trial (no card required), then scale with Pro (₦13,000/$10/mo) or Business (₦33,000/$30/mo) — billed monthly or yearly.',
   alternates: {
     canonical: '/pricing',
   },
   openGraph: {
     title: 'Zeneva Pricing - Scale Your Retail Business',
     description:
-      'Start at ₦0/$0 on Starter, or upgrade to Pro (₦13,000/$10/mo) and Business (₦33,000/$30/mo) for multi-branch retail, RBAC, and Zen AI.',
+      'Start with a free 14-day Pro trial (no card required), then upgrade to Pro (₦13,000/$10/mo) or Business (₦33,000/$30/mo) for multi-branch retail, RBAC, and Zen AI.',
     url: 'https://zeneva.space/pricing',
     siteName: 'Zeneva',
     images: [
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Zeneva Pricing - Scale Your Retail Business',
     description:
-      'Starter (₦0/$0), Pro (₦13,000/$10/mo), and Business (₦33,000/$30/mo) POS & inventory plans for retail stores.',
+      '14-Day Free Pro Trial (₦0/$0), Pro (₦13,000/$10/mo), and Business (₦33,000/$30/mo) POS & inventory plans for retail stores.',
     images: ['https://zeneva.space/zeneva-og-image.png?v=5'],
   },
 };
@@ -59,23 +59,23 @@ const pricingJsonLd = {
       offers: [
         {
           '@type': 'Offer',
-          name: 'Starter Plan (Nigeria)',
+          name: '14-Day Free Pro Trial (Nigeria)',
           price: '0',
           priceCurrency: 'NGN',
           availability: 'https://schema.org/InStock',
           url: 'https://zeneva.space/pricing',
           description:
-            'Unlimited products, 1 staff account, standard offline-first POS, basic analytics, invoicing & receipts, and free online storefront.',
+            'Automatic 14-day Pro trial on signup: unlimited products, up to 5 staff accounts, up to 3 branches, offline-first POS, Smart Bulk Import, Pro reports, and online storefront.',
         },
         {
           '@type': 'Offer',
-          name: 'Starter Plan (International)',
+          name: '14-Day Free Pro Trial (International)',
           price: '0',
           priceCurrency: 'USD',
           availability: 'https://schema.org/InStock',
           url: 'https://zeneva.space/pricing',
           description:
-            'Unlimited products, 1 staff account, standard offline-first POS, basic analytics, invoicing & receipts, and free online storefront.',
+            'Automatic 14-day Pro trial on signup: unlimited products, up to 5 staff accounts, up to 3 branches, offline-first POS, Smart Bulk Import, Pro reports, and online storefront.',
         },
         {
           '@type': 'Offer',
@@ -217,18 +217,18 @@ const pricingJsonLd = {
       mainEntity: [
         {
           '@type': 'Question',
-          name: 'Can I use Zeneva for free?',
+          name: 'Can I try Zeneva for free?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes! Our Starter plan is 100% free forever for small shops with up to 50 products. There is no trial and no countdown — it includes our robust POS and basic analytics for as long as you want to use it.',
+            text: 'Yes! Every new store automatically starts on a 14-day free Pro trial with no credit card required — including unlimited products, up to 5 staff accounts, up to 3 branches, offline POS, Smart Bulk Import, Pro reports, and 3 Zen AI trial credits.',
           },
         },
         {
           '@type': 'Question',
-          name: 'Is there a free trial?',
+          name: 'What happens when my 14-day Pro trial ends?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: "There's something better: a free plan that never expires. Rather than giving you 30 days and taking it away, Starter is free forever. When you're ready for more products, staff accounts or Zen AI, you can upgrade at any time — and you can go back to Starter whenever you like.",
+            text: 'Your store moves to Read-Only mode — you never lose your data. All your products, sales history, receipts, and customers stay safely preserved and viewable anytime. Simply upgrade to Pro or Business to resume recording sales and editing inventory.',
           },
         },
         {
@@ -236,7 +236,7 @@ const pricingJsonLd = {
           name: 'What happens if I stop paying for Pro or Business?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: "You keep everything. Your products, sales history and receipts stay exactly where they are, and you can keep selling — your account simply returns to the free Starter plan. You'll pause on premium features like Zen AI and advanced reports until you renew.",
+            text: 'Your data stays 100% yours. Your products, sales history, and receipts remain safely viewable in Read-Only mode until you renew your Pro or Business subscription to resume live POS sales and inventory updates.',
           },
         },
         {
@@ -260,7 +260,7 @@ const pricingJsonLd = {
           name: 'Do you offer discounts for non-profits?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'We support businesses that give back. Please reach out to our team at zenevapos@gmail.com to discuss special pricing for registered charitable organizations.',
+            text: 'We support businesses that give back. Please reach out to our team at hello@zeneva.space to discuss special pricing for registered charitable organizations.',
           },
         },
         {
@@ -268,7 +268,7 @@ const pricingJsonLd = {
           name: 'Can I accept international payments?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes! Zeneva now supports international payments via our Paystack integration. You can accept USD and other global currencies from cards anywhere in the world on our Pro and Enterprise plans.',
+            text: 'Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro and Business plans.',
           },
         },
         {

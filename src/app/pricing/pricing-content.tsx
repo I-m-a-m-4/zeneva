@@ -136,9 +136,12 @@ export default function PricingContent() {
                                 <p className="mt-4 text-slate-500 text-sm">{t('pricing.starterDesc')}</p>
 
                                 <div className="mt-4">
-                                    <span className="text-4xl font-bold tracking-tight text-slate-900">{t('pricing.free')}</span>
+                                    <span className="text-4xl font-bold tracking-tight text-slate-900">
+                                        {isResolved ? (currency === 'NGN' ? '₦0' : '$0') : t('pricing.free')}
+                                    </span>
+                                    <span className="text-base font-medium text-slate-500"> / 14 days</span>
                                     <div className="text-xs text-slate-500 font-medium mt-1">
-                                        {isResolved ? (currency === 'NGN' ? '₦0 · No credit card required' : '$0 · No credit card required') : 'No credit card required'}
+                                        Full Pro features · No credit card required
                                     </div>
                                 </div>
                                 <ul className="mt-6 space-y-4 text-sm flex-1">

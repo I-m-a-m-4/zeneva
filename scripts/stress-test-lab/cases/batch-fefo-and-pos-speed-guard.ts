@@ -432,6 +432,59 @@ export async function run() {
   assert.equal(prodPatch.batches[0].quantity, 50);
   checks++;
 
+  // 19. Guard against "Expected date, received string" Zod trap on Product Details / Add Product
+  //     when a product's expiryDate is stored as an ISO string (e.g. '2028-06-30') or synced via FEFO batches.
+  const detailsSrc = readFileSync(join(projectRoot, 'src/app/(app)/inventory/details/page.tsx'), 'utf8');
+  const addSrc = readFileSync(join(projectRoot, 'src/app/(app)/inventory/add/page.tsx'), 'utf8');
+  assert.ok(
+    !detailsSrc.includes('expiryDate: z.date().optional()') &&
+      detailsSrc.includes('parseExpiryDate(val)') &&
+      detailsSrc.includes('expiryDate: parseExpiryDate(product.expiryDate) ?? undefined'),
+    'Inventory Details must preprocess string/Timestamp expiryDate and normalize it in form.reset so multi-batch & imported products never fail Zod validation',
+  );
+  assert.ok(
+    !addSrc.includes('expiryDate: z.date().optional()') && addSrc.includes('parseExpiryDate(val)'),
+    'Inventory Add must preprocess expiryDate instead of strict z.date().optional()',
+  );
+  const { diffChangedProductFields } = await import('../../../src/lib/product-write-guards');
+  const noDiff = diffChangedProductFields(
+    { name: 'Drug A', price: 2700, expiryDate: '2028-06-30' },
+    { name: 'Drug A', price: 2700, expiryDate: new Date(2028, 5, 30) },
+  );
+  assert.equal(
+    noDiff.expiryDate,
+    undefined,
+    'diffChangedProductFields must treat equivalent ISO string and Date expiryDate values as unchanged',
+  );
+  checks++;
+
+  // 20. Guard against decimal-stock, IEEE-754 float glitch, datetime-local entry date, and silent save traps
+  //     reported on imported products (e.g. SUDREX stock: 370.4 + 830 -> 1200.4 cleanly, not +830.0000000000001).
+  const quickRestockSrc = readFileSync(join(projectRoot, 'src/components/inventory/quick-restock-modal.tsx'), 'utf8');
+  assert.ok(
+    !detailsSrc.includes(".int(t('inventory.valStockWhole'))") &&
+      detailsSrc.includes('roundStockQty') &&
+      detailsSrc.includes('step="any"') &&
+      detailsSrc.includes('handleInvalidSubmit') &&
+      detailsSrc.includes('noValidate'),
+    'Inventory Details must allow decimal stock, round IEEE-754 floats, use step="any", and surface validation errors clearly',
+  );
+  assert.ok(
+    !addSrc.includes(".int(t('inventory.valStockWhole'))") &&
+      !addSrc.includes('type="datetime-local"') &&
+      addSrc.includes('step="any"') &&
+      addSrc.includes('handleInvalidSubmit') &&
+      addSrc.includes('noValidate'),
+    'Inventory Add must allow decimal stock, use plain type="date" for Entry Date (no datetime-local trap), and surface validation errors',
+  );
+  assert.ok(
+    !quickRestockSrc.includes('type="datetime-local"') &&
+      !quickRestockSrc.includes('parseInt(quantityToAdd') &&
+      quickRestockSrc.includes('step="any"'),
+    'QuickRestockModal must parse decimal stock with parseFloat + step="any" and use plain type="date" for Entry Date',
+  );
+  checks++;
+
   return {
     passed: true,
     details: {

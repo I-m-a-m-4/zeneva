@@ -29,13 +29,13 @@ type UserLike = {
   branchId?: string | null;
 } | null | undefined;
 
-/** Maximum branch count allowed for the business's current feature tier (3 during active 30-day Pro trial). */
+/** Maximum branch count allowed for the business's current feature tier (3 during active Pro Free Trial). */
 export function branchLimit(business: BusinessLike): number {
   return BRANCH_LIMITS[featurePlan(business)];
 }
 
 /**
- * True when the business has an active (non-read-only) 30-day Pro trial,
+ * True when the business has an active (non-read-only) Pro Free Trial,
  * paid Pro, or Business plan that unlocks multi-branch management.
  */
 export function hasMultiBranchAccess(business: BusinessLike): boolean {

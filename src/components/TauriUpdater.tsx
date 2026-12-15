@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 import { check } from '@tauri-apps/plugin-updater';
-import { relaunch } from '@tauri-apps/plugin-process';
+import { exit, relaunch } from '@tauri-apps/plugin-process';
+import { invoke } from '@tauri-apps/api/core';
 import {
   onCheckRequested,
   onRestartRequested,
@@ -13,15 +14,21 @@ import {
 } from '@/lib/update-status';
 import { prepareForRestart } from '@/lib/sqlite-sync';
 
+type StandaloneInstall = {
+  path: string;
+  version: string;
+};
+
 /**
- * Headless updater: checks for and downloads desktop updates in the background
- * (and on manual trigger from Settings), publishing live progress to the shared
- * update store consumed by BOTH DesktopTitleBar and the Settings Updates card.
+ * Headless updater: checks for and downloads signed GitHub Release updates in
+ * the background (and on manual trigger from Settings), publishing live progress
+ * to the shared update store consumed by BOTH DesktopTitleBar and Settings.
  *
- * Microsoft Store (`WindowsApps`) builds skip *automatic* silent background
- * `.exe` downloads to respect Store certification policy, while still honoring
- * explicit manual checks from Settings and exposing `isStoreInstall` so Settings
- * can also jump directly to Microsoft Store's Downloads & Updates screen.
+ * Also runs on Microsoft Store (`WindowsApps`) installs: once the user clicks
+ * Restart, the signed currentUser NSIS installer installs the auto-updating
+ * standalone build, hands off directly to it via `launch_standalone_app`, and
+ * `WindowsInstallCoordinator` backs up Store offline data and uproots the old
+ * Store copy (`Remove-AppxPackage`) so only one Zeneva app remains.
  */
 export function TauriUpdater() {
   const updateRef = useRef<any>(null);
@@ -59,6 +66,42 @@ export function TauriUpdater() {
         await updateRef.current.install();
       }
 
+      // 3. When upgrading out of a Microsoft Store (`WindowsApps`) container,
+      //    `update.install()` runs the silent currentUser NSIS installer to
+      //    place the auto-updating standalone app in `%LOCALAPPDATA%\zeneva`.
+      //    Wait briefly for NSIS to finish writing the new binary & uninstall
+      //    registry entry, then launch the standalone app directly (instead of
+      //    relaunching the old Store exe) so `WindowsInstallCoordinator`
+      //    immediately backs up Store data and uproots the Store copy cleanly.
+      const isStoreInstall = await detectStoreInstall();
+      if (isStoreInstall) {
+        const targetVersion = String(updateRef.current?.version || '').trim();
+        let fallbackPath: string | null = null;
+        for (let attempt = 0; attempt < 25; attempt++) {
+          try {
+            const standalone = await invoke<StandaloneInstall | null>('standalone_install_status');
+            if (standalone?.path) {
+              fallbackPath = standalone.path;
+              if (!targetVersion || standalone.version === targetVersion) {
+                await invoke('launch_standalone_app', { path: standalone.path });
+                await exit(0);
+                return;
+              }
+            }
+          } catch (handoffErr) {
+            console.warn('Standalone handoff attempt failed:', handoffErr);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+        if (fallbackPath) {
+          try {
+            await invoke('launch_standalone_app', { path: fallbackPath });
+            await exit(0);
+            return;
+          } catch {}
+        }
+      }
+
       await relaunch();
     } catch (err) {
       console.error('Failed to install and relaunch:', err);
@@ -92,14 +135,11 @@ export function TauriUpdater() {
         return inFlightRef.current;
       }
 
-      // On automatic background startup inside Microsoft Store container (WindowsApps),
-      // skip silent external `.exe` downloads to respect Microsoft Store certification.
-      // Explicit manual triggers from Settings still run so users stuck behind a stale
-      // Store cache can pull the signed release with live progress + safe SQLite restart.
-      if (isStoreInstall && !manual) {
-        console.log('Running inside Microsoft Store package (WindowsApps). Skipping silent background check.');
-        return { status: 'up-to-date' };
-      }
+      // Keep `isStoreInstall` published for Settings/handoff, while allowing BOTH
+      // standalone and Microsoft Store builds to check & download signed GitHub
+      // releases automatically in the background (so Store users never stay stuck
+      // behind Store cache delays and seamlessly migrate to the single auto-updating app).
+      void isStoreInstall;
 
       const task = (async (): Promise<UpdateCheckResult> => {
         if (manual) {

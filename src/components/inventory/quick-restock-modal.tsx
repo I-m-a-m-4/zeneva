@@ -76,10 +76,12 @@ export function QuickRestockModal({
         return calculateProductDemandForecast(product, receipts, 30);
     }, [product, receipts]);
 
-    const currentStock = product?.stock || 0;
-    const enteredQty = parseInt(quantityToAdd, 10) || 0;
-    const addedAmount = enteredQty * activeMultiplier;
-    const newTotal = currentStock + addedAmount;
+    const roundStockQty = (n: number) => Math.round((Number(n) || 0) * 10000) / 10000;
+    const currentStock = roundStockQty(product?.stock || 0);
+    const parsedQty = parseFloat(quantityToAdd);
+    const enteredQty = Number.isFinite(parsedQty) ? roundStockQty(parsedQty) : 0;
+    const addedAmount = roundStockQty(enteredQty * activeMultiplier);
+    const newTotal = roundStockQty(currentStock + addedAmount);
     const currentBreakdown = formatStockBreakdown(currentStock, product?.baseUnit, product?.uomConversions);
     const newTotalBreakdown = formatStockBreakdown(newTotal, product?.baseUnit, product?.uomConversions);
 
@@ -101,8 +103,12 @@ export function QuickRestockModal({
 
         isSavingRef.current = true;
         setIsSaving(true);
-        const customDate = backdate ? new Date(backdate) : new Date();
-        const dateDesc = backdate ? ` (Backdated to ${customDate.toLocaleDateString()})` : '';
+        const trimmedBackdate = backdate.trim();
+        const customDate = trimmedBackdate
+            ? (/^\d{4}-\d{2}-\d{2}$/.test(trimmedBackdate) ? new Date(`${trimmedBackdate}T12:00:00`) : new Date(trimmedBackdate))
+            : new Date();
+        const hasValidBackdate = !!trimmedBackdate && !isNaN(customDate.getTime());
+        const dateDesc = hasValidBackdate ? ` (Backdated to ${customDate.toLocaleDateString()})` : '';
         const unitDesc = activeUom ? ` via ${enteredQty} ${activeUom.unitName}` : '';
         const normalizedExpiry = addedAmount > 0 ? toExpiryIsoDate(batchExpiryDate) : undefined;
         const cleanBatchNumber = addedAmount > 0 && batchNumber.trim() ? batchNumber.trim() : undefined;
@@ -121,7 +127,7 @@ export function QuickRestockModal({
                 productId: product.id,
                 productName: product.name,
                 delta: addedAmount,
-                date: backdate ? customDate : undefined,
+                date: hasValidBackdate ? customDate : undefined,
                 ...(normalizedExpiry ? { batchExpiryDate: normalizedExpiry } : {}),
                 ...(cleanBatchNumber ? { batchNumber: cleanBatchNumber } : {}),
                 ...(normalizedExpiry || cleanBatchNumber ? { batchId: createBatchId(cleanBatchNumber || normalizedExpiry) } : {}),
@@ -265,7 +271,8 @@ export function QuickRestockModal({
                         <Input
                             id="restockQty"
                             type="number"
-                            placeholder={activeUom ? `e.g. 5 (${5 * activeMultiplier} ${baseUnitLabel})` : 'e.g. 10'}
+                            step="any"
+                            placeholder={activeUom ? `e.g. 5 (${5 * activeMultiplier} ${baseUnitLabel})` : 'e.g. 10 (decimals allowed)'}
                             value={quantityToAdd}
                             onChange={(e) => setQuantityToAdd(e.target.value)}
                             onKeyDown={(e) => {
@@ -322,13 +329,26 @@ export function QuickRestockModal({
                             <span>Entry Date (Backdate)</span>
                             <span className="text-muted-foreground font-normal">Optional</span>
                         </Label>
-                        <Input
-                            id="backdate"
-                            type="datetime-local"
-                            value={backdate}
-                            onChange={(e) => setBackdate(e.target.value)}
-                        />
-                        <p className="text-[11px] text-muted-foreground">Pick a past date to record stock brought in on previous days.</p>
+                        <div className="flex items-center gap-2">
+                            <Input
+                                id="backdate"
+                                type="date"
+                                value={backdate}
+                                onChange={(e) => setBackdate(e.target.value)}
+                            />
+                            {backdate && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-9 px-2.5 text-xs shrink-0"
+                                    onClick={() => setBackdate('')}
+                                >
+                                    Clear
+                                </Button>
+                            )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">Leave blank for today, or pick a past date to record stock brought in earlier.</p>
                     </div>
 
                     {product?.lowStockThreshold !== undefined && newTotal <= (product.lowStockThreshold ?? 5) && (

@@ -71,6 +71,8 @@ import {
   sanitizeUomConversions,
 } from '@/lib/uom';
 
+import { parseExpiryDate } from '@/lib/expiry';
+import { toExpiryIsoDate } from '@/lib/batches';
 import { Combobox } from '@/components/ui/combobox';
 import { UpgradeOverlay } from '@/components/shared/upgrade-overlay';
 import { UnsplashImagePicker } from '@/components/inventory/unsplash-image-picker';
@@ -81,6 +83,26 @@ import ProductVisualStockTakeDialog from '@/components/inventory/product-visual-
  * `[messages]` (`i18n-context.tsx`), so the caller's `useMemo` rebuilds the
  * schema only when the locale actually changes.
  */
+const roundStockQty = (n: number): number => {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round(num * 10000) / 10000;
+};
+
+const extractFirstFormError = (errors: Record<string, any>): string | null => {
+  for (const value of Object.values(errors || {})) {
+    if (!value) continue;
+    if (typeof value.message === 'string' && value.message.trim()) {
+      return value.message;
+    }
+    if (typeof value === 'object') {
+      const nested = extractFirstFormError(value);
+      if (nested) return nested;
+    }
+  }
+  return null;
+};
+
 const makeProductSchema = (t: (key: string) => string) => z.object({
   name: z.string().min(3, t('inventory.valNameMin')),
   description: z.string().optional(),
@@ -89,15 +111,27 @@ const makeProductSchema = (t: (key: string) => string) => z.object({
     (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
     z.coerce.number().min(0, t('inventory.valPriceRequired')).optional()
   ),
-  costPrice: z.coerce.number().optional(),
-  stock: z.coerce.number().int(t('inventory.valStockWhole')).optional(),
+  costPrice: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+    z.coerce.number().min(0).optional()
+  ),
+  stock: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
+    z.coerce.number().finite().transform((n) => roundStockQty(n)).optional()
+  ),
   lowStockThreshold: z.preprocess(
     (val) => (val === '' || val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val)) ? undefined : val),
     z.coerce.number().min(0).optional()
   ),
   sku: z.string().optional(),
   category: z.string().optional(),
-  expiryDate: z.date().optional(),
+  expiryDate: z.preprocess(
+    (val) => {
+      if (val === '' || val === null || val === undefined) return undefined;
+      return parseExpiryDate(val) ?? undefined;
+    },
+    z.date().optional()
+  ),
   categoryType: z.enum(['product', 'service']).default('product'),
 
   // Advanced Features & Electronics Tracking
@@ -416,10 +450,13 @@ export default function AddProductPage() {
 
     // Optimistic Add via Context (handles background upload)
     try {
-      // Parse backdate entry date if provided
+      // Parse backdate entry date if provided (plain YYYY-MM-DD at local noon avoids UTC day drift)
       let customCreatedAt: Date | undefined;
-      if (entryDateInput) {
-        const parsedEntry = new Date(entryDateInput);
+      if (entryDateInput && entryDateInput.trim()) {
+        const trimmedEntry = entryDateInput.trim();
+        const parsedEntry = /^\d{4}-\d{2}-\d{2}$/.test(trimmedEntry)
+          ? new Date(`${trimmedEntry}T12:00:00`)
+          : new Date(trimmedEntry);
         if (!isNaN(parsedEntry.getTime())) {
           customCreatedAt = parsedEntry;
         }
@@ -437,8 +474,11 @@ export default function AddProductPage() {
       const cleanUoms = sanitizeUomConversions(pureValues.uomConversions);
       const cleanWholesalePrice = sanitizeOptionalUomPrice(pureValues.wholesalePrice);
 
+      const cleanExpiryDate = toExpiryIsoDate(pureValues.expiryDate) ?? undefined;
+
       const dataToSave = {
         ...pureValues,
+        expiryDate: cleanExpiryDate,
         wholesalePrice: cleanWholesalePrice,
         uomConversions: cleanUoms.length > 0 ? cleanUoms : undefined,
         id: newProductId,
@@ -628,9 +668,27 @@ export default function AddProductPage() {
     }
   }, [form, business?.settings?.industry, business?.settings?.productCategories, imagePreview, appendUom, toast, t]);
 
+  const handleInvalidSubmit = React.useCallback((errors: any) => {
+    const firstMsg = extractFirstFormError(errors) || 'Please check the highlighted fields before saving.';
+    toast({
+      variant: 'destructive',
+      title: 'Cannot Save Product',
+      description: firstMsg,
+    });
+    if (typeof document !== 'undefined') {
+      requestAnimationFrame(() => {
+        const el = document.querySelector('[aria-invalid="true"]') as HTMLElement | null;
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.focus?.();
+        }
+      });
+    }
+  }, [toast]);
+
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="grid flex-1 auto-rows-max gap-4 w-full max-w-full px-1.5 sm:px-0 overflow-x-hidden">
+      <form onSubmit={form.handleSubmit(onSubmit, handleInvalidSubmit)} noValidate className="grid flex-1 auto-rows-max gap-4 w-full max-w-full px-1.5 sm:px-0 overflow-x-hidden">
         <div className="flex flex-wrap items-center gap-2 sm:gap-4">
           <Button variant="outline" size="icon" className="h-7 w-7" asChild>
             <Link href="/inventory">
@@ -1161,8 +1219,9 @@ export default function AddProductPage() {
                                           }} />
                                         </td>
                                         <td className="px-3 py-3">
-                                          <Input className="h-9" type="number" value={v.stock} onChange={(e) => {
-                                            const newM = [...variantMatrix]; newM[i].stock = parseInt(e.target.value) || 0; setVariantMatrix(newM);
+                                          <Input className="h-9" type="number" step="any" value={v.stock} onChange={(e) => {
+                                            const parsed = parseFloat(e.target.value);
+                                            const newM = [...variantMatrix]; newM[i].stock = Number.isFinite(parsed) ? roundStockQty(parsed) : 0; setVariantMatrix(newM);
                                           }} />
                                         </td>
                                       </tr>
@@ -1226,10 +1285,10 @@ export default function AddProductPage() {
                           <FormControl>
                             <Input
                                 type="date"
-                                value={field.value ? format(field.value, 'yyyy-MM-dd') : ''}
+                                value={toExpiryIsoDate(field.value) || ''}
                                 onChange={(e) => {
                                     const val = e.target.value;
-                                    field.onChange(val ? new Date(val) : undefined);
+                                    field.onChange(val ? (parseExpiryDate(val) ?? undefined) : undefined);
                                 }}
                             />
                           </FormControl>
@@ -1243,8 +1302,8 @@ export default function AddProductPage() {
                       control={form.control}
                       name="stock"
                       render={({ field }) => {
-                        const newTotal = typeof field.value === 'number' ? field.value : parseInt(String(field.value || '0'), 10);
-                        const addedAmount = isNaN(newTotal) ? 0 : newTotal;
+                        const rawTotal = typeof field.value === 'number' ? field.value : parseFloat(String(field.value ?? '0'));
+                        const addedAmount = Number.isFinite(rawTotal) ? roundStockQty(rawTotal) : 0;
 
                         return (
                           <FormItem className="sm:col-span-2 md:col-span-4 border border-border/60 p-4 rounded-2xl bg-card shadow-sm">
@@ -1304,12 +1363,18 @@ export default function AddProductPage() {
                             <FormControl>
                               <Input
                                 type="number"
+                                step="any"
                                 placeholder="25"
                                 {...field}
                                 value={field.value ?? ''}
                                 onChange={(e) => {
                                   const val = e.target.value;
-                                  field.onChange(val === '' ? undefined : parseInt(val, 10));
+                                  if (val === '') {
+                                    field.onChange(undefined);
+                                    return;
+                                  }
+                                  const parsed = parseFloat(val);
+                                  field.onChange(Number.isFinite(parsed) ? roundStockQty(parsed) : val);
                                 }}
                               />
                             </FormControl>
@@ -1429,14 +1494,27 @@ export default function AddProductPage() {
                       <span>Entry Date (Backdate)</span>
                       <span className="text-[11px] text-muted-foreground font-normal">Optional</span>
                     </FormLabel>
-                    <FormControl>
-                      <Input
-                        type="datetime-local"
-                        value={entryDateInput}
-                        onChange={(e) => setEntryDateInput(e.target.value)}
-                      />
-                    </FormControl>
-                    <p className="text-[0.8rem] text-muted-foreground">Pick a past date if recording items brought in on previous days.</p>
+                    <div className="flex items-center gap-2">
+                      <FormControl>
+                        <Input
+                          type="date"
+                          value={entryDateInput}
+                          onChange={(e) => setEntryDateInput(e.target.value)}
+                        />
+                      </FormControl>
+                      {entryDateInput && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-9 px-2.5 text-xs shrink-0"
+                          onClick={() => setEntryDateInput('')}
+                        >
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-[0.8rem] text-muted-foreground">Leave blank for today, or pick a past date if recording items brought in earlier.</p>
                   </div>
                 </div>
               </CardContent>

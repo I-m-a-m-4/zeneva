@@ -10,6 +10,7 @@ import {
   deductBatchesFEFO,
   hasActiveBatches,
   restoreBatchesOnReturn,
+  toExpiryIsoDate,
 } from '@/lib/batches';
 
 function toComparableMs(val: any): number | null {
@@ -71,6 +72,11 @@ export function diffChangedProductFields(
 
   for (const [key, val] of Object.entries(candidateValues)) {
     if (key === 'stock' || val === undefined) continue;
+    if (key === 'expiryDate') {
+      const nextIso = toExpiryIsoDate(val);
+      const prevIso = toExpiryIsoDate(prev[key]);
+      if (nextIso === prevIso) continue;
+    }
     if (!areFieldValuesEqual(val, prev[key])) {
       changed[key] = val;
     }
