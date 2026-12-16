@@ -32,6 +32,7 @@ import { NativeNotificationListener } from '@/components/shared/native-notificat
 import { PWAProvider } from '@/context/pwa-context';
 import { SplashScreen } from '@/components/shared/splash-screen';
 import { PostHogClientProvider, PostHogUserIdentify } from '@/components/shared/posthog-provider';
+import { MetaPixelProvider } from '@/components/shared/meta-pixel-provider';
 
 import { ThemeProvider } from '@/components/theme-provider';
 import { DM_Sans, Plus_Jakarta_Sans } from 'next/font/google';
@@ -434,20 +435,23 @@ export default function RootLayout({
           </Script>
         )}
 
-        {/* Meta Pixel */}
+        {/* Meta Pixel (Zeneva POS Web Pixel — Dataset ID 994105346803834) */}
         {process.env.NODE_ENV === 'production' && (
           <Script id="meta-pixel" strategy="afterInteractive">
             {`
-              !function(f,b,e,v,n,t,s)
-              {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-              n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-              if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-              n.queue=[];t=b.createElement(e);t.async=!0;
-              t.src=v;s=b.getElementsByTagName(e)[0];
-              s.parentNode.insertBefore(t,s)}(window, document,'script',
-              'https://connect.facebook.net/en_US/fbevents.js');
-              fbq('init', '1777044610581'); // Reference ID
-              fbq('track', 'PageView');
+              (function() {
+                if (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:' || window.location.hostname === 'tauri.localhost') return;
+                !function(f,b,e,v,n,t,s)
+                {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+                n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+                if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+                n.queue=[];t=b.createElement(e);t.async=!0;
+                t.src=v;s=b.getElementsByTagName(e)[0];
+                s.parentNode.insertBefore(t,s)}(window, document,'script',
+                'https://connect.facebook.net/en_US/fbevents.js');
+                fbq('init', '${process.env.NEXT_PUBLIC_META_PIXEL_ID || '994105346803834'}');
+                fbq('track', 'PageView');
+              })();
             `}
           </Script>
         )}
@@ -480,6 +484,7 @@ export default function RootLayout({
       <body className={cn('font-body antialiased bg-background text-foreground')} suppressHydrationWarning>
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
           <PostHogClientProvider>
+            <MetaPixelProvider />
             <I18nProvider>
             <SplashScreen />
             <ClientSideInitializer />

@@ -1,6 +1,7 @@
 'use client';
 
 import { useI18n } from '@/context/i18n-context';
+import { trackMetaContact } from '@/lib/meta-pixel';
 
 const WHATSAPP_HREF =
   "https://wa.me/2349064233805?text=Hello%2C%20I'm%20interested%20in%20Zeneva.%20I'd%20like%20to%20learn%20more%20about%20how%20it%20can%20help%20my%20business.";
@@ -19,6 +20,7 @@ export default function WhatsappFab() {
       href={WHATSAPP_HREF}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={() => trackMetaContact({ channel: 'whatsapp', source: 'floating_whatsapp_fab' })}
       className="whatsapp-button z-50"
       aria-label={t('landing.whatsappAria')}
     >

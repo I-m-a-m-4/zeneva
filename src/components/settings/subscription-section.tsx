@@ -18,6 +18,7 @@ import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { Label } from '../ui/label';
 import useDodoPayments from '@/hooks/use-dodopayments';
 import { track } from '@vercel/analytics';
+import { trackMetaInitiateCheckout, trackMetaSubscribe } from '@/lib/meta-pixel';
 import { AI_MONTHLY_LIMITS, FOUNDING_PRO_MONTHLY_NGN, PLAN_MONTHLY_PRICE, effectivePlan, isFoundingMerchant, isPaidPlan, isPaidPlanExpired } from '@/lib/plan';
 import { apiBase } from '@/lib/platform';
 import { usePOS } from '@/context/pos-context';
@@ -160,6 +161,13 @@ const PaystackSubscriptionButton = ({
                     gateway: 'Paystack',
                     businessId: businessInstance.id
                 });
+                trackMetaSubscribe({
+                    plan: plan.name,
+                    cycle: cycle.label,
+                    value: finalAmount,
+                    currency: currency,
+                    transactionId: paymentRef || `${businessInstance.id}_${Date.now()}`,
+                });
             } catch (trackErr) {
                 console.warn("Failed to track checkout success event:", trackErr);
             }
@@ -217,6 +225,12 @@ const PaystackSubscriptionButton = ({
                 currency: currency,
                 gateway: 'Paystack',
                 businessId: businessInstance.id
+            });
+            trackMetaInitiateCheckout({
+                plan: plan.name,
+                cycle: cycle.label,
+                value: finalAmount,
+                currency: currency,
             });
         } catch (trackErr) {
             console.warn("Failed to track checkout start event:", trackErr);
@@ -342,6 +356,12 @@ const DodoSubscriptionButton = ({
                 currency: 'USD',
                 gateway: 'Dodo',
                 businessId: businessInstance.id
+            });
+            trackMetaInitiateCheckout({
+                plan: plan.name,
+                cycle: cycle.label,
+                value: finalAmount,
+                currency: 'USD',
             });
         } catch (trackErr) {
             console.warn("Failed to track Dodo checkout start:", trackErr);

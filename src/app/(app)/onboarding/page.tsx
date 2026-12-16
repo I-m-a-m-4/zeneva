@@ -8,6 +8,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useRouter } from 'next/navigation';
 import { usePOS } from '@/context/pos-context';
+import { trackMetaStartTrial } from '@/lib/meta-pixel';
 import { useFirestore } from '@/firebase';
 import { doc, updateDoc, addDoc, collection, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
@@ -917,6 +918,9 @@ export default function OnboardingPage() {
 
       toast({ variant: 'success', title: 'Setup Complete!', description: 'Welcome to your Zeneva dashboard.' });
       void trackLaunchStage('onboarding_completed');
+      if (business?.id) {
+        trackMetaStartTrial({ businessId: business.id, currency: data.currency || 'NGN' });
+      }
       router.push('/inventory');
     } catch (error) {
       console.error('Onboarding submission error:', error);

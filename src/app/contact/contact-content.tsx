@@ -10,6 +10,7 @@ import MarketingFooter from '@/components/layout/marketing-footer';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { sendContactFormEmail } from '@/lib/email';
+import { trackMetaContact, trackMetaLead } from '@/lib/meta-pixel';
 import { InteractiveGrid } from '@/components/interactive-grid';
 
 export default function ContactContent() {
@@ -23,7 +24,9 @@ export default function ContactContent() {
 
         setIsSubmitting(true);
         try {
+            const subject = (formRef.current.elements.namedItem('project_type') as HTMLSelectElement | null)?.value || 'general';
             await sendContactFormEmail(formRef.current);
+            trackMetaLead({ source: 'contact_page_form', subject });
             toast({
                 variant: 'success',
                 title: 'Message Sent!',
@@ -127,6 +130,7 @@ export default function ContactContent() {
                                         title="Email Support"
                                         description="For general inquiries and technical help."
                                         info="zenevapos@gmail.com"
+                                        onClick={() => trackMetaContact({ channel: 'email', source: 'contact_page_card' })}
                                     />
                                     <ContactCard 
                                         href="https://wa.me/2349064233805"
@@ -135,6 +139,7 @@ export default function ContactContent() {
                                         description="Chat directly with our success managers."
                                         info="+234 906 423 3805"
                                         isExternal
+                                        onClick={() => trackMetaContact({ channel: 'whatsapp', source: 'contact_page_card' })}
                                     />
                                     <ContactCard 
                                         href="/help-center"
@@ -249,19 +254,21 @@ export default function ContactContent() {
     );
 }
 
-function ContactCard({ href, icon, title, description, info, isExternal = false }: { 
+function ContactCard({ href, icon, title, description, info, isExternal = false, onClick }: { 
     href: string, 
     icon: React.ReactNode, 
     title: string, 
     description: string, 
     info: string,
-    isExternal?: boolean
+    isExternal?: boolean,
+    onClick?: () => void
 }) {
     return (
         <a 
             href={href}
             target={isExternal ? "_blank" : undefined}
             rel={isExternal ? "noopener noreferrer" : undefined}
+            onClick={onClick}
             className="group flex flex-col sm:flex-row items-start gap-4 p-6 rounded-2xl border border-dashed border-slate-200 hover:border-primary/50 hover:bg-slate-50 transition-all duration-300"
         >
             <div className="shrink-0 w-12 h-12 rounded-xl bg-primary/10 shadow-sm border border-primary/20 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">

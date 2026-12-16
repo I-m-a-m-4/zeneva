@@ -61,6 +61,7 @@ import { ThemeProvider } from '@/components/theme-provider';
 // client leaf that reads the active locale — see src/components/i18n/t.tsx.
 import { T } from '@/components/i18n/t';
 import WhatsappFab from '@/components/home/whatsapp-fab';
+import { WhatsappCtaLink } from '@/components/home/whatsapp-cta-link';
 
 // Client Components
 import { HeroInputForm } from '@/components/home/hero-input-form';
@@ -195,7 +196,7 @@ export default function Home() {
                     <MarketingHeader />
 
                     {/* Main Hero Section */}
-                    <main className="bg-transparent lg:pt-48 lg:pb-48 w-full max-w-none mr-auto ml-auto pt-40 pr-6 pb-32 pl-6 relative overflow-hidden">
+                    <main className="bg-transparent lg:pt-44 lg:pb-36 w-full max-w-none mr-auto ml-auto pt-32 sm:pt-36 pr-5 sm:pr-6 pb-20 pl-5 sm:pl-6 relative overflow-hidden">
                         <InteractiveGrid />
                         <div className="aura-background"></div>
                         <div className="grid lg:grid-cols-2 max-w-7xl mr-auto ml-auto items-center">
@@ -205,7 +206,7 @@ export default function Home() {
 
                                 <a
                                     href="#traction"
-                                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-50/90 border border-orange-200/80 text-xs font-medium text-slate-800 mb-5 hover:bg-orange-100/80 transition-colors shadow-sm font-dm-sans"
+                                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-50/90 border border-orange-200/80 text-xs font-medium text-slate-800 mb-4 sm:mb-5 hover:bg-orange-100/80 transition-colors shadow-sm font-dm-sans"
                                 >
                                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                                     <span>
@@ -214,22 +215,34 @@ export default function Home() {
                                     <ArrowRight className="w-3.5 h-3.5 text-primary shrink-0" />
                                 </a>
 
-                                <p className="uppercase text-xs font-semibold tracking-tight font-dm-sans mb-6 text-slate-900"><T k="landing.heroEyebrow" /></p>
-                                <h1 className="leading-[0.95] lg:text-6xl xl:text-7xl text-4xl md:text-5xl font-medium text-foreground tracking-tighter font-display mb-8">
+                                <p className="uppercase text-xs font-semibold tracking-tight font-dm-sans mb-4 sm:mb-6 text-slate-900"><T k="landing.heroEyebrow" /></p>
+                                <h1 className="leading-[0.95] lg:text-6xl xl:text-7xl text-4xl md:text-5xl font-medium text-foreground tracking-tighter font-display mb-5 sm:mb-8">
                                     <T k="landing.heroLine1" /><br />
                                     <T k="landing.heroLine2" /> <span className="text-muted-foreground/80 relative inline-block"><T k="landing.heroLine2Accent" />
                                         <svg className="absolute w-full h-3 -bottom-1 start-0 text-primary -z-10" viewBox="0 0 100 10" preserveAspectRatio="none"><path d="M0 5 Q 50 10 100 5" stroke="currentColor" strokeWidth="8" fill="none" opacity="0.4"></path></svg>
                                     </span>
                                 </h1>
 
-                                <p className="leading-relaxed text-lg tracking-tight font-dm-sans max-w-lg mb-4 text-slate-900 font-medium">
+                                <p className="leading-relaxed text-base sm:text-lg tracking-tight font-dm-sans max-w-lg mb-3 sm:mb-4 text-slate-900 font-medium mx-auto lg:mx-0">
                                     <T k="landing.heroLead" />
                                 </p>
-                                <p className="leading-relaxed text-sm tracking-tight font-dm-sans max-w-lg mb-10 text-slate-600 hidden md:block">
+                                <p className="leading-relaxed text-xs sm:text-sm tracking-tight font-dm-sans max-w-lg mb-6 sm:mb-8 text-slate-600 mx-auto lg:mx-0">
                                     <T k="landing.heroSub" />
                                 </p>
 
                                 <HeroInputForm />
+
+                                <div className="mt-5 flex flex-wrap items-center justify-center lg:justify-start gap-2 text-[11px] font-medium text-slate-700">
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200 px-2.5 py-1 shadow-xs">
+                                        <WifiOff className="w-3 h-3 text-primary" /> Works 100% Offline
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200 px-2.5 py-1 shadow-xs">
+                                        <Printer className="w-3 h-3 text-primary" /> Thermal &amp; WhatsApp Receipts
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200 px-2.5 py-1 shadow-xs">
+                                        <ShieldCheck className="w-3 h-3 text-primary" /> Staff Anti-Theft Alerts
+                                    </span>
+                                </div>
 
                                 <div className="mt-8 flex flex-wrap items-center justify-center lg:justify-start gap-3 sm:gap-4">
                                     <a href={microsoftStoreUrl} target="_blank" rel="noopener noreferrer" className="inline-block transition-transform hover:scale-[1.02] active:scale-[0.98] rounded-[2px] overflow-hidden flex-shrink-0">
@@ -968,9 +981,12 @@ export default function Home() {
                             </Accordion>
                             <div className="text-center mt-12">
                                 <p className="mb-4 font-dm-sans tracking-tight text-neutral-600"><T k="landing.faqStill" /></p>
-                                <Button asChild>
-                                    <a href="#contact"><T k="landing.faqContact" /></a>
-                                </Button>
+                                <div className="flex flex-wrap items-center justify-center gap-3">
+                                    <Button asChild>
+                                        <a href="#contact"><T k="landing.faqContact" /></a>
+                                    </Button>
+                                    <WhatsappCtaLink source="faq_whatsapp_cta" label="Ask Us on WhatsApp" />
+                                </div>
                             </div>
                         </div>
                     </section>

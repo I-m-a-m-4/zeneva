@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { track } from '@vercel/analytics';
+import { trackMetaInitiateCheckout } from '@/lib/meta-pixel';
 import { useI18n } from '@/context/i18n-context';
 import { usePricingCurrency } from '@/hooks/use-pricing-currency';
 
@@ -19,6 +20,22 @@ export function PricingPlans() {
             track('pricing_plan_clicked', {
                 plan: planName,
                 cycle: billingCycle,
+            });
+            const value =
+                planName === 'Pro'
+                    ? currency === 'NGN'
+                        ? billingCycle === 'monthly' ? 13000 : 132600
+                        : billingCycle === 'monthly' ? 10 : 100
+                    : planName === 'Business'
+                    ? currency === 'NGN'
+                        ? billingCycle === 'monthly' ? 33000 : 336600
+                        : billingCycle === 'monthly' ? 30 : 300
+                    : 0;
+            trackMetaInitiateCheckout({
+                plan: planName,
+                cycle: billingCycle,
+                value,
+                currency,
             });
         } catch (err) {
             console.error('Tracking failed:', err);

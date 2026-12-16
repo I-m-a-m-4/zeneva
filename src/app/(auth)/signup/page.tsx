@@ -46,6 +46,11 @@ type SignupFormValues = z.infer<ReturnType<typeof makeSignupSchema>>;
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
 import { trackLaunchStage } from '@/lib/launch-telemetry';
+import {
+  captureMetaAttribution,
+  getMetaAttribution,
+  trackMetaCompleteRegistration,
+} from '@/lib/meta-pixel';
 import { useI18n } from '@/context/i18n-context';
 
 // Titles and descriptions are keys resolved at render — the array is module-level
@@ -95,23 +100,25 @@ function SignupPageContent() {
   const [isLoadingInvitation, setIsLoadingInvitation] = useState(true);
   const invitationCode = searchParams.get('invitationCode');
 
-  // Persist ZenGTM / Viral Receipt / Blog attribution params across signup flows
+  // Persist ZenGTM / Viral Receipt / Blog / Meta Ads attribution params across signup flows
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    captureMetaAttribution();
     const refLead = searchParams.get('ref_lead');
     const refBiz = searchParams.get('ref_biz');
     const utmSource = searchParams.get('utm_source');
     const utmContent = searchParams.get('utm_content');
     const utmCampaign = searchParams.get('utm_campaign');
     const refPost = searchParams.get('ref_post');
-    if (refLead || refBiz || utmSource || utmContent || utmCampaign || refPost) {
+    const fbclid = searchParams.get('fbclid');
+    if (refLead || refBiz || utmSource || utmContent || utmCampaign || refPost || fbclid) {
       try {
         sessionStorage.setItem(
           'zeneva_gtm_attr',
           JSON.stringify({
             refLead: refLead || '',
             refBiz: refBiz || '',
-            utmSource: utmSource || '',
+            utmSource: utmSource || (fbclid ? 'meta' : ''),
             utmContent: utmContent || '',
             utmCampaign: utmCampaign || '',
             refPost: refPost || utmContent || '',
@@ -125,8 +132,20 @@ function SignupPageContent() {
     if (typeof window === 'undefined' || !businessId) return;
     try {
       const raw = sessionStorage.getItem('zeneva_gtm_attr');
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
+      const metaAttr = getMetaAttribution();
+      const parsed = raw
+        ? JSON.parse(raw)
+        : metaAttr
+        ? {
+            refLead: metaAttr.refLead,
+            refBiz: metaAttr.refBiz,
+            utmSource: metaAttr.utmSource,
+            utmContent: metaAttr.utmContent,
+            utmCampaign: metaAttr.utmCampaign,
+            refPost: metaAttr.refPost || metaAttr.utmContent,
+          }
+        : null;
+      if (!parsed) return;
       if (!parsed.refLead && !parsed.refBiz && !parsed.utmSource && !parsed.refPost && !parsed.utmContent) return;
       sessionStorage.removeItem('zeneva_gtm_attr');
       fetch('/api/gtm/intent', {
@@ -262,6 +281,7 @@ function SignupPageContent() {
             await createUserProfileDocument(firestore, user, user.displayName || '', user.phoneNumber || '', invitationCode);
             const createdProfile: any = await waitForUserProfile(firestore, user.uid);
             fireGtmSignupAttribution(createdProfile?.businessId, user.email);
+            trackMetaCompleteRegistration({ method: 'google-redirect', uid: user.uid, isInvited: Boolean(invitationCode) });
             triggerRefresh();
             await new Promise(resolve => setTimeout(resolve, 1500));
             router.push(invitationCode ? '/sales/pos/select-products' : '/onboarding');
@@ -353,6 +373,7 @@ function SignupPageContent() {
         await createUserProfileDocument(firestore, user, user.displayName || '', user.phoneNumber || '', invitationCode);
         const createdProfile: any = await waitForUserProfile(firestore, user.uid);
         fireGtmSignupAttribution(createdProfile?.businessId, user.email);
+        trackMetaCompleteRegistration({ method: 'google', uid: user.uid, isInvited: Boolean(invitationCode) });
         triggerRefresh();
 
         // Send welcome email asynchronously (the route sends only to this token's address)
@@ -451,6 +472,7 @@ function SignupPageContent() {
       await createUserProfileDocument(firestore, userCredential.user, '', '', invitationCode);
       const createdProfile: any = await waitForUserProfile(firestore, userCredential.user.uid);
       fireGtmSignupAttribution(createdProfile?.businessId, userCredential.user.email);
+      trackMetaCompleteRegistration({ method: 'password', uid: userCredential.user.uid, isInvited: Boolean(invitationCode) });
 
       triggerRefresh();
 

@@ -6,6 +6,7 @@ import Image from "next/image";
 import React, { useRef, useState } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { sendContactFormEmail } from '@/lib/email';
+import { trackMetaLead } from '@/lib/meta-pixel';
 import { AppConfig } from "@/lib/config";
 import { useI18n } from '@/context/i18n-context';
 
@@ -26,6 +27,7 @@ export default function MarketingFooter() {
 
     sendContactFormEmail(form.current)
       .then((result) => {
+        trackMetaLead({ source: 'footer_contact_form' });
         toast({ variant: 'success', title: t('footer.sentTitle'), description: t('footer.sentBody') });
         form.current?.reset();
       }, (error) => {
