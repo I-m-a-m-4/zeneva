@@ -42,7 +42,6 @@ import { useToast } from "@/hooks/use-toast";
 import { cn, safeToDate } from "@/lib/utils";
 import { logAuditEvent } from "@/lib/audit";
 import { useI18n } from "@/context/i18n-context";
-import { InvoicingPromoBanner } from "@/components/invoices/invoicing-promo-banner";
 const SalesImportDialog = dynamic(() => import("@/components/sales/smart-import/sales-import-dialog"), { ssr: false });
 import {
     InvoiceAnalyticsTab,
@@ -1093,9 +1092,6 @@ export default function InvoicesPage() {
                 onOpenChange={setIsImportDialogOpen}
                 onSuccess={triggerRefresh}
             />
-
-            {/* Fixed / Pinned to footer of the invoice page */}
-            <InvoicingPromoBanner />
         </div>
     );
 }

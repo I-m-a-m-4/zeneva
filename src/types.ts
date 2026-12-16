@@ -783,8 +783,15 @@ export interface BusinessInstance {
         allowManagerCostPriceView?: boolean;
         requireAdminApprovalForVoids?: boolean;
         allowBackorders?: boolean;
+        /**
+         * Selected invoice visual layout configured in Settings -> Financials & Billing.
+         * Unset / `'classic'` preserves the original default Zeneva invoice design.
+         */
+        invoiceTemplate?: InvoiceTemplateId;
     };
 }
+
+export type InvoiceTemplateId = 'classic' | 'modern' | 'minimal' | 'executive' | 'bold';
 
 export interface Invitation {
     id: string;

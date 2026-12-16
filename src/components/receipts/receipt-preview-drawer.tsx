@@ -7,7 +7,9 @@ import {
   ExternalLink,
   Loader2,
   MessageCircle,
+  PackageCheck,
   Printer,
+  Receipt as ReceiptIcon,
   RotateCcw,
   Share2,
   Trash2,
@@ -24,7 +26,7 @@ import {
 } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import ReceiptDetails from '@/components/receipts/receipt-details';
+import ReceiptDetails, { type ReceiptDocumentVariant } from '@/components/receipts/receipt-details';
 import {
   buildReceiptWhatsAppUrl,
   hasReceiptPriceOverride,
@@ -70,6 +72,11 @@ export function ReceiptPreviewDrawer({
   const receiptRef = React.useRef<HTMLDivElement>(null);
   const scrollerRef = React.useRef<HTMLDivElement>(null);
   const [isDownloading, setIsDownloading] = React.useState(false);
+  const [documentVariant, setDocumentVariant] = React.useState<ReceiptDocumentVariant>('standard');
+
+  React.useEffect(() => {
+    setDocumentVariant('standard');
+  }, [receipt?.id]);
 
   const handlePrint = () => {
     if (!receipt) return;
@@ -85,7 +92,7 @@ export function ReceiptPreviewDrawer({
       await exportDocumentToPdf({
         element: receiptRef.current,
         scroller: scrollerRef.current,
-        filename: `receipt-${receipt.receiptNumber || receipt.id.substring(0, 8)}.pdf`,
+        filename: `${documentVariant === 'packing-slip' ? 'packing-slip' : 'receipt'}-${receipt.receiptNumber || receipt.id.substring(0, 8)}.pdf`,
         mode: 'receipt',
       });
       toast({
@@ -167,11 +174,39 @@ export function ReceiptPreviewDrawer({
                 </div>
               </div>
 
+              {/* Document Version Toggle (Receipt vs Packing Slip) */}
+              <div className="inline-flex items-center rounded-lg border bg-background/80 p-0.5 gap-0.5 mt-2.5 self-start">
+                <button
+                  type="button"
+                  onClick={() => setDocumentVariant('standard')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                    documentVariant === 'standard'
+                      ? 'bg-primary text-primary-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <ReceiptIcon className="h-3 w-3" />
+                  <span>Receipt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDocumentVariant('packing-slip')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                    documentVariant === 'packing-slip'
+                      ? 'bg-primary text-primary-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <PackageCheck className="h-3 w-3" />
+                  <span>Packing Slip</span>
+                </button>
+              </div>
+
               {/* Action Bar */}
-              <div className="flex flex-wrap items-center gap-2 pt-3">
+              <div className="flex flex-wrap items-center gap-2 pt-2.5">
                 <Button size="sm" onClick={handlePrint} className="h-8 gap-1.5 text-xs">
                   <Printer className="h-3.5 w-3.5" />
-                  <span>{t('receipts.printReceipt')}</span>
+                  <span>{documentVariant === 'packing-slip' ? 'Print Packing Slip' : t('receipts.printReceipt')}</span>
                 </Button>
                 {onRequestPayment && hasReceiptBalanceDue(receipt) && (
                   <Button
@@ -225,13 +260,14 @@ export function ReceiptPreviewDrawer({
                 receipt={receipt}
                 business={business}
                 currencySymbol={currencySymbol}
+                documentVariant={documentVariant}
                 showAdminDetails={true}
               />
             </div>
 
             <div className="no-print px-5 py-3 border-t bg-background flex items-center justify-between gap-2">
               <Button variant="outline" size="sm" asChild className="h-8 text-xs gap-1.5">
-                <Link href={`/receipts/details?id=${receipt.id}`}>
+                <Link href={`/receipts/details?id=${receipt.id}${documentVariant === 'packing-slip' ? '&view=packing-slip' : ''}`}>
                   <span>{t('receipts.openFullPage')}</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </Link>

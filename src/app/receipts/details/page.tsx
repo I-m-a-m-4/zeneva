@@ -1,9 +1,9 @@
 'use client';
-import ReceiptDetails from "@/components/receipts/receipt-details";
+import ReceiptDetails, { type ReceiptDocumentVariant } from "@/components/receipts/receipt-details";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useSearchParams, notFound, useRouter } from "next/navigation";
-import { ArrowLeft, Download, Printer, RotateCcw, Share2, Loader2, PlusCircle, Trash2, Wallet } from "lucide-react";
+import { ArrowLeft, Download, PackageCheck, Printer, Receipt as ReceiptIcon, RotateCcw, Share2, Loader2, PlusCircle, Trash2, Wallet } from "lucide-react";
 import { ProcessRefundDialog } from "@/components/receipts/process-refund-dialog";
 import { RecordPaymentDialog } from "@/components/invoices/record-payment-dialog";
 import { isReceiptFullyRefunded } from "@/lib/refunds";
@@ -72,6 +72,9 @@ function ReceiptContent() {
   const [isVoiding, setIsVoiding] = React.useState(false);
   const [hasVoided, setHasVoided] = React.useState(false);
   const [isDownloading, setIsDownloading] = React.useState(false);
+  const [documentVariant, setDocumentVariant] = React.useState<ReceiptDocumentVariant>(() =>
+    searchParams.get('view') === 'packing-slip' ? 'packing-slip' : 'standard'
+  );
 
   React.useEffect(() => {
       setMounted(true);
@@ -118,7 +121,7 @@ function ReceiptContent() {
         businessId: receipt.businessId,
         businessName: business?.name || 'Unknown',
         userId: user.uid,
-        source: 'reprint',
+        source: documentVariant === 'packing-slip' ? 'packing_slip' : 'reprint',
         totalAmount: receipt.total || 0,
         customerName: receipt.customer?.name || 'Walk-in',
         timestamp: serverTimestamp(),
@@ -133,16 +136,22 @@ function ReceiptContent() {
     toast({ title: "Generating PDF...", description: "Please wait while we prepare your document." });
 
     try {
-      const filename = isInvoice
-        ? `invoice-${receipt.id.substring(0, 8)}.pdf`
-        : `receipt-${receipt.id.substring(0, 8)}.pdf`;
+      const filename = documentVariant === 'packing-slip'
+        ? `packing-slip-${receipt.id.substring(0, 8)}.pdf`
+        : isInvoice
+          ? `invoice-${receipt.id.substring(0, 8)}.pdf`
+          : `receipt-${receipt.id.substring(0, 8)}.pdf`;
       await exportDocumentToPdf({
         element: receiptContentRef.current,
         scroller: receiptScrollerRef.current,
         filename,
         mode: isInvoice ? 'invoice' : 'receipt',
       });
-      toast({ title: "Download Started", description: `${isInvoice ? 'Invoice' : 'Receipt'} has been generated.`, variant: 'success' });
+      toast({
+        title: "Download Started",
+        description: `${documentVariant === 'packing-slip' ? 'Packing slip' : (isInvoice ? 'Invoice' : 'Receipt')} has been generated.`,
+        variant: 'success',
+      });
     } catch (err) {
       console.error('Receipt PDF generation failed:', err);
       toast({
@@ -352,12 +361,39 @@ function ReceiptContent() {
         </div>
       )}
 
+      <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1 no-print">
+        <button
+          type="button"
+          onClick={() => setDocumentVariant('standard')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+            documentVariant === 'standard'
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <ReceiptIcon className="h-3.5 w-3.5" />
+          <span>Receipt</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setDocumentVariant('packing-slip')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+            documentVariant === 'packing-slip'
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <PackageCheck className="h-3.5 w-3.5" />
+          <span>Packing Slip</span>
+        </button>
+      </div>
+
       <div
         ref={receiptScrollerRef}
         className="invoice-preview-scroll max-h-[calc(100vh-280px)] overflow-y-auto print:max-h-none print:overflow-visible"
       >
         <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden print:border-none print:rounded-none print:overflow-visible">
-          <ReceiptDetails receipt={receipt} business={business} currencySymbol={currencySymbol} isInvoice={isInvoice} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+          <ReceiptDetails receipt={receipt} business={business} currencySymbol={currencySymbol} isInvoice={isInvoice} documentVariant={documentVariant} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
         </div>
       </div>
 
@@ -377,7 +413,7 @@ function ReceiptContent() {
           </Button>
         )}
         <Button onClick={handlePrint} variant="outline">
-          <Printer className="mr-2 h-4 w-4" /> Print
+          <Printer className="mr-2 h-4 w-4" /> {documentVariant === 'packing-slip' ? 'Print Packing Slip' : 'Print'}
         </Button>
         <Button onClick={handleDownload} variant="default" disabled={isDownloading}>
           {isDownloading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}

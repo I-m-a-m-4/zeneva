@@ -1,7 +1,7 @@
 
 'use client';
 import * as React from 'react';
-import ReceiptDetails from "@/components/receipts/receipt-details";
+import ReceiptDetails, { type ReceiptDocumentVariant } from "@/components/receipts/receipt-details";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { usePOS } from "@/context/pos-context";
@@ -12,7 +12,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useBusiness } from '@/context/pos-context';
 import { useUser, useFirestore } from '@/firebase';
 import { collection, doc, writeBatch, serverTimestamp, DocumentReference, DocumentSnapshot } from 'firebase/firestore';
-import { CheckCircle2, FileText, Loader2, PlusCircle, Printer } from 'lucide-react';
+import { CheckCircle2, FileText, Loader2, PackageCheck, PlusCircle, Printer, Receipt as ReceiptIcon } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid'; // To generate a unique receipt number
 import { sendReceiptEmail } from '@/lib/email';
 import { Switch } from '@/components/ui/switch';
@@ -47,6 +47,7 @@ function ReviewPageContent() {
     const { t, locale } = useI18n();
     const [isCompleting, setIsCompleting] = React.useState(false);
     const [completedReceipt, setCompletedReceipt] = React.useState<Receipt | null>(null);
+    const [documentVariant, setDocumentVariant] = React.useState<ReceiptDocumentVariant>('standard');
     const [shouldSendEmail, setShouldSendEmail] = React.useState(false);
     const searchParams = useSearchParams();
     const isAutoPrompted = searchParams.get('auto') === 'true';
@@ -689,15 +690,44 @@ function ReviewPageContent() {
     return (
         <div className="grid md:grid-cols-3 gap-8">
             <div className="md:col-span-2">
-                <h2 className="text-2xl font-bold mb-4 font-headline no-print">
-                    {completedReceipt ? t('pos.saleRecorded') : t('pos.reviewYourSale')}
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4 no-print">
+                    <h2 className="text-2xl font-bold font-headline">
+                        {completedReceipt ? t('pos.saleRecorded') : t('pos.reviewYourSale')}
+                    </h2>
+                    <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1">
+                        <button
+                            type="button"
+                            onClick={() => setDocumentVariant('standard')}
+                            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                                documentVariant === 'standard'
+                                    ? 'bg-background text-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            {activeReceipt.paymentMethod === 'Invoice' ? <FileText className="h-3.5 w-3.5" /> : <ReceiptIcon className="h-3.5 w-3.5" />}
+                            <span>{activeReceipt.paymentMethod === 'Invoice' ? 'Invoice' : 'Receipt'}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setDocumentVariant('packing-slip')}
+                            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                                documentVariant === 'packing-slip'
+                                    ? 'bg-background text-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            <PackageCheck className="h-3.5 w-3.5" />
+                            <span>Packing Slip</span>
+                        </button>
+                    </div>
+                </div>
                 <ReceiptDetails
                     ref={receiptContentRef}
                     receipt={activeReceipt}
                     business={business}
                     currencySymbol={currencySymbol}
                     isInvoice={activeReceipt.paymentMethod === 'Invoice'}
+                    documentVariant={documentVariant}
                     previousBalance={
                         (completedReceipt
                             ? completedReceipt.includePreviousBalance !== false
@@ -747,12 +777,34 @@ function ReviewPageContent() {
                                 variant="outline"
                                 className="w-full h-11"
                                 onClick={() => {
-                                    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-                                        window.print();
-                                    }
+                                    setDocumentVariant('standard');
+                                    requestAnimationFrame(() => {
+                                        setTimeout(() => {
+                                            if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                                                window.print();
+                                            }
+                                        }, 80);
+                                    });
                                 }}
                             >
                                 <Printer className="me-2 h-4 w-4" /> {completedReceipt.paymentMethod === 'Invoice' ? 'Print Invoice' : 'Print Receipt'}
+                            </Button>
+                            <Button
+                                size="lg"
+                                variant="outline"
+                                className="w-full h-11"
+                                onClick={() => {
+                                    setDocumentVariant('packing-slip');
+                                    requestAnimationFrame(() => {
+                                        setTimeout(() => {
+                                            if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                                                window.print();
+                                            }
+                                        }, 80);
+                                    });
+                                }}
+                            >
+                                <PackageCheck className="me-2 h-4 w-4" /> Print Packing Slip
                             </Button>
                             {completedReceipt.paymentMethod !== 'Invoice' && activeAccountSummary.previousBalance > 0 && completedReceipt.includePreviousBalance !== false && (
                                 <Button

@@ -29,7 +29,9 @@ import { Badge } from '@/components/ui/badge';
 import { formatDistanceToNow } from 'date-fns';
 import FeatureGate from '@/components/shared/feature-gate';
 import { featurePlan } from '@/lib/plan';
-import { BusinessInstance, UserProfile } from '@/types';
+import { BusinessInstance, InvoiceTemplateId, UserProfile } from '@/types';
+import { InvoiceTemplatePicker } from '@/components/settings/invoice-template-picker';
+import { resolveInvoiceTemplate } from '@/lib/invoice-templates';
 import { ALL_CURRENCIES, CURRENCY_SYMBOLS } from '@/lib/constants';
 import { Combobox } from '@/components/ui/combobox';
 import { AppConfig } from '@/lib/config';
@@ -254,6 +256,9 @@ function SettingsPageContent() {
     const [allowManagerCostPriceView, setAllowManagerCostPriceView] = React.useState(false);
     const [requireAdminApprovalForVoids, setRequireAdminApprovalForVoids] = React.useState(false);
     const [allowBackorders, setAllowBackorders] = React.useState(true);
+    const [invoiceTemplate, setInvoiceTemplate] = React.useState<InvoiceTemplateId>(() =>
+        resolveInvoiceTemplate(business?.settings?.invoiceTemplate)
+    );
 
     // Batched debounced auto-save state (minimizes Firestore writes by merging
     // rapid toggles/edits into a single document write and skipping no-op diffs).
@@ -325,6 +330,9 @@ function SettingsPageContent() {
             if (!isFieldDirty('settings.allowManagerCostPriceView')) setAllowManagerCostPriceView(business.settings?.allowManagerCostPriceView || false);
             if (!isFieldDirty('settings.requireAdminApprovalForVoids')) setRequireAdminApprovalForVoids(business.settings?.requireAdminApprovalForVoids || false);
             if (!isFieldDirty('settings.allowBackorders')) setAllowBackorders(business.settings?.allowBackorders ?? true);
+            if (!isFieldDirty('settings.invoiceTemplate')) {
+                setInvoiceTemplate(resolveInvoiceTemplate(business.settings?.invoiceTemplate));
+            }
         }
     }, [business, isFieldDirty]);
 
@@ -1810,6 +1818,15 @@ function SettingsPageContent() {
                             )}
                         </CardContent>
                     </Card>
+
+                    <InvoiceTemplatePicker
+                        value={invoiceTemplate}
+                        business={business}
+                        onChange={(nextTemplate) => {
+                            setInvoiceTemplate(nextTemplate);
+                            queueAutoSave({ 'settings.invoiceTemplate': nextTemplate }, 400);
+                        }}
+                    />
 
                     <Card>
                         <CardHeader>
