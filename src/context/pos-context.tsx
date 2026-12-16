@@ -4350,7 +4350,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     errorCode: errCode || 'unknown',
                     role: effectiveProfile?.role ?? null,
                     manageInventory: effectiveProfile?.permissions?.manage_inventory ?? null,
-                    entityIds: action.payload?.productIds ?? action.payload?.productId ?? action.payload?.id ?? null,
+                    entityIds: action.payload?.productIds ?? action.payload?.productId ?? action.payload?.receiptId ?? action.payload?.id ?? null,
                   },
                 }
               );
