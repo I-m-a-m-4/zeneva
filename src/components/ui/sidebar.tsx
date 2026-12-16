@@ -297,7 +297,7 @@ const SidebarMenu = React.forwardRef<
   <ul
     ref={ref}
     data-sidebar="menu"
-    className={cn("flex w-full min-w-0 flex-col gap-0.5", className)}
+    className={cn("flex w-full min-w-0 flex-col gap-0.5 [@media(min-height:900px)]:gap-1", className)}
     {...props}
   />
 ))
@@ -317,11 +317,11 @@ const SidebarMenuItem = React.forwardRef<
 SidebarMenuItem.displayName = "SidebarMenuItem"
 
 const sidebarMenuButtonVariants = cva(
-  "flex w-full items-center gap-2.5 overflow-hidden rounded-md px-2 py-1.5 text-start text-xs outline-none ring-primary transition-all focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:font-medium hover:bg-muted group-data-[state=collapsed]:justify-center group-data-[state=collapsed]:px-0 group-data-[state=collapsed]:py-1.5",
+  "flex w-full items-center gap-2.5 overflow-hidden rounded-md px-2 py-1.5 text-start text-xs outline-none ring-primary transition-all focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:font-medium hover:bg-muted group-data-[state=collapsed]:justify-center group-data-[state=collapsed]:px-0 group-data-[state=collapsed]:py-1.5 [@media(min-height:900px)]:gap-3 [@media(min-height:900px)]:px-2 [@media(min-height:900px)]:py-2 [@media(min-height:900px)]:text-sm [@media(min-height:900px)]:group-data-[state=collapsed]:px-0",
   {
     variants: {
       size: {
-        default: "h-[30px]",
+        default: "h-[30px] [@media(min-height:900px)]:h-9",
       },
     },
     defaultVariants: {

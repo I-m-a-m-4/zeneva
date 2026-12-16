@@ -1654,8 +1654,8 @@ export default function AuthenticatedLayout({
                       Array.from({ length: 6 }).map((_, i) => (
                         <SidebarMenuItem key={`skeleton-nav-${i}`}>
                           <SidebarMenuButton disabled>
-                            <Skeleton className="h-4 w-4 rounded-md" />
-                            <Skeleton className="h-3.5 w-24 group-data-[state=collapsed]:hidden" />
+                            <Skeleton className="h-4 w-4 rounded-md [@media(min-height:900px)]:h-5 [@media(min-height:900px)]:w-5" />
+                            <Skeleton className="h-3.5 w-24 group-data-[state=collapsed]:hidden [@media(min-height:900px)]:h-4" />
                           </SidebarMenuButton>
                         </SidebarMenuItem>
                       ))
@@ -1668,7 +1668,7 @@ export default function AuthenticatedLayout({
                             isActive={isLinkActive(link.href, pathname)}
                           >
                             <Link href={link.href} className="flex items-center w-full">
-                              <link.icon className="h-4 w-4 shrink-0" />
+                              <link.icon className="h-4 w-4 shrink-0 [@media(min-height:900px)]:h-5 [@media(min-height:900px)]:w-5" />
                               <span className="group-data-[state=collapsed]:hidden flex items-center justify-between flex-1 min-w-0">
                                 <span className="truncate">{t(link.labelKey)}</span>
                                 {(link as any).isNew && (
@@ -1695,7 +1695,7 @@ export default function AuthenticatedLayout({
                           isActive={pathname.startsWith(link.href)}
                         >
                           <Link href={link.href} className="relative">
-                            <link.icon className="h-4 w-4 shrink-0" />
+                            <link.icon className="h-4 w-4 shrink-0 [@media(min-height:900px)]:h-5 [@media(min-height:900px)]:w-5" />
                             <span className="group-data-[state=collapsed]:hidden">{t(link.labelKey)}</span>
                             {isSupport && (showCeoMessage || hasUnreadAdminMessage) && (
                               <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
