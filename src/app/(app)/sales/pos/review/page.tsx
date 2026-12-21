@@ -5,7 +5,7 @@ import ReceiptDetails, { type ReceiptDocumentVariant } from "@/components/receip
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { usePOS } from "@/context/pos-context";
-import { hasGrowthFeatures, isCoreFeatureBlocked } from "@/lib/plan";
+import { hasProFeatures, isCoreFeatureBlocked } from "@/lib/plan";
 import { UpgradeOverlay } from "@/components/shared/upgrade-overlay";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -34,7 +34,6 @@ import {
     resolveCatalogUnitPrice,
     resolveUomCost,
 } from '@/lib/uom';
-import { dispatchCustomerDisplaySaleComplete } from '@/components/pos/customer-display-sync';
 
 
 function ReviewPageContent() {
@@ -548,7 +547,7 @@ function ReviewPageContent() {
 
         // 4. Handle Email Receipt (Try sending immediately if online)
         if (navigator.onLine && shouldSendEmail && selectedCustomer?.email) {
-            const isEmailAllowed = hasGrowthFeatures(business);
+            const isEmailAllowed = hasProFeatures(business);
             if (isEmailAllowed) {
                 // The receipt email prefixes its own currency symbol, so this
                 // formats the bare amount. Uses the seller's chosen locale
@@ -593,33 +592,6 @@ function ReviewPageContent() {
         // Freeze the finalized receipt in local state so printing NEVER races against
         // a premature route change or resetPOS() wiping the receipt mid-dialog.
         setCompletedReceipt(receiptData as unknown as Receipt);
-
-        // Broadcast instant sale celebration, change due & digital receipt QR to any live Customer Display
-        const paidNow = Number((receiptData as any).amountPaid ?? secureTotal);
-        const balDue = Number((receiptData as any).balanceDue ?? 0);
-        const cashTendered = paymentMethod === 'Cash' && typeof amountReceived === 'number' && amountReceived > 0 ? amountReceived : undefined;
-        const cashChange = cashTendered !== undefined ? Math.max(0, Math.round((cashTendered - paidNow) * 100) / 100) : undefined;
-        const earnedPoints =
-            selectedCustomer && business.settings?.loyaltyProgramEnabled
-                ? Math.floor(secureTotal * (business.settings.pointsPerUnit || 0))
-                : 0;
-        const totalUnitsSold = cart.reduce((acc, item) => acc + (item.quantity || 0), 0);
-
-        dispatchCustomerDisplaySaleComplete({
-            receiptId: newReceiptId,
-            receiptNumber: receiptData.receiptNumber,
-            total: secureTotal,
-            amountPaid: paidNow,
-            balanceDue: balDue,
-            amountReceived: cashTendered,
-            changeDue: cashChange,
-            paymentMethod: receiptData.paymentMethod,
-            itemCount: totalUnitsSold,
-            loyaltyPointsEarned: earnedPoints,
-            customerName: selectedCustomer?.name || null,
-            receiptUrl: `https://zeneva.space/receipts/details?id=${encodeURIComponent(newReceiptId)}`,
-            completedAt: Date.now(),
-        });
 
         if (autoPrint && !hasPrintedRef.current) {
             hasPrintedRef.current = true;
@@ -693,7 +665,7 @@ function ReviewPageContent() {
         }
     }, [isAutoPrompted, isCompleting, cart.length, handleCompleteSale]);
 
-    const canSendEmail = React.useMemo(() => hasGrowthFeatures(business), [business]);
+    const canSendEmail = React.useMemo(() => hasProFeatures(business), [business]);
 
     if (!mounted) {
         return (
