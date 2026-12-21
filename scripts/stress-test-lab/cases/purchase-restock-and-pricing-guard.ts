@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import ts from 'typescript';
 import type { Product } from '../../../src/types';
 import {
   buildPurchaseDeleteReversalPatches,
@@ -323,5 +324,159 @@ export async function run() {
       detailsDialogSrc.includes('pdfCurrencyPrefix') &&
       detailsDialogSrc.includes('handlePrintInvoice'),
     'PurchaseDetailsDialog must render full itemized supplier invoice details with ASCII-safe jsPDF currency formatting and isolated full-page iframe printing',
+  );
+
+  // 8. React Hook Temporal Dead Zone (TDZ) Guard across all app pages & components.
+  //    Catches `ReferenceError: Cannot access 'toast' before initialization` when a
+  //    `const`/`let` hook value is referenced in an earlier hook's dependency array or
+  //    synchronous render expression (`tsc --noEmit` and `next build` do not flag this).
+  const collectBindingNames = (nameNode: ts.BindingName, pos: number, out: Map<string, number>) => {
+    if (ts.isIdentifier(nameNode)) {
+      if (!out.has(nameNode.text)) out.set(nameNode.text, pos);
+    } else if (ts.isObjectBindingPattern(nameNode) || ts.isArrayBindingPattern(nameNode)) {
+      for (const el of nameNode.elements) {
+        if (ts.isBindingElement(el)) collectBindingNames(el.name, pos, out);
+      }
+    }
+  };
+
+  const scanSourceForTdz = (filePath: string, sourceText: string) => {
+    const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const violations: string[] = [];
+
+    const scanBlock = (block: ts.Block) => {
+      const localDecls = new Map<string, { stmtStart: number; declPos: number }>();
+      for (const stmt of block.statements) {
+        if (ts.isVariableStatement(stmt) && (stmt.declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))) {
+          for (const decl of stmt.declarationList.declarations) {
+            const names = new Map<string, number>();
+            collectBindingNames(decl.name, decl.getStart(sf), names);
+            for (const [n, p] of names) {
+              localDecls.set(n, { stmtStart: stmt.getStart(sf), declPos: p });
+            }
+          }
+        }
+      }
+      if (localDecls.size === 0) return;
+
+      const checkSyncExpr = (node: ts.Node, currentStmtStart: number) => {
+        if (ts.isIdentifier(node)) {
+          const parent = node.parent;
+          if (ts.isPropertyAccessExpression(parent) && parent.name === node) return;
+          if (ts.isPropertyAssignment(parent) && parent.name === node) return;
+          if (ts.isBindingElement(parent) && (parent.propertyName === node || parent.name === node)) return;
+          if (ts.isVariableDeclaration(parent) && parent.name === node) return;
+          if (ts.isParameter(parent) && parent.name === node) return;
+          if (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent)) return;
+          if (ts.isJsxAttribute(parent) && parent.name === node) return;
+          if (
+            (ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent) || ts.isJsxClosingElement(parent)) &&
+            parent.tagName === node
+          ) {
+            return;
+          }
+
+          const decl = localDecls.get(node.text);
+          if (decl && currentStmtStart < decl.stmtStart) {
+            let shadowed = false;
+            let cur: ts.Node | undefined = node.parent;
+            while (cur && cur !== block) {
+              if (ts.isBlock(cur)) {
+                for (const s of cur.statements) {
+                  if (ts.isVariableStatement(s)) {
+                    for (const d of s.declarationList.declarations) {
+                      const inner = new Map<string, number>();
+                      collectBindingNames(d.name, d.getStart(sf), inner);
+                      if (inner.has(node.text)) {
+                        shadowed = true;
+                        break;
+                      }
+                    }
+                  }
+                  if (shadowed) break;
+                }
+              }
+              if (ts.isFunctionLike(cur)) {
+                for (const p of cur.parameters) {
+                  const inner = new Map<string, number>();
+                  collectBindingNames(p.name, p.getStart(sf), inner);
+                  if (inner.has(node.text)) {
+                    shadowed = true;
+                    break;
+                  }
+                }
+              }
+              if (shadowed) break;
+              cur = cur.parent;
+            }
+            if (!shadowed) {
+              const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+              const declLine = sf.getLineAndCharacterOfPosition(decl.declPos).line + 1;
+              violations.push(`${relative(projectRoot, filePath)}:${line} uses '${node.text}' before declaration at line ${declLine}`);
+            }
+          }
+          return;
+        }
+
+        if (ts.isTypeNode(node)) return;
+
+        if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) {
+          const parent = node.parent;
+          if (ts.isCallExpression(parent) && parent.arguments[0] === node) {
+            const callee = parent.expression.getText(sf);
+            if (callee === 'useMemo' || callee === 'React.useMemo') {
+              ts.forEachChild(node.body, (child) => checkSyncExpr(child, currentStmtStart));
+            }
+          }
+          return;
+        }
+
+        ts.forEachChild(node, (child) => checkSyncExpr(child, currentStmtStart));
+      };
+
+      for (const stmt of block.statements) {
+        if (ts.isFunctionDeclaration(stmt)) continue;
+        checkSyncExpr(stmt, stmt.getStart(sf));
+      }
+    };
+
+    const visit = (node: ts.Node) => {
+      if (ts.isBlock(node)) scanBlock(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return violations;
+  };
+
+  // Self-test: prove the detector catches the exact `toast` TDZ bug
+  const syntheticTdz = scanSourceForTdz(
+    join(projectRoot, 'synthetic-tdz.tsx'),
+    `function Bad() { const cb = React.useCallback(() => toast(), [toast]); const { toast } = useToast(); return cb; }`,
+  );
+  assert.equal(syntheticTdz.length, 1, 'TDZ guard self-test must catch useCallback dependency used before const declaration');
+
+  const walkTsx = (dir: string, out: string[] = []): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walkTsx(full, out);
+      else if (entry.name.endsWith('.tsx')) out.push(full);
+    }
+    return out;
+  };
+
+  const tsxTargets = [
+    ...walkTsx(join(projectRoot, 'src/app/(app)')),
+    ...walkTsx(join(projectRoot, 'src/app/invoice')),
+    ...walkTsx(join(projectRoot, 'src/app/receipts')),
+    ...walkTsx(join(projectRoot, 'src/components')),
+  ];
+  const allTdzViolations: string[] = [];
+  for (const file of tsxTargets) {
+    allTdzViolations.push(...scanSourceForTdz(file, readFileSync(file, 'utf8')));
+  }
+  assert.deepEqual(
+    allTdzViolations,
+    [],
+    `Found Temporal Dead Zone (TDZ) render crashes:\n${allTdzViolations.join('\n')}`,
   );
 }

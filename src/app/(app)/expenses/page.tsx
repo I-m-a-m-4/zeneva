@@ -371,6 +371,10 @@ function ExpensesAndPurchasesContent() {
 
   const { business, currentUserProfile, products, isReadOnly, addToQueue, isWholesaleEnabled } = usePOS();
   const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
+  const canViewPurchasesAndSuppliers = currentUserProfile?.role !== 'vendor_operator';
+  const canExportData = hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
+  const firestore = useFirestore();
+  const { toast } = useToast();
 
   // Locally created products added inline during purchase recording (available immediately in comboboxes & restock patches even while offline)
   const [locallyCreatedProducts, setLocallyCreatedProducts] = React.useState<Product[]>([]);
@@ -437,11 +441,6 @@ function ExpensesAndPurchasesContent() {
     },
     [business?.id, isReadOnlyStore, addToQueue, toast],
   );
-  
-  const canViewPurchasesAndSuppliers = currentUserProfile?.role !== 'vendor_operator';
-  const canExportData = hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
-  const firestore = useFirestore();
-  const { toast } = useToast();
 
   const currencySymbol = business?.currency ? (CURRENCY_SYMBOLS[business.currency] || business.currency) : '₦';
 
