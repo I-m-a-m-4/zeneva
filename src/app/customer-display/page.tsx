@@ -28,25 +28,25 @@ function createInitialStandbyPayload(): CustomerDisplayPayload {
     total: 0,
     savingsTotal: 0,
     settings: DEFAULT_CUSTOMER_DISPLAY_SETTINGS,
-    isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-    timestamp: Date.now(),
+    isOnline: true,
+    timestamp: 0,
   };
 }
 
 export default function CustomerDisplayPage() {
-  const [payload, setPayload] = React.useState<CustomerDisplayPayload>(() => {
-    return readStoredCustomerDisplayState() || createInitialStandbyPayload();
-  });
-  const [hasReceivedLiveSync, setHasReceivedLiveSync] = React.useState<boolean>(() => {
-    return !!readStoredCustomerDisplayState();
-  });
+  const [payload, setPayload] = React.useState<CustomerDisplayPayload>(() =>
+    createInitialStandbyPayload(),
+  );
+  const [hasReceivedLiveSync, setHasReceivedLiveSync] = React.useState<boolean>(false);
 
   React.useEffect(() => {
-    // Hydrate from latest stored snapshot on mount in case SSR initialized standby
+    // Hydrate from latest stored snapshot after mount to avoid SSR/client hydration mismatches
     const stored = readStoredCustomerDisplayState();
     if (stored) {
       setPayload(stored);
       setHasReceivedLiveSync(true);
+    } else if (typeof navigator !== 'undefined') {
+      setPayload((prev) => ({ ...prev, isOnline: navigator.onLine }));
     }
 
     const unsubscribe = subscribeCustomerDisplayState((nextPayload) => {

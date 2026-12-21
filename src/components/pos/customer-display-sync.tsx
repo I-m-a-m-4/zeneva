@@ -223,7 +223,7 @@ export function CustomerDisplaySyncBridge() {
       if (aHasImg !== bHasImg) return bHasImg - aHasImg;
       return (b.stock || 0) - (a.stock || 0);
     });
-    return sorted.slice(0, 120).map((p) => ({
+    return sorted.slice(0, 240).map((p) => ({
       id: p.id,
       name: p.name,
       category: p.category || null,

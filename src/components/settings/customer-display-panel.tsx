@@ -113,18 +113,18 @@ const LAYOUT_OPTIONS: {
 }[] = [
   {
     id: 'split',
-    label: 'Widescreen Split',
-    desc: 'Product highlights & payment card left · Order Details rail right',
+    label: 'POS Split (Recommended)',
+    desc: 'POS product grid on the left · live Cart & Place Order on the right',
   },
   {
     id: 'classic',
-    label: 'Full-Width Ledger',
-    desc: 'Spacious centered Order Details panel with clean total bar',
+    label: 'Standard POS Split',
+    desc: '4-column product cards alongside the customer cart & Place Order',
   },
   {
     id: 'compact',
     label: 'Large-Font Compact',
-    desc: 'Extra-large numbers tailored for 7"–10" rear pole screens',
+    desc: 'Wider cart rail with larger totals for 7"–10" counter touchscreens',
   },
 ];
 

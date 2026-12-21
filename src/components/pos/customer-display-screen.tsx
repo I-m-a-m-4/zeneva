@@ -153,7 +153,7 @@ export function CustomerDisplayScreen({
   const isDark = effectiveTheme === 'dark';
   const isEditorial = effectiveTheme === 'brand';
 
-  const [now, setNow] = React.useState<Date>(() => new Date());
+  const [now, setNow] = React.useState<Date | null>(null);
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [selectedCategory, setSelectedCategory] = React.useState<string>('All');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
@@ -191,6 +191,7 @@ export function CustomerDisplayScreen({
 
   React.useEffect(() => {
     if (!settings.showClock) return;
+    setNow(new Date());
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, [settings.showClock]);
@@ -393,8 +394,8 @@ export function CustomerDisplayScreen({
     });
   }, [featuredProducts, selectedCategory, searchQuery]);
 
-  const useSingleColumn = layout === 'classic' || layout === 'compact';
   const isCompact = layout === 'compact';
+  const showCatalogGrid = settings.showFeaturedProducts !== false;
 
   const showBankCard =
     settings.showBankTransferDetails &&
@@ -418,7 +419,7 @@ export function CustomerDisplayScreen({
   const renderHeader = () => (
     <header
       className={cn(
-        'h-14 px-5 flex items-center justify-between gap-4 border-b shrink-0',
+        'h-14 px-5 pr-6 flex items-center justify-between gap-4 border-b shrink-0 w-full box-border',
         surfaceBg,
       )}
     >
@@ -440,7 +441,8 @@ export function CustomerDisplayScreen({
         <span className="font-bricolage font-bold text-base tracking-tight truncate">
           {payload.businessName || 'Zeneva Store'}
         </span>
-        {payload.branchName && (
+        {payload.branchName &&
+          payload.branchName.trim().toLowerCase() !== (payload.businessName || '').trim().toLowerCase() && (
           <span
             className={cn(
               'text-xs font-medium px-2 py-0.5 rounded-md border shrink-0',
@@ -459,8 +461,8 @@ export function CustomerDisplayScreen({
             Offline
           </span>
         )}
-        {settings.showClock && (
-          <span className={cn('text-xs font-medium tabular-nums', mutedText)}>
+        {settings.showClock && now && (
+          <span className={cn('text-xs font-medium tabular-nums whitespace-nowrap', mutedText)}>
             {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
         )}
@@ -716,11 +718,11 @@ export function CustomerDisplayScreen({
       );
     }
 
-    // 4. Default POS-style Product Selection Grid (Clean, Fast, Familiar!)
+    // 4. Default POS-style Product Selection Grid (Always beside Cart, matching POS product cards)
     return (
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden p-5 gap-3.5">
         {/* Search Bar + Category Filter Pills (just like POS page) */}
-        {settings.showFeaturedProducts && featuredProducts.length > 0 && (
+        {showCatalogGrid && featuredProducts.length > 0 && (
           <div className="flex flex-col gap-2.5 shrink-0">
             <div className="relative">
               <Search className={cn('h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none', mutedText)} />
@@ -790,9 +792,14 @@ export function CustomerDisplayScreen({
           </div>
         )}
 
-        {/* Product Grid */}
-        {settings.showFeaturedProducts && filteredProducts.length > 0 ? (
-          <div className="grid grid-cols-3 lg:grid-cols-4 gap-3 flex-1 min-h-0 overflow-y-auto pr-1 pb-2 content-start">
+        {/* Product Grid matching POS product cards */}
+        {showCatalogGrid && filteredProducts.length > 0 ? (
+          <div
+            className={cn(
+              'grid gap-3 flex-1 min-h-0 overflow-y-auto pr-1 pb-2 content-start',
+              isCompact ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
+            )}
+          >
             {filteredProducts.map((prod) => {
               const qtyInCart = inCartQtyByProductId.get(prod.id) || 0;
               const isJustTapped = justTappedId === prod.id;
@@ -840,19 +847,26 @@ export function CustomerDisplayScreen({
 
                   {/* POS-Style Name + Price + Add Footer */}
                   <div className="p-3 flex flex-col flex-1 justify-between gap-2 w-full">
-                    <p className="text-xs font-semibold leading-snug line-clamp-2 min-h-[2rem]">
+                    <p className="text-sm font-medium leading-snug line-clamp-2 min-h-[2.5rem]">
                       {prod.name}
                     </p>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bricolage font-bold text-sm tabular-nums truncate">
-                        {formatCompactMoney(payload.currencySymbol, prod.price)}
-                      </span>
+                    <div className="flex items-end justify-between gap-2">
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-bricolage font-bold text-base tabular-nums truncate">
+                          {formatCompactMoney(payload.currencySymbol, prod.price)}
+                        </span>
+                        {prod.unit && (
+                          <span className={cn('text-[10px] truncate', mutedText)}>
+                            per {prod.unit}
+                          </span>
+                        )}
+                      </div>
 
                       {canInteract && (
                         <span
                           aria-hidden="true"
                           className={cn(
-                            'h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors',
+                            'h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors',
                             isAtStockCap
                               ? isDark
                                 ? 'bg-zinc-800 text-zinc-500'
@@ -861,12 +875,10 @@ export function CustomerDisplayScreen({
                                 ? 'bg-emerald-500 text-white'
                                 : qtyInCart > 0
                                   ? 'bg-[#F47125] text-white'
-                                  : isDark
-                                    ? 'bg-zinc-800 text-zinc-100 group-hover:bg-[#F47125] group-hover:text-white'
-                                    : 'bg-slate-900 text-white group-hover:bg-[#F47125]',
+                                  : 'bg-[#F47125]/10 text-[#F47125] group-hover:bg-[#F47125] group-hover:text-white',
                           )}
                         >
-                          {isJustTapped ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                          {isJustTapped ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                         </span>
                       )}
                     </div>
@@ -887,8 +899,8 @@ export function CustomerDisplayScreen({
                       cardBg,
                       isAtStockCap
                         ? 'opacity-55 cursor-not-allowed'
-                        : 'cursor-pointer active:scale-[0.98] hover:border-[#F47125]/60',
-                      qtyInCart > 0 && 'border-[#F47125]/50 ring-1 ring-[#F47125]/20',
+                        : 'cursor-pointer active:scale-[0.98] hover:border-[#F47125]/60 hover:shadow-xs',
+                      qtyInCart > 0 && 'border-[#F47125]/60 ring-1 ring-[#F47125]/20',
                     )}
                   >
                     {content}
@@ -906,7 +918,7 @@ export function CustomerDisplayScreen({
               );
             })}
           </div>
-        ) : settings.showFeaturedProducts && featuredProducts.length > 0 && searchQuery.trim() ? (
+        ) : showCatalogGrid && featuredProducts.length > 0 && searchQuery.trim() ? (
           <div className={cn('flex-1 rounded-2xl border flex flex-col items-center justify-center text-center p-8 gap-3', cardBg)}>
             <Search className={cn('h-7 w-7 opacity-40', mutedText)} />
             <p className="font-semibold text-base">No products matching “{searchQuery.trim()}”</p>
@@ -1265,22 +1277,14 @@ export function CustomerDisplayScreen({
 
       {renderHeader()}
 
-      {useSingleColumn ? (
-        <main className="flex-1 flex flex-col min-h-0 overflow-hidden px-5">
-          {payload.mode === 'thank_you' || payload.mode === 'payment'
-            ? renderLeftPane()
-            : renderCartPane(true)}
-        </main>
-      ) : (
-        <main className="flex-1 grid grid-cols-12 min-h-0 overflow-hidden">
-          <div className="col-span-8 flex flex-col min-h-0 overflow-hidden">
-            {renderLeftPane()}
-          </div>
-          <div className="col-span-4 flex flex-col min-h-0 overflow-hidden">
-            {renderCartPane(false)}
-          </div>
-        </main>
-      )}
+      <main className="flex-1 grid grid-cols-12 min-h-0 overflow-hidden">
+        <div className={cn('flex flex-col min-h-0 overflow-hidden', isCompact ? 'col-span-7' : 'col-span-8')}>
+          {renderLeftPane()}
+        </div>
+        <div className={cn('flex flex-col min-h-0 overflow-hidden', isCompact ? 'col-span-5' : 'col-span-4')}>
+          {renderCartPane(false)}
+        </div>
+      </main>
     </div>
   );
 }
