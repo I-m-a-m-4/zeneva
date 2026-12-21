@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ImageManager } from '@/lib/image-manager';
 import { cn } from '@/lib/utils';
-import { Skeleton } from '@/components/ui/skeleton';
 import { ImageOff } from 'lucide-react';
 import Image from 'next/image';
 
@@ -12,27 +11,40 @@ interface CachedImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
 }
 
 /**
- * A wrapper around standard <img> that automatically caches
- * the source image locally for offline access in Tauri.
+ * Resilient product & media image component across Web and Tauri Desktop.
  *
- * In standard web browsers, it utilizes Next.js <Image /> for built-in
- * proxying, optimization, and avoiding CORS/hotlinking issues.
+ * - On Web browsers: uses Next.js `<Image />` for optimization first, and if the
+ *   image proxy ever fails (e.g. hotlink block, timeout, SVG/AVIF edge case, or
+ *   rate limit on repeat navigation), seamlessly falls back to a direct `<img />`
+ *   before showing the placeholder.
+ * - On Tauri Desktop: detects Tauri synchronously without `<Image>` -> `<img>`
+ *   swap flicker, relies on the WebView's native HTTP disk cache (keeping CSP
+ *   100% compliant), and never marks URLs permanently broken on route-change aborts.
  */
 export function CachedImage({ src, className, alt, fallback, ...props }: CachedImageProps) {
-  const sanitizedSrc = typeof src === 'string' && !src.startsWith('data:') && !src.startsWith('blob:') && src.includes(',')
-    ? src.split(',')[0].trim()
-    : src;
+  const sanitizedSrc: string | undefined =
+    typeof src === 'string'
+      ? (!src.startsWith('data:') && !src.startsWith('blob:') && src.includes(',')
+          ? src.split(',')[0].trim()
+          : src)
+      : undefined;
 
-  const [displaySrc, setDisplaySrc] = useState<string | undefined>(sanitizedSrc || undefined);
-  const [loading, setLoading] = useState(false);
+  // On SSR and standard web browsers this is `false` on both server and client
+  // (zero hydration mismatch). Inside the static Tauri desktop shell it is `true`
+  // immediately on first render (zero `<Image>` -> `<img>` remount flicker).
+  const [isTauri] = useState<boolean>(
+    () => typeof window !== 'undefined' && Boolean((window as any).__TAURI_INTERNALS__),
+  );
+
+  const [bypassNextImage, setBypassNextImage] = useState(false);
   const [error, setError] = useState(false);
-  const [useFallbackUrl, setUseFallbackUrl] = useState(false);
-  const [isTauri, setIsTauri] = useState(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
-      setIsTauri(true);
-    }
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -47,51 +59,29 @@ export function CachedImage({ src, className, alt, fallback, ...props }: CachedI
     }
 
     setError(false);
-    setUseFallbackUrl(false);
-    setDisplaySrc(sanitizedSrc);
-
-    if (sanitizedSrc.startsWith('data:') || sanitizedSrc.startsWith('blob:')) {
-      return;
-    }
-
-    let isMounted = true;
-
-    async function load() {
-      // Only do native Tauri caching if we are actually in Tauri
-      if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
-
-      if (ImageManager.isKnownUnreachable(sanitizedSrc as string)) {
-        return;
-      }
-
-      try {
-        const localUri = await ImageManager.getLocalUri(sanitizedSrc as string);
-        if (isMounted && localUri) {
-          setDisplaySrc(localUri);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setDisplaySrc(sanitizedSrc);
-        }
-      }
-    }
-
-    load();
-
-    return () => {
-      isMounted = false;
-    };
+    setBypassNextImage(false);
   }, [sanitizedSrc]);
 
-  const handleError = useCallback(() => {
-    if (!useFallbackUrl && displaySrc !== sanitizedSrc && sanitizedSrc) {
-      setUseFallbackUrl(true);
-      setDisplaySrc(sanitizedSrc);
-    } else {
-      setError(true);
-      if (sanitizedSrc) ImageManager.markUnreachable(sanitizedSrc);
+  const handleNextImageError = useCallback(() => {
+    if (!isMountedRef.current) return;
+    // Before giving up, fall back from `/_next/image` optimizer to direct `<img>`.
+    setBypassNextImage(true);
+  }, []);
+
+  const handleDirectImgLoad = useCallback(() => {
+    if (!isMountedRef.current) return;
+    if (typeof sanitizedSrc === 'string' && sanitizedSrc.startsWith('http')) {
+      ImageManager.markReachable(sanitizedSrc);
     }
-  }, [sanitizedSrc, displaySrc, useFallbackUrl]);
+  }, [sanitizedSrc]);
+
+  const handleDirectImgError = useCallback(() => {
+    if (!isMountedRef.current) return;
+    setError(true);
+    if (typeof sanitizedSrc === 'string' && sanitizedSrc.startsWith('http')) {
+      ImageManager.markUnreachable(sanitizedSrc);
+    }
+  }, [sanitizedSrc]);
 
   if (!sanitizedSrc || error) {
     return (
@@ -101,8 +91,8 @@ export function CachedImage({ src, className, alt, fallback, ...props }: CachedI
     );
   }
 
-  // Use Next.js Image on the web to bypass CORS and optimize images.
-  if (!isTauri && sanitizedSrc.startsWith('http')) {
+  // On Web browsers, prefer Next.js Image optimizer first; fall back to direct <img> if it fails.
+  if (!isTauri && !bypassNextImage && sanitizedSrc.startsWith('http')) {
     return (
       <Image
         src={sanitizedSrc}
@@ -110,22 +100,24 @@ export function CachedImage({ src, className, alt, fallback, ...props }: CachedI
         fill
         sizes={props.sizes || "(max-width: 768px) 100vw, 33vw"}
         className={cn("transition-opacity duration-300", className)}
-        onError={() => {
-          ImageManager.markUnreachable(sanitizedSrc);
-          setError(true);
-        }}
+        onLoad={handleDirectImgLoad}
+        onError={handleNextImageError}
       />
     );
   }
 
-  // Fallback for Tauri or Data URIs
+  // Tauri Desktop, Data/Blob URIs, or direct-img fallback after Next Image failure
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- runtime image URL that next/image cannot optimize without a remote allowlist
+    // eslint-disable-next-line @next/next/no-img-element -- runtime image URL or Tauri desktop WebView image
     <img
-      src={displaySrc || sanitizedSrc}
+      src={sanitizedSrc}
       className={cn("transition-opacity duration-300", className)}
       alt={alt || ''}
-      onError={handleError}
+      loading={props.loading ?? 'lazy'}
+      decoding={props.decoding ?? 'async'}
+      referrerPolicy={props.referrerPolicy ?? 'no-referrer'}
+      onLoad={handleDirectImgLoad}
+      onError={handleDirectImgError}
       {...props}
     />
   );

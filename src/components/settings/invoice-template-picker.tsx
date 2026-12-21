@@ -1,10 +1,12 @@
 'use client';
 
 import * as React from 'react';
-import { Check, Eye, FileText } from 'lucide-react';
+import { Check, Eye, FileText, Printer } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogContent,
@@ -24,6 +26,8 @@ interface InvoiceTemplatePickerProps {
   onChange: (next: InvoiceTemplateId) => void;
   business: BusinessInstance | null;
   disabled?: boolean;
+  compactThermalInvoices?: boolean;
+  onCompactThermalChange?: (next: boolean) => void;
 }
 
 function TemplateMiniPreview({ id }: { id: InvoiceTemplateId }) {
@@ -201,9 +205,12 @@ export function InvoiceTemplatePicker({
   onChange,
   business,
   disabled = false,
+  compactThermalInvoices = false,
+  onCompactThermalChange,
 }: InvoiceTemplatePickerProps) {
   const activeId = resolveInvoiceTemplate(value);
   const [previewId, setPreviewId] = React.useState<InvoiceTemplateId | null>(null);
+  const [previewThermal, setPreviewThermal] = React.useState(false);
   const currencySymbol = business?.settings?.currency
     ? CURRENCY_SYMBOLS[business.settings.currency] || '₦'
     : '₦';
@@ -366,8 +373,88 @@ export function InvoiceTemplatePicker({
               );
             })}
           </div>
+
+          {onCompactThermalChange && (
+            <div className="mt-5 rounded-xl border bg-muted/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Printer className="h-4 w-4 text-primary shrink-0" />
+                  <Label htmlFor="compact-thermal-invoices-switch" className="text-sm font-semibold cursor-pointer">
+                    Compact Thermal Invoice Printing (80mm)
+                  </Label>
+                  {compactThermalInvoices && (
+                    <Badge variant="outline" className="text-[10px] border-primary/30 text-primary bg-primary/5">
+                      Saves Paper
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Print debtor/credit invoices in the same compact 80mm thermal roll width as cash receipts (while keeping Amount Paid, Balance Due, and Previous Balance B/F). You can still switch between A4 and Thermal on any individual invoice.
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setPreviewThermal(true)}
+                  className="h-8 px-2.5 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Preview 80mm
+                </Button>
+                <Switch
+                  id="compact-thermal-invoices-switch"
+                  checked={compactThermalInvoices}
+                  onCheckedChange={onCompactThermalChange}
+                  disabled={disabled}
+                />
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      <Dialog open={previewThermal} onOpenChange={setPreviewThermal}>
+        <DialogContent className="max-w-md max-h-[90vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="px-6 pt-5 pb-3 border-b bg-muted/20 shrink-0">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Printer className="h-4 w-4 text-primary" />
+              <span>Compact Thermal Invoice (80mm)</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Matches the compact size of cash receipts while displaying payment balance and old debt (B/F).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 overflow-y-auto p-4 bg-muted/30">
+            <ReceiptDetails
+              receipt={sampleReceipt}
+              business={business}
+              currencySymbol={currencySymbol}
+              isInvoice={true}
+              compactInvoice={true}
+              previousBalance={148200}
+            />
+          </div>
+          <DialogFooter className="px-6 py-3 border-t bg-background shrink-0 gap-2">
+            <Button type="button" variant="outline" onClick={() => setPreviewThermal(false)}>
+              Close
+            </Button>
+            {onCompactThermalChange && (
+              <Button
+                type="button"
+                disabled={compactThermalInvoices || disabled}
+                onClick={() => {
+                  onCompactThermalChange(true);
+                  setPreviewThermal(false);
+                }}
+              >
+                {compactThermalInvoices ? 'Enabled by Default' : 'Enable Compact Thermal Invoices'}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!previewId} onOpenChange={(open) => !open && setPreviewId(null)}>
         <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col p-0 overflow-hidden">

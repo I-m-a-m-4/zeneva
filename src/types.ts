@@ -333,6 +333,10 @@ export interface Receipt {
     /** True when an admin chose the sale date instead of using the sync clock. */
     isBackdated?: boolean;
     /** True when created via the Invoice/Sales Smart Importer (migration or document scan). */
+    /** True when this ledger entry records an opening/old debt or manual cash credit advance without selling inventory. */
+    isDebtAdjustment?: boolean;
+    debtAdjustmentType?: 'opening_balance' | 'cash_advance' | 'manual_credit';
+    debtAdjustmentNote?: string;
     isImported?: boolean;
     /**
      * Whether this sale/invoice deducted product stock when recorded.
@@ -788,6 +792,11 @@ export interface BusinessInstance {
          * Unset / `'classic'` preserves the original default Zeneva invoice design.
          */
         invoiceTemplate?: InvoiceTemplateId;
+        /**
+         * When enabled, debtor/credit invoices render & print in compact 80mm thermal
+         * receipt size (matching cash receipts) instead of wide A4 sheets.
+         */
+        compactThermalInvoices?: boolean;
     };
 }
 

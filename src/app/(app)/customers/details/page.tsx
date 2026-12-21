@@ -25,6 +25,7 @@ import {
     Receipt as ReceiptIcon, FileText, Clock, ShoppingBag, PlusCircle, RotateCcw
 } from 'lucide-react';
 import EditCustomerDialog from '@/components/customers/edit-customer-dialog';
+import { RecordCustomerDebtDialog } from '@/components/customers/record-customer-debt-dialog';
 import { RecordPaymentDialog } from '@/components/invoices/record-payment-dialog';
 import { CollectCustomerDebtDialog } from '@/components/invoices/collect-customer-debt-dialog';
 import { ProcessRefundDialog } from '@/components/receipts/process-refund-dialog';
@@ -223,6 +224,7 @@ function CustomerDetailContent() {
     const [receiptToPay, setReceiptToPay] = React.useState<Receipt | null>(null);
     const [receiptToRefund, setReceiptToRefund] = React.useState<Receipt | null>(null);
     const [isCollectDepositOpen, setIsCollectDepositOpen] = React.useState(false);
+    const [isRecordDebtOpen, setIsRecordDebtOpen] = React.useState(false);
     const [isDeleting, setIsDeleting] = React.useState(false);
 
     const unpaidReceipts = React.useMemo(() => {
@@ -583,16 +585,30 @@ function CustomerDetailContent() {
                                         </div>
                                         <Wallet className="h-6 w-6 opacity-50" />
                                     </div>
-                                    {totalDebt > 0 && !isReadOnlyStore && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            onClick={() => setIsCollectDepositOpen(true)}
-                                            className="w-full h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
-                                        >
-                                            <Wallet className="me-1.5 h-3.5 w-3.5" />
-                                            Collect Debt Deposit
-                                        </Button>
+                                    {!isReadOnlyStore && (
+                                        <div className="flex flex-col gap-1.5">
+                                            {totalDebt > 0 && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={() => setIsCollectDepositOpen(true)}
+                                                    className="w-full h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                                                >
+                                                    <Wallet className="me-1.5 h-3.5 w-3.5" />
+                                                    Collect Debt Deposit
+                                                </Button>
+                                            )}
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setIsRecordDebtOpen(true)}
+                                                className="w-full h-8 text-xs font-semibold bg-background/80 hover:bg-background text-foreground border-border"
+                                            >
+                                                <PlusCircle className="me-1.5 h-3.5 w-3.5" />
+                                                Record Old Debt / Cash Credit
+                                            </Button>
+                                        </div>
                                     )}
                                 </div>
                                 {displayCustomer.createdAt && (
@@ -854,7 +870,7 @@ function CustomerDetailContent() {
                                                     <Button
                                                         variant="outline"
                                                         size="sm"
-                                                        className="h-7 px-2 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                        className="h-7 px-2 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-800 dark:hover:text-emerald-300"
                                                         onClick={() => setReceiptToPay(receipt)}
                                                     >
                                                         Pay
@@ -863,7 +879,7 @@ function CustomerDetailContent() {
                                                         <Button
                                                             variant="outline"
                                                             size="sm"
-                                                            className="h-7 px-2 text-xs border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                                                            className="h-7 px-2 text-xs border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 hover:text-amber-800 dark:hover:text-amber-200"
                                                             onClick={() => setReceiptToRefund(receipt)}
                                                             title="Return items & reduce debt or refund change"
                                                         >
@@ -1139,6 +1155,16 @@ function CustomerDetailContent() {
                 onSuccess={(updatedList) => {
                     const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
                     setAllCustomerReceipts((prev) => prev.map((r) => updatedMap.get(r.id) || r));
+                }}
+            />
+
+            <RecordCustomerDebtDialog
+                customer={displayCustomer}
+                currentDebt={totalDebt}
+                open={isRecordDebtOpen}
+                onOpenChange={setIsRecordDebtOpen}
+                onSuccess={(created) => {
+                    setAllCustomerReceipts((prev) => [created, ...prev]);
                 }}
             />
 

@@ -176,9 +176,195 @@ function unplacedNote(b: ReturnType<typeof bucketByDay>, currency: string): stri
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** Only settled receipts with net positive revenue count (paid + partially_refunded).
- *  Legacy docs have no status — treat those as paid. Unpaid/pending invoices and fully
- *  refunded sales are excluded. */
-const isPaid = (r: any) => isRevenueReceipt(r);
+ *  Legacy docs have no status — treat those as paid. Unpaid/pending invoices, fully
+ *  refunded sales, and opening/manual debt adjustments (`isDebtAdjustment`) are excluded. */
+const isPaid = (r: any) => !r?.isDebtAdjustment && isRevenueReceipt(r);
+
+/** Mirrors `src/app/(app)/reports/page.tsx` and `src/lib/reports-aggregates.ts` so Zen AI
+ *  P&L figures match the Reports page to the exact kobo and never double-count inventory
+ *  stock purchases or excluded capital outflows as operating expenses. */
+function isPurchaseOutflow(exp: any): boolean {
+  if (!exp) return false;
+  const cat = String(exp.category || '').toLowerCase().trim();
+  const type = String(exp.type || '').toLowerCase().trim();
+  const expType = String(exp.expenseType || '').toLowerCase().trim();
+  return (
+    cat === 'supplier_payment' ||
+    cat === 'procurement' ||
+    cat === 'inventory_procurement' ||
+    cat === 'purchase' ||
+    cat === 'purchases' ||
+    type === 'purchase' ||
+    expType === 'purchase'
+  );
+}
+
+const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
+  utilities: 'Utilities & Power',
+  salaries: 'Staff Salaries & Wages',
+  rent: 'Shop Rent & Lease',
+  logistics: 'Logistics & Transport',
+  marketing: 'Marketing & Ads',
+  maintenance: 'Maintenance & Repairs',
+  packaging: 'Bags & Packaging',
+  inventory_freight: 'Stock Waybill & Freight',
+  supplier_payment: 'Supplier Stock Payments',
+  procurement: 'Supplier Stock Procurement',
+  inventory_procurement: 'Inventory Procurement',
+  petty_cash: 'Daily Petty Cash',
+  taxes: 'Taxes & Levies',
+  other: 'Other / General',
+  general: 'General Expenses',
+};
+
+function formatExpenseCategory(raw: any): string {
+  const key = String(raw || 'general').toLowerCase().trim();
+  return EXPENSE_CATEGORY_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function classifyPeriodExpenses(rows: any[]) {
+  let operatingExpenses = 0;
+  let operatingCount = 0;
+  let supplierPurchases = 0;
+  let supplierPurchasesCount = 0;
+  let purchasesFromProfit = 0;
+  let expensesFromProfit = 0;
+  let profitReinvestmentsCount = 0;
+  let excludedExpenses = 0;
+  let excludedCount = 0;
+  let pendingExpenses = 0;
+  let pendingCount = 0;
+  let totalLoggedOutflows = 0;
+
+  const categoryMap = new Map<string, {
+    category: string;
+    label: string;
+    amount: number;
+    count: number;
+    operatingAmount: number;
+    stockPurchaseAmount: number;
+    reinvestmentAmount: number;
+    excludedAmount: number;
+  }>();
+
+  const normalizedItems: Array<{
+    id: string;
+    title: string;
+    category: string;
+    categoryLabel: string;
+    amount: number;
+    date: string;
+    paymentMethod: string;
+    deductionSource: string;
+    status: string;
+    isStockPurchase: boolean;
+    treatment: 'operating_overhead' | 'stock_procurement' | 'profit_reinvestment' | 'excluded' | 'pending';
+  }> = [];
+
+  for (const exp of rows || []) {
+    if (!exp) continue;
+    const amt = Number(exp.amount) || 0;
+    const status = String(exp.status || 'paid').toLowerCase();
+    const source = String(exp.deductionSource || 'revenue').toLowerCase();
+    const purchase = isPurchaseOutflow(exp);
+    const catKey = String(exp.category || 'general').toLowerCase().trim();
+    const catLabel = formatExpenseCategory(catKey);
+    const t = toMillis(exp.date ?? exp.createdAt);
+    const dateStr = t > 0 ? new Date(t).toISOString().split('T')[0] : '';
+
+    let treatment: 'operating_overhead' | 'stock_procurement' | 'profit_reinvestment' | 'excluded' | 'pending';
+
+    if (status === 'pending') {
+      pendingExpenses += amt;
+      pendingCount += 1;
+      treatment = 'pending';
+    } else {
+      totalLoggedOutflows += amt;
+      if (source === 'excluded') {
+        excludedExpenses += amt;
+        excludedCount += 1;
+        treatment = 'excluded';
+      } else if (source === 'net_profit') {
+        profitReinvestmentsCount += 1;
+        if (purchase) purchasesFromProfit += amt;
+        else expensesFromProfit += amt;
+        treatment = 'profit_reinvestment';
+      } else if (purchase) {
+        supplierPurchases += amt;
+        supplierPurchasesCount += 1;
+        treatment = 'stock_procurement';
+      } else {
+        operatingExpenses += amt;
+        operatingCount += 1;
+        treatment = 'operating_overhead';
+      }
+
+      const bucket = categoryMap.get(catKey) || {
+        category: catKey,
+        label: catLabel,
+        amount: 0,
+        count: 0,
+        operatingAmount: 0,
+        stockPurchaseAmount: 0,
+        reinvestmentAmount: 0,
+        excludedAmount: 0,
+      };
+      bucket.amount = round2(bucket.amount + amt);
+      bucket.count += 1;
+      if (treatment === 'operating_overhead') bucket.operatingAmount = round2(bucket.operatingAmount + amt);
+      else if (treatment === 'stock_procurement') bucket.stockPurchaseAmount = round2(bucket.stockPurchaseAmount + amt);
+      else if (treatment === 'profit_reinvestment') bucket.reinvestmentAmount = round2(bucket.reinvestmentAmount + amt);
+      else if (treatment === 'excluded') bucket.excludedAmount = round2(bucket.excludedAmount + amt);
+      categoryMap.set(catKey, bucket);
+    }
+
+    normalizedItems.push({
+      id: exp.id || '',
+      title: exp.title || exp.description || catLabel,
+      category: catKey,
+      categoryLabel: catLabel,
+      amount: round2(amt),
+      date: dateStr,
+      paymentMethod: exp.paymentMethod || 'cash',
+      deductionSource: source,
+      status,
+      isStockPurchase: purchase,
+      treatment,
+    });
+  }
+
+  const profitReinvestments = round2(purchasesFromProfit + expensesFromProfit);
+  const byCategory = [...categoryMap.values()]
+    .sort((a, b) => b.amount - a.amount)
+    .map((c) => ({
+      ...c,
+      sharePct: totalLoggedOutflows > 0 ? round2((c.amount / totalLoggedOutflows) * 100) : 0,
+    }));
+
+  const topExpenses = normalizedItems
+    .filter((i) => i.status !== 'pending')
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 10);
+
+  return {
+    operatingExpenses: round2(operatingExpenses),
+    operatingCount,
+    supplierPurchases: round2(supplierPurchases),
+    supplierPurchasesCount,
+    purchasesFromProfit: round2(purchasesFromProfit),
+    expensesFromProfit: round2(expensesFromProfit),
+    profitReinvestments,
+    profitReinvestmentsCount,
+    excludedExpenses: round2(excludedExpenses),
+    excludedCount,
+    pendingExpenses: round2(pendingExpenses),
+    pendingCount,
+    totalLoggedOutflows: round2(totalLoggedOutflows),
+    byCategory,
+    topExpenses,
+    normalizedItems,
+  };
+}
 
 /**
  * A service has no stock to run out of.
@@ -867,19 +1053,9 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             rows = await getExpenses();
           }
 
-          let totalExpensesAmount = 0;
-          let deductedFromRevenueAmount = 0;
-          let deductedFromNetProfitAmount = 0;
-
+          const classified = classifyPeriodExpenses(rows);
           const expenses = rows.slice(0, limit).map((data: any) => {
             const amount = Number(data.amount) || 0;
-            totalExpensesAmount += amount;
-            if (data.deductionSource === 'net_profit') {
-              deductedFromNetProfitAmount += amount;
-            } else {
-              deductedFromRevenueAmount += amount;
-            }
-
             let date = '';
             const t = toMillis(data.date ?? data.createdAt);
             if (t > 0) {
@@ -891,8 +1067,11 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
               title: data.title || data.description || 'Expense',
               amount,
               category: data.category || 'general',
+              categoryLabel: formatExpenseCategory(data.category),
               date,
               paymentMethod: data.paymentMethod || 'cash',
+              status: data.status || 'paid',
+              isStockPurchase: isPurchaseOutflow(data),
               deductFromCashDrawer: Boolean(data.deductFromCashDrawer),
               deductionSource: data.deductionSource || (data.deductFromCashDrawer ? 'cash_drawer' : 'revenue'),
             };
@@ -903,9 +1082,15 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
             period: periodLabel,
             total: rows.length,
             showing: expenses.length,
-            totalExpensesAmount: round2(totalExpensesAmount),
-            deductedFromRevenueAmount: round2(deductedFromRevenueAmount),
-            deductedFromNetProfitAmount: round2(deductedFromNetProfitAmount),
+            totalExpensesAmount: classified.totalLoggedOutflows,
+            operatingExpensesAmount: classified.operatingExpenses,
+            supplierPurchasesAmount: classified.supplierPurchases,
+            deductedFromRevenueAmount: classified.operatingExpenses,
+            deductedFromNetProfitAmount: classified.profitReinvestments,
+            excludedExpensesAmount: classified.excludedExpenses,
+            pendingExpensesAmount: classified.pendingExpenses,
+            byCategory: classified.byCategory,
+            topExpenses: classified.topExpenses,
             currency,
             expenses,
           };
@@ -1575,53 +1760,202 @@ function buildZenTools({ db, businessId, currency, ratingEnabled }: Ctx) {
     // ═══════════════════════════════════════════════════════════════════════
 
     getSalesMetrics: tool({
-      description: 'Revenue, gross profit, operating expenses, and net profit for a period. Use for sales performance or profit inquiries.',
+      description: 'Full financial P&L breakdown for a period: sales revenue, COGS, gross profit & margin, itemized operating expenses vs. supplier stock payments vs. profit reinvestments vs. excluded outflows, operating net profit, retained net profit, payment method split, credit/unpaid invoices, and top-selling items. Matches the Reports page accounting rules.',
       inputSchema: z.object({
         period: z.enum(['today', 'yesterday', 'last7days', 'last30days', 'last90days', 'thisMonth', 'lastMonth']),
       }),
       execute: async ({ period }) => {
         try {
           const { start, end, label } = periodRange(period);
-          const [receipts, periodExpenses] = await Promise.all([
-            paidBetween(start, end),
+          const lookbackDays = Math.max(PERIOD_DAYS[period] ?? 31, Math.ceil((Date.now() - start.getTime()) / DAY_MS) + 2);
+          const [rawReceipts, periodExpenses] = await Promise.all([
+            receiptsSince(lookbackDays),
             expensesBetween(start, end),
           ]);
-          const allPeriodReceipts = (await receiptsSince(PERIOD_DAYS[period] ?? 31)).filter((r) => {
+
+          const sMs = start.getTime();
+          const eMs = end.getTime();
+          const allPeriodReceipts = rawReceipts.filter((r) => {
+            if (!r || r.isDebtAdjustment) return false;
             const t = toMillis(r.createdAt);
-            return t >= start.getTime() && t < end.getTime();
+            return t >= sMs && t < eMs;
           });
+          const receipts = allPeriodReceipts.filter(isPaid);
+
           const refundedTotal = round2(allPeriodReceipts.reduce((s, r) => s + receiptRefundedAmount(r), 0));
+          const discountsTotal = round2(receipts.reduce((s, r) => s + (Number(r.discount) || 0), 0));
           const revenue = round2(receipts.reduce((s, r) => s + receiptNetTotal(r), 0));
           const grossProfit = round2(receipts.reduce((s, r) => s + receiptNetProfit(r), 0));
-          const operatingExpenses = round2(periodExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0));
-          const netProfit = round2(grossProfit - operatingExpenses);
+          const cogs = round2(Math.max(0, revenue - grossProfit));
+          const grossMarginPct = revenue > 0 ? round2((grossProfit / revenue) * 100) : 0;
 
-          const byMethod: Record<string, number> = {};
+          // Unpaid / partially paid credit bills raised in this period
+          const openInvoices = allPeriodReceipts.filter((r) => {
+            const st = String(r.status || '').toLowerCase();
+            return st === 'unpaid' || st === 'pending' || st === 'partially_paid';
+          });
+          const unpaidInvoicesBalance = round2(
+            openInvoices.reduce((s, r) => {
+              const due = Number(r.balanceDue);
+              if (Number.isFinite(due) && due >= 0) return s + due;
+              const paid = Number(r.amountPaid) || 0;
+              return s + Math.max(0, receiptNetTotal(r) - paid);
+            }, 0),
+          );
+
+          // Exact Reports-parity expense & outflow classification
+          const exp = classifyPeriodExpenses(periodExpenses);
+          const operatingNetProfit = round2(grossProfit - exp.operatingExpenses);
+          const operatingNetMarginPct = revenue > 0 ? round2((operatingNetProfit / revenue) * 100) : 0;
+          const retainedNetProfit = round2(operatingNetProfit - exp.profitReinvestments);
+          const retainedNetMarginPct = revenue > 0 ? round2((retainedNetProfit / revenue) * 100) : 0;
+          const netCashflow = round2(revenue - (exp.operatingExpenses + exp.supplierPurchases + exp.profitReinvestments));
+
+          // Payment method, pricing tier, units, and top-selling item breakdown
+          const byMethodMap = new Map<string, { amount: number; count: number }>();
+          const byProductMap = new Map<string, { name: string; units: number; revenue: number; profit: number }>();
+          let unitsSold = 0;
+          let retailRevenue = 0;
+          let wholesaleRevenue = 0;
+          let retailCount = 0;
+          let wholesaleCount = 0;
+
           for (const r of receipts) {
+            const rev = receiptNetTotal(r);
             const m = r.paymentMethod ?? 'Unknown';
-            byMethod[m] = round2((byMethod[m] ?? 0) + receiptNetTotal(r));
+            const mRow = byMethodMap.get(m) ?? { amount: 0, count: 0 };
+            mRow.amount = round2(mRow.amount + rev);
+            mRow.count += 1;
+            byMethodMap.set(m, mRow);
+
+            if (r.priceTier === 'wholesale') {
+              wholesaleRevenue = round2(wholesaleRevenue + rev);
+              wholesaleCount += 1;
+            } else {
+              retailRevenue = round2(retailRevenue + rev);
+              retailCount += 1;
+            }
+
+            (r.items ?? []).forEach((item: any, idx: number) => {
+              const qty = receiptNetLineQty(r, idx);
+              if (qty <= 0) return;
+              unitsSold += qty;
+              const key = item?.productId || item?.name || 'unknown';
+              const lineRev = round2((Number(item?.price) || 0) * qty);
+              const lineCost = round2((Number(item?.costPrice) || 0) * qty);
+              const row = byProductMap.get(key) ?? { name: item?.name || 'Unknown', units: 0, revenue: 0, profit: 0 };
+              row.units += qty;
+              row.revenue = round2(row.revenue + lineRev);
+              row.profit = round2(row.profit + Math.max(0, lineRev - lineCost));
+              byProductMap.set(key, row);
+            });
           }
+
+          const byPaymentMethod: Record<string, number> = {};
+          const paymentMethodBreakdown = [...byMethodMap.entries()]
+            .sort((a, b) => b[1].amount - a[1].amount)
+            .map(([method, data]) => {
+              byPaymentMethod[method] = data.amount;
+              return {
+                method,
+                amount: data.amount,
+                count: data.count,
+                sharePct: revenue > 0 ? round2((data.amount / revenue) * 100) : 0,
+              };
+            });
+
+          const topSellingItems = [...byProductMap.values()]
+            .sort((a, b) => b.revenue - a.revenue)
+            .slice(0, 5);
+
+          const tiles = [
+            money('Revenue', revenue, `${receipts.length} sales · ${unitsSold.toLocaleString()} units${refundedTotal > 0 ? ` · ${currency}${refundedTotal.toLocaleString()} refunded` : ''}`),
+            money('Cost of Goods (COGS)', cogs, `Direct cost of sold items`),
+            money('Gross Profit', grossProfit, `${grossMarginPct}% gross margin (Revenue − COGS)`),
+            money('Operating Expenses', exp.operatingExpenses, `${exp.operatingCount} operational overhead entr${exp.operatingCount === 1 ? 'y' : 'ies'}`),
+            money('Operating Net Profit', operatingNetProfit, `${operatingNetMarginPct}% margin (Gross Profit − Operating Expenses)`),
+            ...(exp.profitReinvestments > 0
+              ? [
+                  money('Profit Reinvestments', exp.profitReinvestments, `${exp.profitReinvestmentsCount} capital / owner / net-profit outflow${exp.profitReinvestmentsCount === 1 ? '' : 's'}`),
+                  money('Retained Net Profit', retainedNetProfit, `${retainedNetMarginPct}% margin (Operating Profit − Reinvestments)`),
+                ]
+              : []),
+            ...(exp.supplierPurchases > 0
+              ? [money('Supplier Stock Payments', exp.supplierPurchases, `${exp.supplierPurchasesCount} restock payment${exp.supplierPurchasesCount === 1 ? '' : 's'} (not double-deducted from Gross Profit)`)]
+              : []),
+            ...(exp.excludedExpenses > 0
+              ? [money('Excluded Outflows', exp.excludedExpenses, `${exp.excludedCount} marked "Do Not Deduct"`)]
+              : []),
+            ...(openInvoices.length > 0
+              ? [money('Unpaid Credit Invoices', unpaidInvoicesBalance, `${openInvoices.length} open bill${openInvoices.length === 1 ? '' : 's'} raised this period`)]
+              : []),
+            money('Avg Order Value', receipts.length ? round2(revenue / receipts.length) : 0, `${receipts.length} settled transaction${receipts.length === 1 ? '' : 's'}`),
+          ];
+
           return {
             type: 'METRICS',
-            title: `Sales & Profit — ${label}`,
+            title: `Sales & Profit Breakdown — ${label}`,
             period: label,
+            currency,
             revenue,
-            refundedTotal,
+            cogs,
             grossProfit,
-            operatingExpenses,
-            netProfit,
+            grossMarginPct,
+            operatingExpenses: exp.operatingExpenses,
+            operatingExpensesCount: exp.operatingCount,
+            operatingNetProfit,
+            operatingNetMarginPct,
+            profitReinvestments: exp.profitReinvestments,
+            profitReinvestmentsBreakdown: {
+              expensesFromProfit: exp.expensesFromProfit,
+              purchasesFromProfit: exp.purchasesFromProfit,
+              count: exp.profitReinvestmentsCount,
+            },
+            retainedNetProfit,
+            retainedNetMarginPct,
+            // Preserve legacy field name (`netProfit`) aligned with Reports page Retained Net Profit
+            netProfit: retainedNetProfit,
+            supplierPurchases: exp.supplierPurchases,
+            supplierPurchasesCount: exp.supplierPurchasesCount,
+            excludedExpenses: exp.excludedExpenses,
+            excludedExpensesCount: exp.excludedCount,
+            pendingExpenses: exp.pendingExpenses,
+            pendingExpensesCount: exp.pendingCount,
+            totalLoggedOutflows: exp.totalLoggedOutflows,
             expenseCount: periodExpenses.length,
-            tiles: [
-              money('Revenue', revenue, refundedTotal > 0 ? `Net after ${currency}${refundedTotal.toLocaleString()} refunded` : undefined),
-              money('Gross Profit', grossProfit, 'Revenue − Cost of Goods'),
-              money('Expenses', operatingExpenses, `${periodExpenses.length} logged expense${periodExpenses.length === 1 ? '' : 's'}`),
-              money('Net Profit', netProfit, 'Gross Profit − Operating Expenses'),
-              ...(refundedTotal > 0 ? [money('Refunded', refundedTotal)] : []),
-              count('Transactions', receipts.length),
-              money('Avg order', receipts.length ? round2(revenue / receipts.length) : 0),
-              percent('Net Margin', revenue > 0 ? round2((netProfit / revenue) * 100) : 0),
+            netCashflow,
+            refundedTotal,
+            discountsTotal,
+            transactions: receipts.length,
+            unitsSold,
+            avgOrderValue: receipts.length ? round2(revenue / receipts.length) : 0,
+            unpaidInvoicesCount: openInvoices.length,
+            unpaidInvoicesBalance,
+            byPaymentMethod,
+            paymentMethodBreakdown,
+            ...(wholesaleCount > 0
+              ? {
+                  pricingTierSplit: {
+                    retailRevenue,
+                    retailCount,
+                    wholesaleRevenue,
+                    wholesaleCount,
+                    wholesaleSharePct: revenue > 0 ? round2((wholesaleRevenue / revenue) * 100) : 0,
+                  },
+                }
+              : {}),
+            expensesByCategory: exp.byCategory,
+            topExpenses: exp.topExpenses,
+            topSellingItems,
+            accountingNote:
+              exp.supplierPurchases > 0 || exp.excludedExpenses > 0 || exp.profitReinvestments > 0
+                ? 'Supplier stock payments funded from revenue are NOT subtracted from Gross Profit again because COGS already deducts sold inventory cost. Excluded ("Do Not Deduct") outflows never reduce profit. Capital/owner outflows tagged "Net Profit Reinvest" deduct only from Retained Net Profit (after Operating Net Profit).'
+                : undefined,
+            tiles,
+            links: [
+              { label: 'Open Reports & P&L', href: '/reports', kind: 'page' },
+              { label: 'Inspect Expenses & Purchases', href: '/expenses', kind: 'page' },
             ],
-            byPaymentMethod: byMethod,
           };
         } catch (e: any) { return fail('Failed to get sales metrics', e); }
       },

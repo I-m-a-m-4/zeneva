@@ -2893,10 +2893,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
                   }
                 });
 
-                // Cumulate operational metrics
-                sales += 1;
-                rev += (action.payload.receiptData.total || 0);
-                units += (action.payload.receiptData.items?.reduce((a: number, item: any) => a + (item.quantity || 0), 0) || 0);
+                // Cumulate operational metrics (skip opening/manual debt adjustments so old book balances never distort daily sales)
+                if (!action.payload.receiptData?.isDebtAdjustment) {
+                  sales += 1;
+                  rev += (action.payload.receiptData.total || 0);
+                  units += (action.payload.receiptData.items?.reduce((a: number, item: any) => a + (item.quantity || 0), 0) || 0);
+                }
 
                 // Aggregate Customer Ledger Deltas
                 const cu = action.payload.customerUpdate;

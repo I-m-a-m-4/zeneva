@@ -259,6 +259,9 @@ function SettingsPageContent() {
     const [invoiceTemplate, setInvoiceTemplate] = React.useState<InvoiceTemplateId>(() =>
         resolveInvoiceTemplate(business?.settings?.invoiceTemplate)
     );
+    const [compactThermalInvoices, setCompactThermalInvoices] = React.useState<boolean>(() =>
+        Boolean(business?.settings?.compactThermalInvoices)
+    );
 
     // Batched debounced auto-save state (minimizes Firestore writes by merging
     // rapid toggles/edits into a single document write and skipping no-op diffs).
@@ -332,6 +335,9 @@ function SettingsPageContent() {
             if (!isFieldDirty('settings.allowBackorders')) setAllowBackorders(business.settings?.allowBackorders ?? true);
             if (!isFieldDirty('settings.invoiceTemplate')) {
                 setInvoiceTemplate(resolveInvoiceTemplate(business.settings?.invoiceTemplate));
+            }
+            if (!isFieldDirty('settings.compactThermalInvoices')) {
+                setCompactThermalInvoices(Boolean(business.settings?.compactThermalInvoices));
             }
         }
     }, [business, isFieldDirty]);
@@ -1822,6 +1828,11 @@ function SettingsPageContent() {
                     <InvoiceTemplatePicker
                         value={invoiceTemplate}
                         business={business}
+                        compactThermalInvoices={compactThermalInvoices}
+                        onCompactThermalChange={(next) => {
+                            setCompactThermalInvoices(next);
+                            queueAutoSave({ 'settings.compactThermalInvoices': next }, 400);
+                        }}
                         onChange={(nextTemplate) => {
                             setInvoiceTemplate(nextTemplate);
                             queueAutoSave({ 'settings.invoiceTemplate': nextTemplate }, 400);

@@ -109,10 +109,11 @@ import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { PieChart as PieChartIcon } from 'lucide-react';
-import type { Expense, ExpenseCategory, ExpensePaymentMethod, ExpenseDeductionSource } from '@/types';
+import { v4 as uuidv4 } from 'uuid';
+import type { Expense, ExpenseCategory, ExpensePaymentMethod, ExpenseDeductionSource, Product } from '@/types';
 import { Combobox } from '@/components/ui/combobox';
 import { AiSupplierFinder, type SuggestedSupplier } from '@/components/expenses/ai-supplier-finder';
-import { PurchaseOrderDialog, type PurchaseOrderFormValues } from '@/components/expenses/purchase-order-dialog';
+import { PurchaseOrderDialog, type PurchaseOrderFormValues, type QuickProductDraft } from '@/components/expenses/purchase-order-dialog';
 import { PurchaseDetailsDialog } from '@/components/expenses/purchase-details-dialog';
 import {
   buildPurchaseDeleteReversalPatches,
@@ -329,6 +330,39 @@ function isDateInRange(rawDate: any, range: string, startCustom?: string, endCus
   return true;
 }
 
+/**
+ * Firestore write promises only settle once the backend acknowledges them, and
+ * the SDK keeps retrying indefinitely while the connection is down. Awaiting
+ * them sequentially used to freeze "Save & Restock" for many minutes on a
+ * stalled connection even though the local cache had already durably queued
+ * the writes. Bound the UI wait; pending writes keep syncing in the background.
+ */
+const CLOUD_ACK_TIMEOUT_MS = 8_000;
+
+async function settleCloudWrites(writes: Array<Promise<unknown>>): Promise<'synced' | 'deferred'> {
+  let firstError: unknown = null;
+  const guarded = writes.map((write) =>
+    write.catch((err) => {
+      if (!firstError) firstError = err;
+    }),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), CLOUD_ACK_TIMEOUT_MS);
+  });
+  try {
+    const outcome = await Promise.race([
+      Promise.all(guarded).then(() => 'synced' as const),
+      timeout,
+    ]);
+    if (outcome === 'timeout') return 'deferred';
+    if (firstError) throw firstError;
+    return 'synced';
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // ======================== MAIN UNIFIED HUB ========================
 
 function ExpensesAndPurchasesContent() {
@@ -337,6 +371,72 @@ function ExpensesAndPurchasesContent() {
 
   const { business, currentUserProfile, products, isReadOnly, addToQueue, isWholesaleEnabled } = usePOS();
   const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
+
+  // Locally created products added inline during purchase recording (available immediately in comboboxes & restock patches even while offline)
+  const [locallyCreatedProducts, setLocallyCreatedProducts] = React.useState<Product[]>([]);
+  const mergedProducts = React.useMemo(() => {
+    const base = products || [];
+    if (locallyCreatedProducts.length === 0) return base;
+    const existingIds = new Set(base.map((p) => p.id));
+    const extras = locallyCreatedProducts.filter((lp) => !existingIds.has(lp.id));
+    return extras.length > 0 ? [...base, ...extras] : base;
+  }, [products, locallyCreatedProducts]);
+
+  const availableProductCategories = React.useMemo(() => {
+    const seen = new Map<string, string>();
+    const add = (raw?: string | null) => {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) seen.set(key, trimmed);
+    };
+    (business?.settings?.productCategories || []).forEach(add);
+    mergedProducts.forEach((p) => add(p.category));
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [business?.settings?.productCategories, mergedProducts]);
+
+  const handleQuickCreateProduct = React.useCallback(
+    (draft: QuickProductDraft): Product | null => {
+      if (!business?.id || isReadOnlyStore) return null;
+      const newId = uuidv4();
+      const autoSku =
+        draft.sku ||
+        `${draft.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'SKU'}-${Date.now().toString().slice(-5)}`;
+      const newProduct: Product = {
+        id: newId,
+        businessId: business.id,
+        name: draft.name,
+        category: draft.category || 'Uncategorized',
+        categoryType: 'product',
+        type: 'single',
+        baseUnit: draft.baseUnit || 'Piece',
+        sku: autoSku,
+        price: draft.price,
+        costPrice: draft.costPrice,
+        ...(draft.wholesalePrice && draft.wholesalePrice > 0 ? { wholesalePrice: draft.wholesalePrice } : {}),
+        stock: 0,
+        lowStockThreshold: draft.lowStockThreshold || 5,
+        status: 'out-of-stock',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      addToQueue(
+        {
+          type: 'add-product',
+          payload: newProduct,
+        },
+        `Adding product from purchase: ${newProduct.name}`,
+      );
+      setLocallyCreatedProducts((prev) => [...prev, newProduct]);
+      toast({
+        variant: 'success',
+        title: 'Product Created',
+        description: `${newProduct.name} added to inventory and selected on this purchase bill.`,
+      });
+      return newProduct;
+    },
+    [business?.id, isReadOnlyStore, addToQueue, toast],
+  );
   
   const canViewPurchasesAndSuppliers = currentUserProfile?.role !== 'vendor_operator';
   const canExportData = hasUserPermission(currentUserProfile, 'export_data', { businessOwnerId: business?.ownerId }) && business?.settings?.allowDataExport !== false;
@@ -1022,29 +1122,39 @@ function ExpensesAndPurchasesContent() {
       };
 
       if (editingExpense) {
-        await updateDoc(doc(firestore, 'expenses', editingExpense.id), {
-          title: payload.title,
-          amount: payload.amount,
-          category: payload.category,
-          paymentMethod: payload.paymentMethod,
-          deductionSource: payload.deductionSource,
-          date: payload.date,
-          recipient: payload.recipient || null,
-          notes: payload.notes || null,
-          deductFromCashDrawer: payload.deductFromCashDrawer,
-          updatedAt: serverTimestamp(),
-        });
+        await settleCloudWrites([
+          updateDoc(doc(firestore, 'expenses', editingExpense.id), {
+            title: payload.title,
+            amount: payload.amount,
+            category: payload.category,
+            paymentMethod: payload.paymentMethod,
+            deductionSource: payload.deductionSource,
+            date: payload.date,
+            recipient: payload.recipient || null,
+            notes: payload.notes || null,
+            deductFromCashDrawer: payload.deductFromCashDrawer,
+            updatedAt: serverTimestamp(),
+          }),
+        ]);
         toast({ title: 'Expense Updated', description: `${payload.title} has been updated.` });
       } else {
-        await addDoc(collection(firestore, 'expenses'), payload);
+        const expenseWrites: Promise<unknown>[] = [
+          addDoc(collection(firestore, 'expenses'), payload),
+        ];
         if (currentUserProfile) {
-          await logAuditEvent(firestore, business.id, currentUserProfile, {
+          expenseWrites.push(logAuditEvent(firestore, business.id, currentUserProfile, {
             action: 'inventory.edit',
             entity: { type: 'business', id: business.id, name: 'Expense Created' },
             details: { title: payload.title, amount: payload.amount, category: payload.category }
-          });
+          }));
         }
-        toast({ title: 'Expense Recorded', description: `${payload.title} (${currencySymbol}${payload.amount.toLocaleString()}) logged.` });
+        const expenseCloudSync = await settleCloudWrites(expenseWrites);
+        toast({
+          title: 'Expense Recorded',
+          description: expenseCloudSync === 'deferred'
+            ? `${payload.title} (${currencySymbol}${payload.amount.toLocaleString()}) saved on this device. Cloud sync is finishing in the background.`
+            : `${payload.title} (${currencySymbol}${payload.amount.toLocaleString()}) logged.`,
+        });
       }
 
       setIsAddExpenseOpen(false);
@@ -1307,42 +1417,58 @@ function ExpensesAndPurchasesContent() {
           updateDocPayload.paymentHistory = nextPaymentHistory;
         }
 
-        await updateDoc(doc(firestore, 'supplier_purchases', editing.id), updateDocPayload);
+        const editWrites: Promise<unknown>[] = [
+          updateDoc(doc(firestore, 'supplier_purchases', editing.id), updateDocPayload),
+        ];
 
         // Adjust supplier lifetime totals cleanly by the delta
         const totalDelta = Math.round((totalAmt - (editing.totalAmount || 0)) * 100) / 100;
         const debtDelta = Math.round((balDue - (editing.balanceDue || 0)) * 100) / 100;
         if (editing.supplierId === values.supplierId) {
           if (supplier && (totalDelta !== 0 || debtDelta !== 0)) {
-            await updateDoc(doc(firestore, 'suppliers', supplier.id), {
+            editWrites.push(updateDoc(doc(firestore, 'suppliers', supplier.id), {
               ...(totalDelta !== 0 ? { totalPurchased: increment(totalDelta) } : {}),
               ...(debtDelta !== 0 ? { totalDebt: increment(debtDelta) } : {}),
               updatedAt: serverTimestamp(),
-            }).catch(() => {});
+            }).catch(() => {}));
           }
         } else {
           if (editing.supplierId) {
-            await updateDoc(doc(firestore, 'suppliers', editing.supplierId), {
+            editWrites.push(updateDoc(doc(firestore, 'suppliers', editing.supplierId), {
               totalPurchased: increment(-(editing.totalAmount || 0)),
               totalDebt: increment(-(editing.balanceDue || 0)),
               updatedAt: serverTimestamp(),
-            }).catch(() => {});
+            }).catch(() => {}));
           }
           if (supplier) {
-            await updateDoc(doc(firestore, 'suppliers', supplier.id), {
+            editWrites.push(updateDoc(doc(firestore, 'suppliers', supplier.id), {
               totalPurchased: increment(totalAmt),
               totalDebt: increment(balDue),
               updatedAt: serverTimestamp(),
-            }).catch(() => {});
+            }).catch(() => {}));
           }
         }
 
+        if (currentUserProfile) {
+          editWrites.push(logAuditEvent(firestore, business.id, currentUserProfile, {
+            action: 'purchase.edit',
+            entity: { type: 'SupplierPurchase', id: editing.id, name: editing.poNumber || 'Purchase Order' },
+            details: {
+              poNumber: editing.poNumber,
+              previousTotal: editing.totalAmount,
+              nextTotal: totalAmt,
+              itemsCount: validItems.length,
+            },
+          }).catch(() => {}));
+        }
+
         // Apply exact net stock/batch/price delta when received
+        const editCloudSync = await settleCloudWrites(editWrites);
         if (wasReceived) {
           const editPatches = buildPurchaseEditPatches({
             previousItems: editing.items || [],
             nextItems: validItems,
-            products: products || [],
+            products: mergedProducts,
             poNumber: editing.poNumber,
             previousAutoRestock: editing.autoRestock !== false,
             autoRestock: values.autoRestock,
@@ -1354,7 +1480,7 @@ function ExpensesAndPurchasesContent() {
         } else if (nextStatus === 'received') {
           const receivePatches = buildPurchaseReceivePatches({
             items: validItems,
-            products: products || [],
+            products: mergedProducts,
             poNumber: editing.poNumber,
             autoRestock: values.autoRestock,
             autoUpdateCost: values.autoUpdateCost,
@@ -1364,22 +1490,11 @@ function ExpensesAndPurchasesContent() {
           applyProductPatchesViaQueue(receivePatches, `Purchase Restock (${editing.poNumber} — ${supplier?.name || 'Supplier'})`);
         }
 
-        if (currentUserProfile) {
-          await logAuditEvent(firestore, business.id, currentUserProfile, {
-            action: 'purchase.edit',
-            entity: { type: 'SupplierPurchase', id: editing.id, name: editing.poNumber || 'Purchase Order' },
-            details: {
-              poNumber: editing.poNumber,
-              previousTotal: editing.totalAmount,
-              nextTotal: totalAmt,
-              itemsCount: validItems.length,
-            },
-          }).catch(() => {});
-        }
-
         toast({
           title: 'Purchase Record Updated',
-          description: `${editing.poNumber} updated${wasReceived || nextStatus === 'received' ? ' and inventory/prices synchronized.' : '.'}`,
+          description: editCloudSync === 'deferred'
+            ? `${editing.poNumber} saved on this device. Inventory and prices are updated — cloud sync is finishing in the background.`
+            : `${editing.poNumber} updated${wasReceived || nextStatus === 'received' ? ' and inventory/prices synchronized.' : '.'}`,
         });
       } else {
         // ── CREATE NEW PURCHASE BILL ──
@@ -1427,11 +1542,13 @@ function ExpensesAndPurchasesContent() {
           updatedAt: serverTimestamp(),
         };
 
-        await addDoc(collection(firestore, 'supplier_purchases'), payload);
+        const cloudWrites: Promise<unknown>[] = [
+          addDoc(collection(firestore, 'supplier_purchases'), payload),
+        ];
 
         // Auto-log initial payment to supplier as an Expense
         if (amtPaid > 0) {
-          await addDoc(collection(firestore, 'expenses'), {
+          cloudWrites.push(addDoc(collection(firestore, 'expenses'), {
             businessId: business.id,
             title: `Supplier Payment (${poNum} - ${supplier?.name || 'Supplier'})`,
             amount: amtPaid,
@@ -1448,23 +1565,25 @@ function ExpensesAndPurchasesContent() {
             createdById: currentUserProfile?.id,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          });
+          }));
         }
 
         // Update supplier's debt and lifetime spend
         if (supplier) {
-          await updateDoc(doc(firestore, 'suppliers', supplier.id), {
+          cloudWrites.push(updateDoc(doc(firestore, 'suppliers', supplier.id), {
             totalPurchased: increment(totalAmt),
             totalDebt: increment(balDue),
             updatedAt: serverTimestamp(),
-          });
+          }));
         }
+
+        const cloudSync = await settleCloudWrites(cloudWrites);
 
         // Restock inventory, create FEFO expiry batches, and update live cost/selling prices immediately
         if (markReceived) {
           const patches = buildPurchaseReceivePatches({
             items: validItems,
-            products: products || [],
+            products: mergedProducts,
             poNumber: poNum,
             autoRestock: values.autoRestock,
             autoUpdateCost: values.autoUpdateCost,
@@ -1476,9 +1595,11 @@ function ExpensesAndPurchasesContent() {
 
         toast({
           title: markReceived ? 'Purchase Saved & Inventory Restocked!' : 'Purchase Order Created',
-          description: markReceived
-            ? `${poNum} logged for ${supplier?.name}. Stock, expiry batches, and live prices updated.`
-            : `${poNum} for ${supplier?.name} logged as Ordered.`,
+          description: cloudSync === 'deferred'
+            ? `${poNum} saved on this device. Stock, expiry batches, and prices are updated — cloud sync is finishing in the background.`
+            : markReceived
+              ? `${poNum} logged for ${supplier?.name}. Stock, expiry batches, and live prices updated.`
+              : `${poNum} for ${supplier?.name} logged as Ordered.`,
         });
       }
 
@@ -1509,11 +1630,13 @@ function ExpensesAndPurchasesContent() {
       const receivedItems = (purchase.items || []).map((item) => sanitizePurchaseItem(item, true));
 
       // 1. Mark purchase as received with received quantities
-      await updateDoc(doc(firestore, 'supplier_purchases', purchase.id), {
-        status: 'received',
-        items: receivedItems,
-        updatedAt: serverTimestamp(),
-      });
+      const receiveCloudSync = await settleCloudWrites([
+        updateDoc(doc(firestore, 'supplier_purchases', purchase.id), {
+          status: 'received',
+          items: receivedItems,
+          updatedAt: serverTimestamp(),
+        }),
+      ]);
 
       // 2. Apply stock increments, FEFO expiry batches, and live cost/selling price updates via addToQueue (Law 1)
       const patches = buildPurchaseReceivePatches({
@@ -1529,7 +1652,9 @@ function ExpensesAndPurchasesContent() {
 
       toast({
         title: 'Inventory Restocked!',
-        description: `Order ${purchase.poNumber} marked received — stock, FEFO batches, and prices updated.`,
+        description: receiveCloudSync === 'deferred'
+          ? `Order ${purchase.poNumber} received — stock, FEFO batches, and prices are updated on this device. Cloud sync is finishing in the background.`
+          : `Order ${purchase.poNumber} marked received — stock, FEFO batches, and prices updated.`,
       });
       setReceivingPurchase(null);
     } catch (err: any) {
@@ -1582,18 +1707,20 @@ function ExpensesAndPurchasesContent() {
               }]
             : []);
 
-      await updateDoc(doc(firestore, 'supplier_purchases', purchase.id), {
-        amountPaid: newPaid,
-        balanceDue: newBalance,
-        paymentStatus: newPaymentStatus,
-        deductionSource: payDeductionSource,
-        paymentHistory: [...existingHistory, payEntry],
-        updatedAt: serverTimestamp(),
-      });
+      const payWrites: Promise<unknown>[] = [
+        updateDoc(doc(firestore, 'supplier_purchases', purchase.id), {
+          amountPaid: newPaid,
+          balanceDue: newBalance,
+          paymentStatus: newPaymentStatus,
+          deductionSource: payDeductionSource,
+          paymentHistory: [...existingHistory, payEntry],
+          updatedAt: serverTimestamp(),
+        }),
+      ];
 
       // Auto-log supplier payment as an Expense
       if (payActual > 0) {
-        await addDoc(collection(firestore, 'expenses'), {
+        payWrites.push(addDoc(collection(firestore, 'expenses'), {
           businessId: business.id,
           title: `Supplier Payment (${purchase.poNumber} - ${purchase.supplierName})`,
           amount: payActual,
@@ -1610,18 +1737,25 @@ function ExpensesAndPurchasesContent() {
           createdById: currentUserProfile?.id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        }));
       }
 
       // Update supplier debt
       if (purchase.supplierId) {
-        await updateDoc(doc(firestore, 'suppliers', purchase.supplierId), {
+        payWrites.push(updateDoc(doc(firestore, 'suppliers', purchase.supplierId), {
           totalDebt: increment(-payActual),
           updatedAt: serverTimestamp(),
-        });
+        }));
       }
 
-      toast({ title: 'Payment Logged', description: `${currencySymbol}${payActual.toLocaleString()} paid towards ${purchase.poNumber}.` });
+      const payCloudSync = await settleCloudWrites(payWrites);
+
+      toast({
+        title: 'Payment Logged',
+        description: payCloudSync === 'deferred'
+          ? `${currencySymbol}${payActual.toLocaleString()} recorded on this device. Cloud sync is finishing in the background.`
+          : `${currencySymbol}${payActual.toLocaleString()} paid towards ${purchase.poNumber}.`,
+      });
       setPayingPurchase(null);
       setPayAmount('');
     } catch (err: any) {
@@ -4161,13 +4295,15 @@ function ExpensesAndPurchasesContent() {
         }}
         editingPurchase={editingPurchase}
         suppliers={suppliers}
-        products={products || []}
+        products={mergedProducts}
+        categories={availableProductCategories}
         currencySymbol={currencySymbol}
         isWholesaleEnabled={isWholesaleEnabled}
         isReadOnlyStore={isReadOnlyStore}
         submitting={submitting}
         paymentMethods={PAYMENT_METHODS}
         preselectedSupplierId={orderSupplierId}
+        onCreateProduct={handleQuickCreateProduct}
         onOpenAddSupplier={() => setIsAddSupplierOpen(true)}
         onOpenAiSupplierFinder={() => setIsAiSupplierModalOpen(true)}
         onSubmit={handleSavePurchaseOrder}

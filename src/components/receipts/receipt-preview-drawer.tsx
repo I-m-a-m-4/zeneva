@@ -16,7 +16,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { isReceiptFullyRefunded, receiptRefundStatus } from '@/lib/refunds';
-import { hasReceiptBalanceDue, isReceiptPartiallyPaid, receiptBalanceDue } from '@/lib/payments';
+import { computeCustomerAccountSummary, hasReceiptBalanceDue, isReceiptPartiallyPaid, receiptBalanceDue } from '@/lib/payments';
+import { usePOS } from '@/context/pos-context';
 import {
   Sheet,
   SheetContent,
@@ -69,10 +70,16 @@ export function ReceiptPreviewDrawer({
 }: ReceiptPreviewDrawerProps) {
   const { toast } = useToast();
   const { t } = useI18n();
+  const { receipts: allReceipts } = usePOS();
   const receiptRef = React.useRef<HTMLDivElement>(null);
   const scrollerRef = React.useRef<HTMLDivElement>(null);
   const [isDownloading, setIsDownloading] = React.useState(false);
   const [documentVariant, setDocumentVariant] = React.useState<ReceiptDocumentVariant>('standard');
+
+  const accountSummary = React.useMemo(
+    () => computeCustomerAccountSummary({ receipts: allReceipts, currentReceipt: receipt }),
+    [allReceipts, receipt],
+  );
 
   React.useEffect(() => {
     setDocumentVariant('standard');
@@ -222,7 +229,7 @@ export function ReceiptPreviewDrawer({
                   size="sm"
                   variant="outline"
                   onClick={handleWhatsApp}
-                  className="h-8 gap-1.5 text-xs border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                  className="h-8 gap-1.5 text-xs border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-800 dark:hover:text-emerald-300"
                 >
                   <MessageCircle className="h-3.5 w-3.5" />
                   <span>WhatsApp</span>
@@ -261,6 +268,7 @@ export function ReceiptPreviewDrawer({
                 business={business}
                 currencySymbol={currencySymbol}
                 documentVariant={documentVariant}
+                previousBalance={receipt.includePreviousBalance === false ? 0 : accountSummary.previousBalance}
                 showAdminDetails={true}
               />
             </div>
@@ -278,7 +286,7 @@ export function ReceiptPreviewDrawer({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 gap-1.5"
+                      className="h-8 text-xs border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 hover:text-amber-800 dark:hover:text-amber-200 gap-1.5"
                       onClick={() => {
                         onClose();
                         onRequestRefund(receipt);

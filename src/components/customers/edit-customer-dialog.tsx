@@ -47,7 +47,11 @@ export default function EditCustomerDialog({ isOpen, onOpenChange, customer, isR
       setPhone(customer.phone || '');
       setCode(customer.code || '');
     }
-  }, [customer]);
+    if (!isOpen) {
+      isSavingRef.current = false;
+      setIsSaving(false);
+    }
+  }, [customer, isOpen]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,7 +67,6 @@ export default function EditCustomerDialog({ isOpen, onOpenChange, customer, isR
     isSavingRef.current = true;
     setIsSaving(true);
     try {
-      const isTauri = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
       const values = {
         name,
         email,
@@ -83,6 +86,7 @@ export default function EditCustomerDialog({ isOpen, onOpenChange, customer, isR
       onOpenChange(false);
     } catch (error) {
       toast({ title: 'Error', description: 'Could not update customer.', variant: 'destructive' });
+    } finally {
       isSavingRef.current = false;
       setIsSaving(false);
     }

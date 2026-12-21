@@ -10,6 +10,18 @@
     scrollbar-gutter: stable;
   }
 
+  /* Remove native number input up/down spinner arrows so cashiers never
+     accidentally nudge prices/quantities when clicking or scrolling. */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
   body[data-scroll-locked],
   body[style*="overflow: hidden"],
   body[style*="padding-right"] {
@@ -474,6 +486,12 @@
 
     .print-receipt .text-destructive {
       color: #b91c1c !important;
+    }
+
+    /* Preserve white text on intentional dark invoice banners (e.g. Bold Ledger template) */
+    .print-receipt.print-invoice .print-on-dark,
+    .print-receipt.print-invoice .print-on-dark * {
+      color: #ffffff !important;
     }
 
     /* A4 / Letter invoice layout */

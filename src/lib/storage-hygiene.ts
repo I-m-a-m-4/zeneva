@@ -54,6 +54,7 @@ export function purgeBloatedLocalStorage(): boolean {
       'pos_synced_audit_logs',
       'pos_synced_users',
       'zeneva_image_failures',
+      'zeneva_image_failures_v2',
       'failed_logs',
       'pos_offline_stats'
     ];
@@ -72,13 +73,15 @@ export function purgeBloatedLocalStorage(): boolean {
       const key = localStorage.key(i);
       if (!key) continue;
 
-      // Preserve active auth keys and branch lock/selection keys unless explicitly corrupted
+      // Preserve active auth keys, offline identity/store metadata, and branch lock/selection keys
       if (
         key.startsWith('firebase:authUser:') ||
+        key === 'zeneva_auth_session' ||
         key === 'zeneva_active_branch' ||
         key.startsWith('zeneva_active_branch_') ||
         key.startsWith('zeneva_user_branch_id_') ||
         key.startsWith('zeneva_user_role_') ||
+        key.startsWith('zeneva_sidebar_role_') ||
         key === 'zeneva_locale' ||
         key === 'pos_cache_owner_business_id' ||
         key === 'pos_queued_actions'
@@ -87,7 +90,14 @@ export function purgeBloatedLocalStorage(): boolean {
       }
 
       const val = localStorage.getItem(key);
-      if (val && val.length > 25000) {
+      // Offline profile and business metadata can legitimately exceed 25KB once AES-encrypted
+      // (e.g. stores with rich categories/settings or long page telemetry histories).
+      // Keep them up to 150KB so offline relaunches paint immediately with the right plan & tenant.
+      const maxBytes =
+        key === 'zeneva_user_profile' || key === 'zeneva_business_instance'
+          ? 150000
+          : 25000;
+      if (val && val.length > maxBytes) {
         keysToRemove.push(key);
       }
     }
@@ -113,10 +123,15 @@ export function purgeBloatedLocalStorage(): boolean {
         if (
           key &&
           (key.startsWith('firebase:authUser:') ||
+            key === 'zeneva_auth_session' ||
+            key === 'zeneva_user_profile' ||
+            key === 'zeneva_business_instance' ||
+            key === 'pos_cache_owner_business_id' ||
             key === 'pos_queued_actions' ||
             key.startsWith('zeneva_active_branch_') ||
             key.startsWith('zeneva_user_branch_id_') ||
-            key.startsWith('zeneva_user_role_'))
+            key.startsWith('zeneva_user_role_') ||
+            key.startsWith('zeneva_sidebar_role_'))
         ) {
           const val = localStorage.getItem(key);
           if (val) preserved[key] = val;

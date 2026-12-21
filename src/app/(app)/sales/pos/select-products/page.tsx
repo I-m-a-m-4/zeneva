@@ -733,11 +733,6 @@ const CartContents = () => {
                             />
                         );
                     })}
-                    <Separator />
-                    <div className="flex justify-between font-semibold">
-                        <span>{t('common.subtotal')}</span>
-                        <span><span className="mr-0.5">{currencySymbol}</span>{(Number.isFinite(subtotal) ? subtotal : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
                 </div>
             )}
         </>
@@ -888,9 +883,7 @@ export default function SelectProductsPage() {
      * conflation is the bug.
      */
     const isLoading = isProductCatalogPending ||
-        (isNative
-            ? (isPosLoading && (!products || products.length === 0))
-            : (isPosLoading || (isFullSyncingProducts && (!products || products.length === 0))));
+        ((isPosLoading || (!isNative && isFullSyncingProducts)) && (!products || products.length === 0));
 
     /**
      * The grid is empty because the catalogue could not be loaded, not because the
@@ -954,7 +947,7 @@ export default function SelectProductsPage() {
                 return;
             }
             const childVariants = products?.filter(p => p.parentId === exactMatch.id) || [];
-            if (exactMatch.type === 'variant' || childVariants.length > 0) {
+            if (childVariants.length > 0) {
                 setVariantParent(exactMatch);
                 setSearchTerm('');
                 return;
@@ -1051,7 +1044,7 @@ export default function SelectProductsPage() {
             return;
         }
         const childVariants = productVariants.get(product.id);
-        if (product.type === 'variant' || (childVariants && childVariants.length > 0)) {
+        if (childVariants && childVariants.length > 0) {
             setVariantParent(product);
         } else {
             addToCart(product);
@@ -1119,7 +1112,7 @@ export default function SelectProductsPage() {
                 return;
             }
             const childVariants = products?.filter(p => p.parentId === product.id) || [];
-            if (product.type === 'variant' || childVariants.length > 0) {
+            if (childVariants.length > 0) {
                 setVariantParent(product);
                 setIsScannerOpen(false);
                 return;
@@ -1554,11 +1547,16 @@ export default function SelectProductsPage() {
                 className={cn("hidden md:block shrink-0 transition-[width] duration-75 ease-out", isDragging && "transition-none")} 
                 style={{ width: `${cartWidth}px` }}
             >
-                <Card className="sticky top-6">
-                    <CardHeader className="flex flex-row items-center justify-between pb-4 gap-2">
+                <Card className="sticky top-6 flex flex-col max-h-[calc(100vh-5rem)]">
+                    <CardHeader className="flex flex-row items-center justify-between pb-3 gap-2 shrink-0">
                         <CardTitle className="flex items-center gap-2">
                             <ShoppingCart className="h-5 w-5" />
                             <span>{t('pos.cart')}</span>
+                            {cart.length > 0 && (
+                                <Badge variant="secondary" className="text-[11px] font-mono h-5 px-1.5">
+                                    {cart.reduce((acc, item) => acc + item.quantity, 0)}
+                                </Badge>
+                            )}
                         </CardTitle>
                         {canUseWholesalePricing && (
                             <button
@@ -1578,12 +1576,21 @@ export default function SelectProductsPage() {
                             </button>
                         )}
                     </CardHeader>
-                    <CardContent>
-                        <ScrollArea className="h-96 pe-3">
+                    <CardContent className="flex-1 min-h-0 pb-3">
+                        <ScrollArea className="h-[min(26rem,calc(100vh-19rem))] pe-3">
                             <CartContents />
                         </ScrollArea>
                     </CardContent>
-                    <CardFooter>
+                    <CardFooter className="flex-col gap-3 border-t bg-muted/20 pt-3.5 pb-4 shrink-0">
+                        {cart.length > 0 && (
+                            <div className="flex items-center justify-between w-full font-semibold text-base">
+                                <span>{t('common.subtotal')}</span>
+                                <span className="font-mono tabular-nums text-foreground">
+                                    <span className="mr-0.5">{currencySymbol}</span>
+                                    {(Number.isFinite(subtotal) ? subtotal : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </span>
+                            </div>
+                        )}
                         <Button className="w-full" onClick={handleNext} disabled={cart.length === 0 || isNavigating || isReadOnly}>
                             {isNavigating && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
                             {t('pos.nextCustomer')}
@@ -1629,7 +1636,16 @@ export default function SelectProductsPage() {
                         <ScrollArea className="flex-1 p-4">
                             <CartContents />
                         </ScrollArea>
-                        <SheetFooter className="mt-4">
+                        <SheetFooter className="flex-col gap-3 border-t pt-3 mt-2 sm:flex-col">
+                            {cart.length > 0 && (
+                                <div className="flex items-center justify-between w-full font-semibold text-base">
+                                    <span>{t('common.subtotal')}</span>
+                                    <span className="font-mono tabular-nums text-foreground">
+                                        <span className="mr-0.5">{currencySymbol}</span>
+                                        {(Number.isFinite(subtotal) ? subtotal : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                </div>
+                            )}
                             <Button className="w-full" onClick={handleNext} disabled={cart.length === 0 || isNavigating || isReadOnly}>
                                 {isNavigating && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
                                 {t('pos.nextCustomer')}
@@ -1675,6 +1691,26 @@ export default function SelectProductsPage() {
                     <div className="p-4 max-h-[60vh] overflow-y-auto">
                         {(() => {
                             const modalVariants = products?.filter(p => p.parentId === variantParent?.id) || [];
+                            if (modalVariants.length === 0 && variantParent) {
+                                return (
+                                    <div className="space-y-3 text-center py-2">
+                                        <p className="text-xs text-muted-foreground">
+                                            No separate options are configured for this item.
+                                        </p>
+                                        <Button
+                                            type="button"
+                                            className="w-full"
+                                            disabled={isReadOnly}
+                                            onClick={() => {
+                                                addToCart(variantParent);
+                                                setVariantParent(null);
+                                            }}
+                                        >
+                                            Add {variantParent.name} to Cart
+                                        </Button>
+                                    </div>
+                                );
+                            }
                             const allowBackorders = business?.settings?.allowBackorders ?? true;
                             const anyHasUom = modalVariants.some(
                                 v => (v.uomConversions && v.uomConversions.length > 0) || (variantParent?.uomConversions && variantParent.uomConversions.length > 0)

@@ -32,6 +32,8 @@ interface ReceiptDetailsProps {
     templateOverride?: InvoiceTemplateId;
     /** Switch between standard priced document and price-free dispatch Packing Slip. */
     documentVariant?: ReceiptDocumentVariant;
+    /** Force compact 80mm thermal layout for invoices (defaults to business.settings.compactThermalInvoices). */
+    compactInvoice?: boolean;
 }
 
 const Watermark = ({ businessName }: { businessName: string }) => (
@@ -57,6 +59,7 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
         showAdminDetails = false,
         templateOverride,
         documentVariant = 'standard',
+        compactInvoice,
     }, ref) => {
         const businessName = business?.name || 'Your Business';
         const businessAddress = business?.address || '';
@@ -99,8 +102,16 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
         const balanceDue = receiptBalanceDue(receipt);
         const resolvedPreviousBalance = Math.max(
             0,
-            Math.round(((previousBalance !== undefined ? previousBalance : Number(receipt.previousCustomerBalance || 0)) || 0) * 100) / 100,
+            Math.round(
+                ((previousBalance !== undefined
+                    ? previousBalance
+                    : receipt.includePreviousBalance === false
+                        ? 0
+                        : Number(receipt.previousCustomerBalance || 0)) || 0) * 100
+            ) / 100,
         );
+        const useCompactThermalInvoice =
+            isInvoice && (compactInvoice !== undefined ? compactInvoice : Boolean(business?.settings?.compactThermalInvoices));
         const totalAccountBalance = Math.round((resolvedPreviousBalance + balanceDue) * 100) / 100;
         const showPartialBreakdown =
             isReceiptPartiallyPaid(receipt) ||
@@ -125,7 +136,7 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
         // PACKING SLIP VARIANT (Price-free dispatch / counter pick-and-pack slip)
         // ════════════════════════════════════════════════════════════════════════
         if (documentVariant === 'packing-slip') {
-            if (isInvoice) {
+            if (isInvoice && !useCompactThermalInvoice) {
                 // A4 / Letter Dispatch Packing Slip for Invoices
                 return (
                     <div ref={ref}>
@@ -603,7 +614,7 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
         // ════════════════════════════════════════════════════════════════════════
         // INVOICE VIEWS (5 Templates — Classic is the untouched default)
         // ════════════════════════════════════════════════════════════════════════
-        if (isInvoice) {
+        if (isInvoice && !useCompactThermalInvoice) {
             // Template 2: Modern Accent
             if (invoiceTemplate === 'modern') {
                 return (
@@ -1127,14 +1138,28 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
             );
         }
 
-        // Default Receipt View (Classic) - Optimized for 58mm & 80mm Thermal Printers
+        // Default Thermal View (58mm & 80mm Thermal Printers) — used for Cash/Card/Transfer
+        // receipts AND compact thermal debtor invoices when compactThermalInvoices is enabled.
         return (
             <div ref={ref} className="w-full bg-white sm:py-4 print:py-0">
                 <Card className="w-full max-w-[300px] mx-auto relative overflow-hidden print:overflow-visible print-receipt shadow-none border-dashed border-2 border-gray-200 bg-white text-black print:border-none print:shadow-none">
                     <Watermark businessName={businessName} />
                     <CardHeader className="text-center pb-2 pt-4 px-4 print:px-1 print:pt-1 print-keep-together">
+                        {useCompactThermalInvoice && (
+                            <div className="mx-auto mb-1 inline-block border border-black px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-black">
+                                INVOICE
+                            </div>
+                        )}
                         <CardTitle className="text-sm font-bold uppercase tracking-wider break-words">{businessName}</CardTitle>
                         {businessAddress && <CardDescription className="text-[9px] break-words">{businessAddress}</CardDescription>}
+                        {businessPhone && useCompactThermalInvoice && (
+                            <p className="text-[9px] text-gray-600">Tel: {businessPhone}</p>
+                        )}
+                        {useCompactThermalInvoice && (
+                            <div className="mt-1 inline-block mx-auto rounded border border-gray-700 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wider text-black">
+                                {statusLabel}
+                            </div>
+                        )}
                         {receiptRefundStatus(receipt) !== 'none' && (
                             <div className="mt-1.5 inline-block mx-auto rounded border border-amber-600/60 bg-amber-50 print-thermal-clean-bg px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700">
                                 {receiptRefundStatus(receipt) === 'refunded' ? 'REFUNDED' : 'PARTIALLY REFUNDED'}
@@ -1144,7 +1169,7 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                     <CardContent className="text-[10px] px-4 pb-4 print:px-1 print:pb-2">
                         <div className="print-keep-together">
                             <div className="flex justify-between gap-2 mb-1">
-                                <span className="text-gray-500 shrink-0">Receipt ID:</span>
+                                <span className="text-gray-500 shrink-0">{useCompactThermalInvoice ? 'Invoice #:' : 'Receipt ID:'}</span>
                                 <span className="font-mono text-right break-all">{docNumber}</span>
                             </div>
                             <div className="flex justify-between gap-2 mb-1">
@@ -1301,6 +1326,48 @@ const ReceiptDetails = React.memo(React.forwardRef<HTMLDivElement, ReceiptDetail
                                     <span>Change</span>
                                     <span className="shrink-0 whitespace-nowrap tabular-nums">{fmtMoney(Math.max(0, amountReceived - receipt.total))}</span>
                                 </div>
+                            </div>
+                        )}
+
+                        {showPartialBreakdown && (
+                            <div className="space-y-1 mt-3 pt-2.5 border-t border-dashed border-gray-300 text-[10px] print-keep-together">
+                                <div className="flex justify-between gap-2 font-semibold text-emerald-700">
+                                    <span>Amount Paid</span>
+                                    <span className="shrink-0 whitespace-nowrap tabular-nums">{fmtMoney(amountPaid)}</span>
+                                </div>
+                                <div className={cn("flex justify-between gap-2 font-bold", balanceDue > 0 ? "text-orange-600" : "text-emerald-700")}>
+                                    <span>Balance Due</span>
+                                    <span className="shrink-0 whitespace-nowrap tabular-nums">{fmtMoney(balanceDue)}</span>
+                                </div>
+                            </div>
+                        )}
+
+                        {resolvedPreviousBalance > 0 && (
+                            <div className="space-y-1 mt-3 pt-2.5 border-t border-dashed border-gray-400 text-[10px] print-keep-together">
+                                <div className="flex justify-between gap-2 text-gray-700">
+                                    <span>Previous Balance (B/F)</span>
+                                    <span className="shrink-0 whitespace-nowrap tabular-nums font-medium">{fmtMoney(resolvedPreviousBalance)}</span>
+                                </div>
+                                <div className="flex justify-between gap-2 font-bold text-xs text-destructive pt-0.5">
+                                    <span>Total Account Balance</span>
+                                    <span className="shrink-0 whitespace-nowrap tabular-nums">{fmtMoney(totalAccountBalance)}</span>
+                                </div>
+                            </div>
+                        )}
+
+                        {useCompactThermalInvoice && (business?.settings?.paymentBankName || business?.settings?.paymentInstructions) && (
+                            <div className="mt-3 pt-2.5 border-t border-dashed border-gray-300 text-[9px] text-gray-600 space-y-0.5 print-keep-together">
+                                <p className="font-bold text-gray-800 uppercase tracking-wide">Payment Details</p>
+                                {business.settings.paymentBankName && (
+                                    <p className="break-words">
+                                        {[business.settings.paymentBankName, business.settings.paymentAccountName, business.settings.paymentBankAccountId]
+                                            .filter(Boolean)
+                                            .join(' · ')}
+                                    </p>
+                                )}
+                                {business.settings.paymentInstructions && (
+                                    <p className="italic break-words">{business.settings.paymentInstructions}</p>
+                                )}
                             </div>
                         )}
 

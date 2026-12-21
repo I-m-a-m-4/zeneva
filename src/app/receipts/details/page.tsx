@@ -7,7 +7,7 @@ import { ArrowLeft, Download, PackageCheck, Printer, Receipt as ReceiptIcon, Rot
 import { ProcessRefundDialog } from "@/components/receipts/process-refund-dialog";
 import { RecordPaymentDialog } from "@/components/invoices/record-payment-dialog";
 import { isReceiptFullyRefunded } from "@/lib/refunds";
-import { hasReceiptBalanceDue } from "@/lib/payments";
+import { computeCustomerAccountSummary, hasReceiptBalanceDue } from "@/lib/payments";
 import * as React from "react";
 import { useRef, Suspense } from "react";
 import {
@@ -85,6 +85,11 @@ function ReceiptContent() {
       router.replace(`/invoice/details?id=${receipt.id}`);
     }
   }, [receipt, router]);
+
+  const accountSummary = React.useMemo(
+    () => computeCustomerAccountSummary({ receipts, currentReceipt: receipt }),
+    [receipts, receipt],
+  );
 
   const isLoading = isReceiptLoading || (receipt && !business && isBusinessLoading);
 
@@ -393,7 +398,15 @@ function ReceiptContent() {
         className="invoice-preview-scroll max-h-[calc(100vh-280px)] overflow-y-auto print:max-h-none print:overflow-visible"
       >
         <div ref={receiptContentRef} className="border rounded-lg bg-card overflow-hidden print:border-none print:rounded-none print:overflow-visible">
-          <ReceiptDetails receipt={receipt} business={business} currencySymbol={currencySymbol} isInvoice={isInvoice} documentVariant={documentVariant} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+          <ReceiptDetails
+            receipt={receipt}
+            business={business}
+            currencySymbol={currencySymbol}
+            isInvoice={isInvoice}
+            documentVariant={documentVariant}
+            previousBalance={receipt.includePreviousBalance === false ? 0 : accountSummary.previousBalance}
+            showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')}
+          />
         </div>
       </div>
 
@@ -426,7 +439,7 @@ function ReceiptContent() {
           <Button
             onClick={() => setIsRefundDialogOpen(true)}
             variant="outline"
-            className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
+            className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 hover:text-amber-800 dark:hover:text-amber-200"
             disabled={isVoiding}
           >
             <RotateCcw className="mr-2 h-4 w-4" /> Process Refund

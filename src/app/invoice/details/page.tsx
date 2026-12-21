@@ -41,6 +41,7 @@ function InvoiceContent() {
     const [documentVariant, setDocumentVariant] = React.useState<ReceiptDocumentVariant>(() =>
         searchParams.get('view') === 'packing-slip' ? 'packing-slip' : 'standard'
     );
+    const [compactThermalOverride, setCompactThermalOverride] = React.useState<boolean | null>(null);
 
     const invoice = React.useMemo(() => {
         if (firestoreInvoice) return firestoreInvoice;
@@ -55,6 +56,7 @@ function InvoiceContent() {
     const business = posBusiness || dbBusiness;
     const isReadOnlyStore = isReadOnly || (business ? isCoreFeatureBlocked(business) : false);
     const currencySymbol = business?.settings?.currency ? CURRENCY_SYMBOLS[business.settings.currency] : '₦';
+    const isCompactThermal = compactThermalOverride ?? Boolean(business?.settings?.compactThermalInvoices);
 
     const receiptContentRef = useRef<HTMLDivElement>(null);
     // The viewport-height scroll wrapper around the document. The document
@@ -106,7 +108,7 @@ function InvoiceContent() {
                 element: receiptContentRef.current,
                 scroller: receiptScrollerRef.current,
                 filename: `${documentVariant === 'packing-slip' ? 'packing-slip' : 'invoice'}-${invoice.id.substring(0, 8)}.pdf`,
-                mode: 'invoice',
+                mode: isCompactThermal ? 'receipt' : 'invoice',
             });
             toast({
                 title: "Download Started",
@@ -277,31 +279,59 @@ function InvoiceContent() {
                 </div>
             )}
 
-            <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1 no-print">
-                <button
-                    type="button"
-                    onClick={() => setDocumentVariant('standard')}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                        documentVariant === 'standard'
-                            ? 'bg-background text-foreground shadow-sm'
-                            : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                >
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>Invoice</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setDocumentVariant('packing-slip')}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                        documentVariant === 'packing-slip'
-                            ? 'bg-background text-foreground shadow-sm'
-                            : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                >
-                    <PackageCheck className="h-3.5 w-3.5" />
-                    <span>Packing Slip</span>
-                </button>
+            <div className="flex flex-wrap items-center justify-center gap-2 no-print">
+                <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1">
+                    <button
+                        type="button"
+                        onClick={() => setDocumentVariant('standard')}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                            documentVariant === 'standard'
+                                ? 'bg-background text-foreground shadow-sm'
+                                : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                        <FileText className="h-3.5 w-3.5" />
+                        <span>Invoice</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setDocumentVariant('packing-slip')}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                            documentVariant === 'packing-slip'
+                                ? 'bg-background text-foreground shadow-sm'
+                                : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                        <PackageCheck className="h-3.5 w-3.5" />
+                        <span>Packing Slip</span>
+                    </button>
+                </div>
+
+                <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1" title="Switch print paper width between full A4 and compact 80mm thermal roll">
+                    <button
+                        type="button"
+                        onClick={() => setCompactThermalOverride(false)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                            !isCompactThermal
+                                ? 'bg-background text-foreground shadow-sm'
+                                : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                        <span>A4</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setCompactThermalOverride(true)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                            isCompactThermal
+                                ? 'bg-background text-foreground shadow-sm'
+                                : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                        <Printer className="h-3 w-3" />
+                        <span>Thermal (80mm)</span>
+                    </button>
+                </div>
             </div>
 
             <div
@@ -309,7 +339,7 @@ function InvoiceContent() {
                 className="invoice-preview-scroll w-full max-w-2xl max-h-[calc(100vh-280px)] overflow-y-auto print:max-h-none print:overflow-visible"
             >
                 <div ref={receiptContentRef} className="rounded-lg bg-card overflow-hidden print:rounded-none print:overflow-visible">
-                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} documentVariant={documentVariant} previousBalance={invoice.includePreviousBalance === false ? 0 : accountSummary.previousBalance} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
+                    <ReceiptDetails receipt={invoice} business={business} currencySymbol={currencySymbol} isInvoice={true} compactInvoice={isCompactThermal} documentVariant={documentVariant} previousBalance={invoice.includePreviousBalance === false ? 0 : accountSummary.previousBalance} showAdminDetails={!!user && (user.role === 'admin' || user.role === 'manager')} />
                 </div>
             </div>
 
@@ -331,7 +361,7 @@ function InvoiceContent() {
                         disabled={isReadOnlyStore}
                         title={isReadOnlyStore ? 'Plan expired (Read-only mode)' : undefined}
                         variant="outline" 
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                         <Trash2 className="mr-2 h-4 w-4" /> Void Invoice
                     </Button>

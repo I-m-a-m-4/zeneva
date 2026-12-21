@@ -5,7 +5,7 @@ import ReceiptDetails, { type ReceiptDocumentVariant } from "@/components/receip
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { usePOS } from "@/context/pos-context";
-import { hasProFeatures, isCoreFeatureBlocked } from "@/lib/plan";
+import { hasGrowthFeatures, isCoreFeatureBlocked } from "@/lib/plan";
 import { UpgradeOverlay } from "@/components/shared/upgrade-overlay";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -34,6 +34,7 @@ import {
     resolveCatalogUnitPrice,
     resolveUomCost,
 } from '@/lib/uom';
+import { dispatchCustomerDisplaySaleComplete } from '@/components/pos/customer-display-sync';
 
 
 function ReviewPageContent() {
@@ -48,6 +49,8 @@ function ReviewPageContent() {
     const [isCompleting, setIsCompleting] = React.useState(false);
     const [completedReceipt, setCompletedReceipt] = React.useState<Receipt | null>(null);
     const [documentVariant, setDocumentVariant] = React.useState<ReceiptDocumentVariant>('standard');
+    const [compactThermalOverride, setCompactThermalOverride] = React.useState<boolean | null>(null);
+    const isCompactThermal = compactThermalOverride ?? Boolean(business?.settings?.compactThermalInvoices);
     const [shouldSendEmail, setShouldSendEmail] = React.useState(false);
     const searchParams = useSearchParams();
     const isAutoPrompted = searchParams.get('auto') === 'true';
@@ -545,7 +548,7 @@ function ReviewPageContent() {
 
         // 4. Handle Email Receipt (Try sending immediately if online)
         if (navigator.onLine && shouldSendEmail && selectedCustomer?.email) {
-            const isEmailAllowed = hasProFeatures(business);
+            const isEmailAllowed = hasGrowthFeatures(business);
             if (isEmailAllowed) {
                 // The receipt email prefixes its own currency symbol, so this
                 // formats the bare amount. Uses the seller's chosen locale
@@ -590,6 +593,33 @@ function ReviewPageContent() {
         // Freeze the finalized receipt in local state so printing NEVER races against
         // a premature route change or resetPOS() wiping the receipt mid-dialog.
         setCompletedReceipt(receiptData as unknown as Receipt);
+
+        // Broadcast instant sale celebration, change due & digital receipt QR to any live Customer Display
+        const paidNow = Number((receiptData as any).amountPaid ?? secureTotal);
+        const balDue = Number((receiptData as any).balanceDue ?? 0);
+        const cashTendered = paymentMethod === 'Cash' && typeof amountReceived === 'number' && amountReceived > 0 ? amountReceived : undefined;
+        const cashChange = cashTendered !== undefined ? Math.max(0, Math.round((cashTendered - paidNow) * 100) / 100) : undefined;
+        const earnedPoints =
+            selectedCustomer && business.settings?.loyaltyProgramEnabled
+                ? Math.floor(secureTotal * (business.settings.pointsPerUnit || 0))
+                : 0;
+        const totalUnitsSold = cart.reduce((acc, item) => acc + (item.quantity || 0), 0);
+
+        dispatchCustomerDisplaySaleComplete({
+            receiptId: newReceiptId,
+            receiptNumber: receiptData.receiptNumber,
+            total: secureTotal,
+            amountPaid: paidNow,
+            balanceDue: balDue,
+            amountReceived: cashTendered,
+            changeDue: cashChange,
+            paymentMethod: receiptData.paymentMethod,
+            itemCount: totalUnitsSold,
+            loyaltyPointsEarned: earnedPoints,
+            customerName: selectedCustomer?.name || null,
+            receiptUrl: `https://zeneva.space/receipts/details?id=${encodeURIComponent(newReceiptId)}`,
+            completedAt: Date.now(),
+        });
 
         if (autoPrint && !hasPrintedRef.current) {
             hasPrintedRef.current = true;
@@ -663,7 +693,7 @@ function ReviewPageContent() {
         }
     }, [isAutoPrompted, isCompleting, cart.length, handleCompleteSale]);
 
-    const canSendEmail = React.useMemo(() => hasProFeatures(business), [business]);
+    const canSendEmail = React.useMemo(() => hasGrowthFeatures(business), [business]);
 
     if (!mounted) {
         return (
@@ -694,31 +724,60 @@ function ReviewPageContent() {
                     <h2 className="text-2xl font-bold font-headline">
                         {completedReceipt ? t('pos.saleRecorded') : t('pos.reviewYourSale')}
                     </h2>
-                    <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1">
-                        <button
-                            type="button"
-                            onClick={() => setDocumentVariant('standard')}
-                            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
-                                documentVariant === 'standard'
-                                    ? 'bg-background text-foreground shadow-sm'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
-                        >
-                            {activeReceipt.paymentMethod === 'Invoice' ? <FileText className="h-3.5 w-3.5" /> : <ReceiptIcon className="h-3.5 w-3.5" />}
-                            <span>{activeReceipt.paymentMethod === 'Invoice' ? 'Invoice' : 'Receipt'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setDocumentVariant('packing-slip')}
-                            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
-                                documentVariant === 'packing-slip'
-                                    ? 'bg-background text-foreground shadow-sm'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
-                        >
-                            <PackageCheck className="h-3.5 w-3.5" />
-                            <span>Packing Slip</span>
-                        </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1">
+                            <button
+                                type="button"
+                                onClick={() => setDocumentVariant('standard')}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                                    documentVariant === 'standard'
+                                        ? 'bg-background text-foreground shadow-sm'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                {activeReceipt.paymentMethod === 'Invoice' ? <FileText className="h-3.5 w-3.5" /> : <ReceiptIcon className="h-3.5 w-3.5" />}
+                                <span>{activeReceipt.paymentMethod === 'Invoice' ? 'Invoice' : 'Receipt'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setDocumentVariant('packing-slip')}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                                    documentVariant === 'packing-slip'
+                                        ? 'bg-background text-foreground shadow-sm'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                <PackageCheck className="h-3.5 w-3.5" />
+                                <span>Packing Slip</span>
+                            </button>
+                        </div>
+                        {activeReceipt.paymentMethod === 'Invoice' && (
+                            <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1" title="Switch invoice print size between A4 and compact 80mm thermal">
+                                <button
+                                    type="button"
+                                    onClick={() => setCompactThermalOverride(false)}
+                                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                                        !isCompactThermal
+                                            ? 'bg-background text-foreground shadow-sm'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    <span>A4</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCompactThermalOverride(true)}
+                                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                                        isCompactThermal
+                                            ? 'bg-background text-foreground shadow-sm'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    <Printer className="h-3 w-3" />
+                                    <span>Thermal (80mm)</span>
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </div>
                 <ReceiptDetails
@@ -727,6 +786,7 @@ function ReviewPageContent() {
                     business={business}
                     currencySymbol={currencySymbol}
                     isInvoice={activeReceipt.paymentMethod === 'Invoice'}
+                    compactInvoice={isCompactThermal}
                     documentVariant={documentVariant}
                     previousBalance={
                         (completedReceipt

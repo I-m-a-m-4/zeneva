@@ -180,7 +180,7 @@ export function aggregateItems(
   let receiptCount = 0;
 
   for (const r of receipts || []) {
-    if (!r) continue;
+    if (!r || r.isDebtAdjustment) continue;
     receiptCount += 1;
     const soldAt = realDate(r.createdAt);
 
@@ -490,7 +490,7 @@ export function aggregateStaff(
   const acc = new Map<string, Acc>();
 
   for (const r of receipts || []) {
-    if (!r) continue;
+    if (!r || r.isDebtAdjustment) continue;
     const uid = String(r.createdBy ?? '').trim();
     const key = uid || '__unattributed__';
 
@@ -630,6 +630,7 @@ export function findMarginLeaks(
   let discountTotal = 0;
   let discountedSales = 0;
   for (const r of receipts || []) {
+    if (!r || r.isDebtAdjustment) continue;
     const d = num(r?.discount);
     if (d > 0) {
       discountTotal += d;
@@ -681,7 +682,7 @@ export function summarisePeriod(
   products: Product[] | null | undefined,
   expenses?: Expense[] | null
 ): PeriodSummary {
-  const list = receipts || [];
+  const list = (receipts || []).filter((r) => r && !r.isDebtAdjustment);
   const byId = indexProducts(products);
 
   let revenue = 0;
@@ -971,7 +972,7 @@ export function aggregateWholesaleInsights(
   users: UserProfile[] | null | undefined,
   now: Date = new Date(),
 ): WholesaleInsights {
-  const list = receipts || [];
+  const list = (receipts || []).filter((r) => r && !r.isDebtAdjustment);
   const byId = indexProducts(products);
   const byName = indexProductsByName(products);
   const userById = new Map<string, UserProfile>();

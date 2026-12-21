@@ -35,12 +35,14 @@ interface AddCustomerDialogProps {
 export default function AddCustomerDialog({ isOpen, onOpenChange, businessId, customers, isReadOnly }: AddCustomerDialogProps) {
   const firestore = useFirestore();
   const { toast } = useToast();
-  const { triggerRefresh, addToQueue, business, isReadOnly: posReadOnly } = usePOS();
+  const { triggerRefresh, addToQueue, business, currentUserProfile, currencySymbol, isReadOnly: posReadOnly } = usePOS();
   const isReadOnlyStore = isReadOnly ?? (posReadOnly || (business ? isCoreFeatureBlocked(business) : false));
   const [name, setName] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [code, setCode] = React.useState('');
+  const [openingDebt, setOpeningDebt] = React.useState('');
+  const [openingDebtNote, setOpeningDebtNote] = React.useState('');
   const [isSaving, setIsSaving] = React.useState(false);
   const isSavingRef = React.useRef(false);
   const [showUpgradeOverlay, setShowUpgradeOverlay] = React.useState(false);
@@ -50,6 +52,8 @@ export default function AddCustomerDialog({ isOpen, onOpenChange, businessId, cu
     setEmail('');
     setPhone('');
     setCode('');
+    setOpeningDebt('');
+    setOpeningDebtNote('');
     isSavingRef.current = false;
     setIsSaving(false);
   };
@@ -115,17 +119,81 @@ export default function AddCustomerDialog({ isOpen, onOpenChange, businessId, cu
 
       // Use offline-first queue for all platforms to ensure optimistic updates
       // and resilience across PWA and Native environments.
-      const actionId = addToQueue({
+      const newCustomerId = uuidv4();
+      addToQueue({
         type: 'add-customer',
         payload: {
           ...newCustomerData,
-          id: uuidv4(), // Generate ID here so optimistic UI can navigate to it
+          id: newCustomerId, // Generate ID here so optimistic UI can navigate to it
           lowercaseName: name.toLowerCase(),
           lowercaseEmail: email ? email.toLowerCase() : '',
         },
       }, `Adding customer: ${name}`);
+
+      // Optional Opening / Old Debt Balance brought forward from before Zeneva
+      const parsedOpeningDebt = Math.round((parseFloat(openingDebt) || 0) * 100) / 100;
+      if (parsedOpeningDebt > 0) {
+        const debtReceiptId = uuidv4();
+        const trimmedNote = openingDebtNote.trim();
+        addToQueue({
+          type: 'complete-sale',
+          payload: {
+            receiptData: {
+              id: debtReceiptId,
+              receiptNumber: `DEBT-${debtReceiptId.split('-')[0].toUpperCase()}`,
+              items: [
+                {
+                  productId: 'custom',
+                  name: trimmedNote
+                    ? `Opening Balance (Previous Debt B/F) — ${trimmedNote}`
+                    : 'Opening Balance (Previous Debt B/F)',
+                  quantity: 1,
+                  price: parsedOpeningDebt,
+                  costPrice: 0,
+                },
+              ],
+              subtotal: parsedOpeningDebt,
+              tax: 0,
+              discount: 0,
+              total: parsedOpeningDebt,
+              totalCost: 0,
+              profit: 0,
+              paymentMethod: 'Invoice',
+              status: 'unpaid',
+              amountPaid: 0,
+              balanceDue: parsedOpeningDebt,
+              previousCustomerBalance: 0,
+              includePreviousBalance: true,
+              payments: [],
+              customer: {
+                id: newCustomerId,
+                name,
+                email: email || '',
+              },
+              customerId: newCustomerId,
+              customerName: name,
+              businessId,
+              createdBy: currentUserProfile?.id || '',
+              cashierName: currentUserProfile?.name || currentUserProfile?.email || 'Admin',
+              createdAt: new Date(),
+              stockDeducted: false,
+              isDebtAdjustment: true,
+              debtAdjustmentType: 'opening_balance',
+              debtAdjustmentNote: trimmedNote || undefined,
+            },
+            productUpdates: [],
+            customerUpdate: null,
+          },
+        }, `Recording opening debt for ${name}`);
+      }
       
-      toast({ title: 'Success', description: `${name} has been added to the system.`, variant: 'success' });
+      toast({
+        title: 'Success',
+        description: parsedOpeningDebt > 0
+          ? `${name} has been added with an opening debt balance of ${currencySymbol}${parsedOpeningDebt.toLocaleString(undefined, { minimumFractionDigits: 2 })}.`
+          : `${name} has been added to the system.`,
+        variant: 'success',
+      });
       triggerRefresh();
       onOpenChange(false);
       resetForm();
@@ -176,6 +244,35 @@ export default function AddCustomerDialog({ isOpen, onOpenChange, businessId, cu
             <div className="space-y-2">
               <Label htmlFor="code">Unique Code <span className="text-[10px] text-muted-foreground font-normal">(Optional)</span></Label>
               <Input id="code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. CUST-001" />
+            </div>
+            <div className="rounded-lg border border-dashed bg-muted/20 p-3 space-y-2.5">
+              <div className="space-y-0.5">
+                <Label htmlFor="opening-debt" className="text-xs font-semibold">
+                  Old / Opening Debt Balance ({currencySymbol}) <span className="text-[10px] text-muted-foreground font-normal">(Optional)</span>
+                </Label>
+                <p className="text-[11px] text-muted-foreground">
+                  If this customer already owed you money before Zeneva, enter it here so it appears as Previous Balance (B/F) on all their receipts and invoices.
+                </p>
+              </div>
+              <Input
+                id="opening-debt"
+                type="number"
+                step="any"
+                min="0"
+                value={openingDebt}
+                onChange={(e) => setOpeningDebt(e.target.value)}
+                placeholder="0.00"
+                className="font-mono"
+              />
+              {parseFloat(openingDebt) > 0 && (
+                <Input
+                  id="opening-debt-note"
+                  value={openingDebtNote}
+                  onChange={(e) => setOpeningDebtNote(e.target.value)}
+                  placeholder="Optional note (e.g. Old book balance from Oct 2026)"
+                  className="text-xs h-8"
+                />
+              )}
             </div>
           </div>
           <DialogFooter>
