@@ -792,131 +792,134 @@ export function CustomerDisplayScreen({
           </div>
         )}
 
-        {/* Product Grid matching POS product cards */}
+        {/* Product Grid matching POS product cards (wrapped in dedicated scroll container so grid rows never collapse) */}
         {showCatalogGrid && filteredProducts.length > 0 ? (
-          <div
-            className={cn(
-              'grid gap-3 flex-1 min-h-0 overflow-y-auto pr-1 pb-2 content-start',
-              isCompact ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
-            )}
-          >
-            {filteredProducts.map((prod) => {
-              const qtyInCart = inCartQtyByProductId.get(prod.id) || 0;
-              const isJustTapped = justTappedId === prod.id;
-              const stockCount = typeof prod.stock === 'number' ? prod.stock : 0;
-              const isAtStockCap =
-                payload.allowBackorders === false &&
-                !prod.isService &&
-                qtyInCart >= stockCount;
+          <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-4">
+            <div
+              className={cn(
+                'grid gap-3',
+                isCompact ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
+              )}
+            >
+              {filteredProducts.map((prod) => {
+                const qtyInCart = inCartQtyByProductId.get(prod.id) || 0;
+                const isJustTapped = justTappedId === prod.id;
+                const stockCount = typeof prod.stock === 'number' ? prod.stock : 0;
+                const isAtStockCap =
+                  payload.allowBackorders === false &&
+                  !prod.isService &&
+                  qtyInCart >= stockCount;
 
-              const content = (
-                <>
-                  {/* POS-Style Product Image Well */}
-                  <div className={cn('relative aspect-[4/3] w-full flex items-center justify-center p-2.5 overflow-hidden', wellBg)}>
-                    {!prod.isService && typeof prod.stock === 'number' && (
-                      <span
-                        className={cn(
-                          'absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums border',
-                          stockCount <= 0
-                            ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-800'
-                            : isDark
-                              ? 'bg-zinc-900/90 text-zinc-300 border-zinc-700'
-                              : 'bg-white/95 text-slate-700 border-slate-200/80',
-                        )}
-                      >
-                        {stockCount.toLocaleString()} {prod.unit || 'pcs'}
-                      </span>
-                    )}
-
-                    {qtyInCart > 0 && (
-                      <span className="absolute top-2 right-2 rounded-full bg-[#F47125] text-white px-2 py-0.5 text-[10px] font-bold tabular-nums shadow-xs">
-                        ×{qtyInCart}
-                      </span>
-                    )}
-
-                    {prod.imageUrl ? (
-                      <img
-                        src={prod.imageUrl}
-                        alt={prod.name}
-                        className="max-h-full max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
-                      />
-                    ) : (
-                      <Package className={cn('h-8 w-8 opacity-35', mutedText)} />
-                    )}
-                  </div>
-
-                  {/* POS-Style Name + Price + Add Footer */}
-                  <div className="p-3 flex flex-col flex-1 justify-between gap-2 w-full">
-                    <p className="text-sm font-medium leading-snug line-clamp-2 min-h-[2.5rem]">
-                      {prod.name}
-                    </p>
-                    <div className="flex items-end justify-between gap-2">
-                      <div className="flex flex-col min-w-0">
-                        <span className="font-bricolage font-bold text-base tabular-nums truncate">
-                          {formatCompactMoney(payload.currencySymbol, prod.price)}
+                const content = (
+                  <>
+                    {/* POS-Style Product Image Well */}
+                    <div className={cn('relative aspect-[4/3] w-full shrink-0 flex items-center justify-center p-2.5 overflow-hidden', wellBg)}>
+                      {!prod.isService && typeof prod.stock === 'number' && (
+                        <span
+                          className={cn(
+                            'absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums border',
+                            stockCount <= 0
+                              ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-800'
+                              : isDark
+                                ? 'bg-zinc-900/90 text-zinc-300 border-zinc-700'
+                                : 'bg-white/95 text-slate-700 border-slate-200/80',
+                          )}
+                        >
+                          {stockCount.toLocaleString()} {prod.unit || 'pcs'}
                         </span>
-                        {prod.unit && (
-                          <span className={cn('text-[10px] truncate', mutedText)}>
-                            per {prod.unit}
+                      )}
+
+                      {qtyInCart > 0 && (
+                        <span className="absolute top-2 right-2 rounded-full bg-[#F47125] text-white px-2 py-0.5 text-[10px] font-bold tabular-nums shadow-xs">
+                          ×{qtyInCart}
+                        </span>
+                      )}
+
+                      {prod.imageUrl ? (
+                        <img
+                          src={prod.imageUrl}
+                          alt={prod.name}
+                          loading="lazy"
+                          className="max-h-full max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
+                        />
+                      ) : (
+                        <Package className={cn('h-8 w-8 opacity-35', mutedText)} />
+                      )}
+                    </div>
+
+                    {/* POS-Style Name + Price + Add Footer */}
+                    <div className="p-3 flex flex-col flex-1 justify-between gap-2 w-full">
+                      <p className="text-sm font-medium leading-snug line-clamp-2 min-h-[2.5rem]">
+                        {prod.name}
+                      </p>
+                      <div className="flex items-end justify-between gap-2 mt-auto">
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-bricolage font-bold text-base tabular-nums truncate">
+                            {formatCompactMoney(payload.currencySymbol, prod.price)}
+                          </span>
+                          {prod.unit && (
+                            <span className={cn('text-[10px] truncate', mutedText)}>
+                              per {prod.unit}
+                            </span>
+                          )}
+                        </div>
+
+                        {canInteract && (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors',
+                              isAtStockCap
+                                ? isDark
+                                  ? 'bg-zinc-800 text-zinc-500'
+                                  : 'bg-slate-100 text-slate-400'
+                                : isJustTapped
+                                  ? 'bg-emerald-500 text-white'
+                                  : qtyInCart > 0
+                                    ? 'bg-[#F47125] text-white'
+                                    : 'bg-[#F47125]/10 text-[#F47125] group-hover:bg-[#F47125] group-hover:text-white',
+                            )}
+                          >
+                            {isJustTapped ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                           </span>
                         )}
                       </div>
-
-                      {canInteract && (
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors',
-                            isAtStockCap
-                              ? isDark
-                                ? 'bg-zinc-800 text-zinc-500'
-                                : 'bg-slate-100 text-slate-400'
-                              : isJustTapped
-                                ? 'bg-emerald-500 text-white'
-                                : qtyInCart > 0
-                                  ? 'bg-[#F47125] text-white'
-                                  : 'bg-[#F47125]/10 text-[#F47125] group-hover:bg-[#F47125] group-hover:text-white',
-                          )}
-                        >
-                          {isJustTapped ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                        </span>
-                      )}
                     </div>
-                  </div>
-                </>
-              );
+                  </>
+                );
 
-              if (canInteract) {
+                if (canInteract) {
+                  return (
+                    <button
+                      key={prod.id}
+                      type="button"
+                      disabled={isAtStockCap}
+                      onClick={() => triggerAddProduct(prod.id)}
+                      aria-label={`Add ${prod.name}`}
+                      className={cn(
+                        'group rounded-xl border overflow-hidden flex flex-col text-left transition-all h-full shadow-2xs',
+                        cardBg,
+                        isAtStockCap
+                          ? 'opacity-55 cursor-not-allowed'
+                          : 'cursor-pointer active:scale-[0.98] hover:border-[#F47125]/60 hover:shadow-sm',
+                        qtyInCart > 0 && 'border-[#F47125]/60 ring-1 ring-[#F47125]/20',
+                      )}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+
                 return (
-                  <button
+                  <div
                     key={prod.id}
-                    type="button"
-                    disabled={isAtStockCap}
-                    onClick={() => triggerAddProduct(prod.id)}
-                    aria-label={`Add ${prod.name}`}
-                    className={cn(
-                      'group rounded-xl border overflow-hidden flex flex-col text-left transition-all',
-                      cardBg,
-                      isAtStockCap
-                        ? 'opacity-55 cursor-not-allowed'
-                        : 'cursor-pointer active:scale-[0.98] hover:border-[#F47125]/60 hover:shadow-xs',
-                      qtyInCart > 0 && 'border-[#F47125]/60 ring-1 ring-[#F47125]/20',
-                    )}
+                    className={cn('rounded-xl border overflow-hidden flex flex-col h-full shadow-2xs', cardBg)}
                   >
                     {content}
-                  </button>
+                  </div>
                 );
-              }
-
-              return (
-                <div
-                  key={prod.id}
-                  className={cn('rounded-xl border overflow-hidden flex flex-col', cardBg)}
-                >
-                  {content}
-                </div>
-              );
-            })}
+              })}
+            </div>
           </div>
         ) : showCatalogGrid && featuredProducts.length > 0 && searchQuery.trim() ? (
           <div className={cn('flex-1 rounded-2xl border flex flex-col items-center justify-center text-center p-8 gap-3', cardBg)}>
@@ -952,9 +955,9 @@ export function CustomerDisplayScreen({
   const renderCartPane = (fullWidth = false) => (
     <aside
       className={cn(
-        'flex flex-col min-h-0 overflow-hidden',
+        'flex-1 h-full flex flex-col min-h-0 overflow-hidden',
         fullWidth
-          ? cn('flex-1 max-w-3xl w-full mx-auto my-5 rounded-2xl border', cardBg)
+          ? cn('max-w-3xl w-full mx-auto my-5 rounded-2xl border', cardBg)
           : cn('border-l', surfaceBg),
       )}
     >
