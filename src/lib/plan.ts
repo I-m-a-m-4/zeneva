@@ -4,9 +4,9 @@ import { safeToDate } from '@/lib/utils';
  * Plan entitlements — the single source of truth.
  *
  * New users start on a 14-day Pro Free Trial that unlocks **Pro-tier features**
- * (up to 5 staff, unlimited bulk product image import, web image search, Pro
- * reports, email receipts, developer integrations, up to 3 branches) so
- * merchants can experience Zeneva Pro before paying.
+ * (up to 1,500 products, 3 staff, 1 branch, unlimited offline sales & POS, Smart Bulk Import,
+ * web image search, WhatsApp/PDF receipts, Online Storefront) so merchants can
+ * experience Zeneva Pro before paying.
  *
  * Businesses created before `TRIAL_14_DAY_CUTOFF_MS` are grandfathered on their
  * original 30-day Pro trial so existing trialing merchants are never shortened.
@@ -16,28 +16,32 @@ import { safeToDate } from '@/lib/utils';
  * trial accounts as paying subscribers. `featurePlan` promotes active trials
  * to `'pro'` purely for product feature entitlements.
  *
- * Once the free trial finishes (or a paid Pro/Business subscription lapses):
+ * Once the free trial finishes (or a paid Pro/Growth/Business subscription lapses):
  * - `isTrialActive` returns `false` and `featurePlan` drops back to `'starter'`.
  * - The account switches to Read-Only mode (`isCoreFeatureBlocked` / `isAccountReadOnly` is true).
  * - Sales recording (POS checkout) and data modifications (inventory/customer additions and edits) are blocked.
  * - Merchants can still view all historical data (past sales, receipts, catalog, reports).
- * - Upgrading to Pro or Business restores full trading operations and unlocks premium features.
+ * - Upgrading to Pro, Growth, or Business restores full trading operations and unlocks higher tiers.
  * - Accounts with lifetime access level never expire.
  */
 
-export type PlanId = 'starter' | 'pro' | 'business';
+export type PlanId = 'starter' | 'pro' | 'growth' | 'business';
+export type PaidPlanId = 'pro' | 'growth' | 'business';
+export type BillingCycleId = '1m' | '3m' | '6m' | '12m';
 
-/** Maximum products per plan. Unlimited products for all plans. */
+/** Maximum products per plan (Pro: 1,500 · Growth: 5,000 · Business: Unlimited). */
 export const PRODUCT_LIMITS: Record<PlanId, number> = {
-  starter: Infinity,
-  pro: Infinity,
+  starter: 50,
+  pro: 1500,
+  growth: 5000,
   business: Infinity,
 };
 
 /** Maximum staff accounts per plan. */
 export const STAFF_LIMITS: Record<PlanId, number> = {
   starter: 1,
-  pro: 5,
+  pro: 3,
+  growth: 10,
   business: 1000000,
 };
 
@@ -93,6 +97,7 @@ export const STAFF_LIMITS: Record<PlanId, number> = {
 export const AI_MONTHLY_LIMITS: Record<PlanId, number> = {
   starter: 3,
   pro: 150,
+  growth: 300,
   business: 600,
 };
 
@@ -100,11 +105,13 @@ export const AI_MONTHLY_LIMITS: Record<PlanId, number> = {
  * Daily Zen Vision image allowance per plan.
  * Starter: 5 images/day
  * Pro: 10 images/day
+ * Growth: 12 images/day
  * Business: 15 images/day
  */
 export const AI_IMAGE_DAILY_LIMITS: Record<PlanId, number> = {
   starter: 5,
   pro: 10,
+  growth: 12,
   business: 15,
 };
 
@@ -120,8 +127,48 @@ export const AI_IMAGE_DAILY_LIMITS: Record<PlanId, number> = {
 export const PLAN_MONTHLY_PRICE: Record<PlanId, { NGN: number; USD: number }> = {
   starter: { NGN: 0, USD: 0 },
   pro: { NGN: 13_000, USD: 10 },
+  growth: { NGN: 22_000, USD: 20 },
   business: { NGN: 33_000, USD: 30 },
 };
+
+/** Official yearly list price per plan (15% off NGN; clean 2-months-free annual USD). */
+export const PLAN_YEARLY_PRICE: Record<PlanId, { NGN: number; USD: number }> = {
+  starter: { NGN: 0, USD: 0 },
+  pro: { NGN: 132_600, USD: 100 },
+  growth: { NGN: 224_400, USD: 200 },
+  business: { NGN: 336_600, USD: 300 },
+};
+
+export const PLAN_BILLING_CYCLES: Record<BillingCycleId, { id: BillingCycleId; months: number; discount: number; label: string }> = {
+  '1m': { id: '1m', months: 1, discount: 0, label: '1 month' },
+  '3m': { id: '3m', months: 3, discount: 5, label: '3 months' },
+  '6m': { id: '6m', months: 6, discount: 10, label: '6 months' },
+  '12m': { id: '12m', months: 12, discount: 15, label: '1 year' },
+};
+
+/**
+ * Single source of truth for exact checkout & display totals across all 3 paid tiers
+ * and all 4 billing cycles (1m, 3m -5%, 6m -10%, 12m -15% NGN / clean annual USD).
+ */
+export function getPlanCyclePrice(
+  planId: PlanId,
+  cycleId: BillingCycleId,
+  currency: 'NGN' | 'USD',
+  options?: { foundingProLock?: boolean },
+): number {
+  const cycle = PLAN_BILLING_CYCLES[cycleId] || PLAN_BILLING_CYCLES['1m'];
+  if (currency === 'USD') {
+    if (cycleId === '12m') return PLAN_YEARLY_PRICE[planId]?.USD ?? 0;
+    const baseUsd = PLAN_MONTHLY_PRICE[planId]?.USD ?? 0;
+    return Math.round(baseUsd * cycle.months * (1 - cycle.discount / 100) * 100) / 100;
+  }
+
+  const baseNgn =
+    options?.foundingProLock && planId === 'pro'
+      ? FOUNDING_PRO_MONTHLY_NGN
+      : (PLAN_MONTHLY_PRICE[planId]?.NGN ?? 0);
+  return Math.round(baseNgn * cycle.months * (1 - cycle.discount / 100));
+}
 
 /** Legacy Business monthly NGN rate accepted by server verification during app rollout. */
 export const LEGACY_BUSINESS_MONTHLY_NGN = 30_000;
@@ -168,7 +215,7 @@ export function proMonthlyPriceNgn(input?: Parameters<typeof isFoundingMerchant>
 }
 
 /** Only these plans are ever bought, so only these can lapse. */
-const PAID_PLANS: PlanId[] = ['pro', 'business'];
+const PAID_PLANS: PlanId[] = ['pro', 'growth', 'business'];
 
 type BusinessLike = {
   plan?: string | null;
@@ -338,7 +385,7 @@ export function effectivePlan(business: BusinessLike): PlanId {
   if (isPaidPlanExpired(business)) return 'starter';
 
   const plan = business.plan;
-  if (plan === 'pro' || plan === 'business') return plan;
+  if (plan === 'pro' || plan === 'growth' || plan === 'business') return plan;
   return 'starter';
 }
 
@@ -347,8 +394,8 @@ export function effectivePlan(business: BusinessLike): PlanId {
  *
  * Active Pro Free Trials (`isTrialActive` — 14 days for new signups, 30 days
  * for grandfathered pre-cutoff accounts) receive **Pro** feature access
- * (5 staff accounts, unlimited bulk product image import, web image search,
- * Pro reports, up to 3 branches, email receipts, developer tools) while
+ * (up to 3 staff accounts, 1 branch, Smart Bulk Import, web image search,
+ * offline POS, WhatsApp/PDF receipts, Online Storefront) while
  * `effectivePlan` keeps reporting `'starter'` for billing and MRR.
  *
  * The instant the trial expires (or an account is blocked/deleted),
@@ -364,7 +411,7 @@ export function productLimit(business: BusinessLike): number {
   return PRODUCT_LIMITS[featurePlan(business)];
 }
 
-/** Staff-account cap in force right now (5 during active Pro Free Trial). */
+/** Staff-account cap in force right now (3 on Pro / Pro trial, 10 on Growth, unlimited on Business). */
 export function staffLimit(business: BusinessLike): number {
   return STAFF_LIMITS[featurePlan(business)];
 }
@@ -379,10 +426,16 @@ export function aiImageDailyLimit(business: BusinessLike): number {
   return AI_IMAGE_DAILY_LIMITS[effectivePlan(business)];
 }
 
-/** Pro-tier features: unlocked for active Pro Free Trials, Pro, Business, and lifetime. */
+/** Pro-tier features: unlocked for active Pro Free Trials, Pro, Growth, Business, and lifetime. */
 export function hasProFeatures(business: BusinessLike): boolean {
   const plan = featurePlan(business);
-  return plan === 'pro' || plan === 'business';
+  return plan === 'pro' || plan === 'growth' || plan === 'business';
+}
+
+/** Growth-tier features: unlocked for Growth, Business, and lifetime (multi-branch, forensics, email receipts, webhooks, Pro reports). */
+export function hasGrowthFeatures(business: BusinessLike): boolean {
+  const plan = featurePlan(business);
+  return plan === 'growth' || plan === 'business';
 }
 
 /** Business-tier only features (remains Business/lifetime only, even during Pro trial). */

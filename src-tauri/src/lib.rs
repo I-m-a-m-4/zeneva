@@ -313,6 +313,271 @@ fn open_microsoft_store_updates() -> Result<(), String> {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DisplayMonitorInfo {
+    index: usize,
+    name: String,
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    scale_factor: f64,
+    is_primary: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CustomerDisplayStatus {
+    open: bool,
+    monitor_count: usize,
+}
+
+const CUSTOMER_DISPLAY_LABEL: &str = "customer-display";
+
+/// Enumerates connected physical displays on Desktop so dual-screen POS terminals
+/// can target the customer-facing rear display automatically or manually.
+#[tauri::command]
+fn list_display_monitors(app: tauri::AppHandle) -> Vec<DisplayMonitorInfo> {
+    #[cfg(desktop)]
+    {
+        let primary = app.primary_monitor().ok().flatten();
+        let primary_pos = primary.as_ref().map(|m| (m.position().x, m.position().y));
+        let primary_size = primary.as_ref().map(|m| (m.size().width, m.size().height));
+
+        let monitors = app.available_monitors().unwrap_or_default();
+        monitors
+            .into_iter()
+            .enumerate()
+            .map(|(index, m)| {
+                let pos = m.position();
+                let size = m.size();
+                let is_primary = primary_pos == Some((pos.x, pos.y))
+                    && primary_size == Some((size.width, size.height));
+                let raw_name = m
+                    .name()
+                    .map(|n| n.to_string())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        if is_primary {
+                            "Primary Display".to_string()
+                        } else {
+                            format!("Secondary Display {}", index + 1)
+                        }
+                    });
+                DisplayMonitorInfo {
+                    index,
+                    name: raw_name,
+                    width: size.width,
+                    height: size.height,
+                    x: pos.x,
+                    y: pos.y,
+                    scale_factor: m.scale_factor(),
+                    is_primary,
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+}
+
+/// Opens (or repositions) the dedicated Customer-Facing Display webview window.
+/// When a secondary monitor is present (typical dual-screen supermarket terminal),
+/// it snaps directly onto that screen without stealing barcode-scanner focus from
+/// the cashier's main window.
+#[tauri::command]
+async fn open_customer_display_window(
+    app: tauri::AppHandle,
+    monitor_index: Option<usize>,
+    fullscreen: Option<bool>,
+) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+
+        let monitors = app.available_monitors().unwrap_or_default();
+        let primary = app.primary_monitor().ok().flatten();
+        let primary_pos = primary.as_ref().map(|m| (m.position().x, m.position().y));
+
+        // Auto-select the first secondary monitor if none specified; fall back to primary.
+        let target_monitor = match monitor_index {
+            Some(idx) => monitors.get(idx).cloned(),
+            None => monitors
+                .iter()
+                .find(|m| primary_pos != Some((m.position().x, m.position().y)))
+                .cloned()
+                .or_else(|| monitors.first().cloned()),
+        };
+
+        let is_secondary = target_monitor
+            .as_ref()
+            .map(|m| primary_pos != Some((m.position().x, m.position().y)))
+            .unwrap_or(false);
+
+        // Only auto-fullscreen when placed on a secondary monitor OR when the user explicitly
+        // picked a monitor with fullscreen=true; on a single-screen laptop, keep it windowed
+        // so the cashier isn't trapped behind the preview.
+        let want_fullscreen = fullscreen.unwrap_or(true) && (is_secondary || monitors.len() > 1);
+
+        if let Some(existing) = app.get_webview_window(CUSTOMER_DISPLAY_LABEL) {
+            let _ = existing.set_fullscreen(false);
+            if let Some(m) = target_monitor.as_ref() {
+                let pos = m.position();
+                let size = m.size();
+                if want_fullscreen {
+                    let _ = existing.set_decorations(false);
+                    let _ = existing.set_position(PhysicalPosition::new(pos.x, pos.y));
+                    let _ = existing.set_size(PhysicalSize::new(size.width, size.height));
+                    let _ = existing.set_fullscreen(true);
+                } else {
+                    let _ = existing.set_decorations(true);
+                    let _ = existing.set_position(PhysicalPosition::new(pos.x + 60, pos.y + 40));
+                }
+            }
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            // Keep barcode-scanner focus on the cashier main window!
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.set_focus();
+            }
+            return Ok(());
+        }
+
+        let mut builder = WebviewWindowBuilder::new(
+            &app,
+            CUSTOMER_DISPLAY_LABEL,
+            WebviewUrl::App("customer-display".into()),
+        )
+        .title("Zeneva Customer Display")
+        .resizable(true)
+        .focused(false)
+        .decorations(!want_fullscreen)
+        .visible(false);
+
+        if let Some(m) = target_monitor.as_ref() {
+            let scale = m.scale_factor().max(1.0);
+            let logical_w = (m.size().width as f64) / scale;
+            let logical_h = (m.size().height as f64) / scale;
+            if want_fullscreen {
+                builder = builder.inner_size(logical_w, logical_h);
+            } else {
+                builder = builder.inner_size(logical_w.min(1120.0).max(760.0), logical_h.min(720.0).max(520.0));
+            }
+        } else {
+            builder = builder.inner_size(1100.0, 680.0);
+        }
+
+        let win = builder
+            .build()
+            .map_err(|e| format!("Failed to create Customer Display window: {e}"))?;
+
+        if let Some(m) = target_monitor.as_ref() {
+            let pos = m.position();
+            let size = m.size();
+            if want_fullscreen {
+                let _ = win.set_position(PhysicalPosition::new(pos.x, pos.y));
+                let _ = win.set_size(PhysicalSize::new(size.width, size.height));
+                let _ = win.set_fullscreen(true);
+            } else {
+                let _ = win.set_position(PhysicalPosition::new(pos.x + 60, pos.y + 40));
+            }
+        }
+
+        let _ = win.show();
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.set_focus();
+        }
+        Ok(())
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, monitor_index, fullscreen);
+        Err("Dual-screen native window is only available on Desktop.".to_string())
+    }
+}
+
+#[tauri::command]
+fn close_customer_display_window(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if let Some(win) = app.get_webview_window(CUSTOMER_DISPLAY_LABEL) {
+            let _ = win.close();
+        }
+        Ok(())
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn customer_display_status(app: tauri::AppHandle) -> CustomerDisplayStatus {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        let open = app.get_webview_window(CUSTOMER_DISPLAY_LABEL).is_some();
+        let monitor_count = app.available_monitors().map(|m| m.len()).unwrap_or(1);
+        CustomerDisplayStatus { open, monitor_count }
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        CustomerDisplayStatus {
+            open: false,
+            monitor_count: 1,
+        }
+    }
+}
+
+#[tauri::command]
+fn emit_customer_display_state(app: tauri::AppHandle, payload: String) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::{Emitter, Manager};
+        if app.get_webview_window(CUSTOMER_DISPLAY_LABEL).is_some() {
+            let _ = app.emit_to(CUSTOMER_DISPLAY_LABEL, "zeneva://cfd-state", payload);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, payload);
+        Ok(())
+    }
+}
+
+/// Sends a customer touch command (add product, adjust quantity, remove item) from
+/// the rear Customer-Facing Display back to the cashier's `"main"` POS window.
+#[tauri::command]
+fn emit_customer_display_command(app: tauri::AppHandle, payload: String) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::{Emitter, Manager};
+        if app.get_webview_window("main").is_some() {
+            let _ = app.emit_to("main", "zeneva://cfd-command", payload);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, payload);
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let context = tauri::generate_context!();
@@ -340,6 +605,12 @@ pub fn run() {
         standalone_install_status,
         launch_standalone_app,
         open_microsoft_store_updates,
+        list_display_monitors,
+        open_customer_display_window,
+        close_customer_display_window,
+        customer_display_status,
+        emit_customer_display_state,
+        emit_customer_display_command,
         win_grid::list_desktop_windows,
         win_grid::read_desktop_grid,
         win_grid::read_desktop_snapshot,
@@ -374,10 +645,12 @@ pub fn run() {
                 #[cfg(desktop)]
                 {
                     let window = webview.window();
-                    if is_auth_url {
-                        let _ = window.set_decorations(true);
-                    } else if url.contains("localhost") || url.contains("tauri") {
-                        let _ = window.set_decorations(false);
+                    if window.label() != CUSTOMER_DISPLAY_LABEL {
+                        if is_auth_url {
+                            let _ = window.set_decorations(true);
+                        } else if url.contains("localhost") || url.contains("tauri") {
+                            let _ = window.set_decorations(false);
+                        }
                     }
                 }
 
@@ -544,13 +817,17 @@ pub fn run() {
             use tauri::{Emitter, Manager};
             // Only keep Zeneva alive in the system tray when 48-Hour Shadow Watch is actively
             // running — otherwise clicking X closes Zeneva normally as existing users expect.
-            if window.label() == "main"
-                && stress_test_lab::production_install_actions_allowed(&window.app_handle().config().identifier)
-                && win_grid::is_shadow_daemon_active()
-            {
-                api.prevent_close();
-                let _ = window.hide();
-                let _ = window.app_handle().emit("zeneva://shadow-hidden-to-tray", ());
+            if window.label() == "main" {
+                if stress_test_lab::production_install_actions_allowed(&window.app_handle().config().identifier)
+                    && win_grid::is_shadow_daemon_active()
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.app_handle().emit("zeneva://shadow-hidden-to-tray", ());
+                } else if let Some(cfd) = window.app_handle().get_webview_window(CUSTOMER_DISPLAY_LABEL) {
+                    // Close rear Customer-Facing Display automatically when main POS quits
+                    let _ = cfd.close();
+                }
             }
         }
     })

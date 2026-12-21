@@ -8,7 +8,8 @@ import { featurePlan, isCoreFeatureBlocked, type PlanId } from '@/lib/plan';
  */
 export const BRANCH_LIMITS: Record<PlanId, number> = {
   starter: 1,
-  pro: 3,
+  pro: 1,
+  growth: 3,
   business: Infinity,
 };
 
@@ -29,19 +30,19 @@ type UserLike = {
   branchId?: string | null;
 } | null | undefined;
 
-/** Maximum branch count allowed for the business's current feature tier (3 during active Pro Free Trial). */
+/** Maximum branch count allowed for the business's current feature tier (1 on Pro, 3 on Growth, Unlimited on Business). */
 export function branchLimit(business: BusinessLike): number {
   return BRANCH_LIMITS[featurePlan(business)];
 }
 
 /**
- * True when the business has an active (non-read-only) Pro Free Trial,
- * paid Pro, or Business plan that unlocks multi-branch management.
+ * True when the business has an active (non-read-only) Growth or Business plan
+ * that unlocks multi-branch management (up to 3 branches on Growth, unlimited on Business).
  */
 export function hasMultiBranchAccess(business: BusinessLike): boolean {
   if (!business || isCoreFeatureBlocked(business)) return false;
   const plan = featurePlan(business);
-  return plan === 'pro' || plan === 'business';
+  return plan === 'growth' || plan === 'business';
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   isActiveRegisteredBusiness,
   isRegisteredUserAccount,
 } from '../../../src/lib/admin-metrics';
+import { PLAN_MONTHLY_PRICE } from '../../../src/lib/plan';
 import type { LabContext } from '../sqlite-harness';
 
 function walkFiles(dir: string, out: string[] = []): string[] {
@@ -290,8 +291,17 @@ export async function run(_context: LabContext) {
 
   const homePricingSrc = readFileSync(join(projectRoot, 'src/components/home/pricing-plans.tsx'), 'utf8');
   assert.ok(
-    homePricingSrc.includes('usePricingCurrency') && homePricingSrc.includes('$10') && homePricingSrc.includes('₦13,000'),
-    'Homepage PricingPlans must use usePricingCurrency() and show USD outside Nigeria instead of hardcoding NGN',
+    homePricingSrc.includes('usePricingCurrency') &&
+      homePricingSrc.includes('PLAN_MONTHLY_PRICE') &&
+      homePricingSrc.includes('PLAN_MONTHLY_PRICE.pro.USD') &&
+      homePricingSrc.includes('PLAN_MONTHLY_PRICE.pro.NGN') &&
+      homePricingSrc.includes('PLAN_MONTHLY_PRICE.growth.USD') &&
+      homePricingSrc.includes('PLAN_MONTHLY_PRICE.growth.NGN') &&
+      PLAN_MONTHLY_PRICE.pro.USD === 10 &&
+      PLAN_MONTHLY_PRICE.pro.NGN === 13_000 &&
+      PLAN_MONTHLY_PRICE.growth.USD === 20 &&
+      PLAN_MONTHLY_PRICE.growth.NGN === 22_000,
+    'Homepage PricingPlans must use usePricingCurrency() and PLAN_MONTHLY_PRICE to show USD outside Nigeria instead of hardcoding NGN',
   );
   assert.equal(/\bsetCurrency\b/.test(homePricingSrc), false, 'Homepage PricingPlans must NOT expose a manual NGN/USD toggle');
 

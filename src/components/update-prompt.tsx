@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { usePathname } from 'next/navigation';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowUpCircle, X } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
 const DISMISS_KEY = 'zeneva_update_dismissed_version';
 
 export function UpdatePrompt() {
+  const pathname = usePathname();
   const firestore = useFirestore();
   const [latestVersion, setLatestVersion] = React.useState<string | null>(null);
   const [notes, setNotes] = React.useState<string>('');
@@ -86,7 +88,7 @@ export function UpdatePrompt() {
     }
   };
 
-  if (!storeManaged || !isNativeApp() || !updateAvailable) return null;
+  if (pathname === '/customer-display' || !storeManaged || !isNativeApp() || !updateAvailable) return null;
   if (dismissed && !mandatory) return null;
 
   return (

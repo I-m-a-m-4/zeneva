@@ -91,7 +91,7 @@ import {
   POS_HELD_SALES_KEY
 } from '@/lib/constants';
 import { safeToDate, smartSearchMatch } from '@/lib/utils';
-import { isSubscriptionActive as resolveSubscriptionActive, isCoreFeatureBlocked } from '@/lib/plan';
+import { isSubscriptionActive as resolveSubscriptionActive, isCoreFeatureBlocked, productLimit } from '@/lib/plan';
 import { trackFeature } from '@/lib/product-telemetry';
 import { useBranch } from './branch-context';
 import { recordBelongsToBranch } from '@/lib/branches';
@@ -582,7 +582,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [isMounted, setIsMounted] = useState(false);
   const [isConfettiActive, setIsConfettiActive] = useState(false);
   const hasShownSyncToast = useRef(false);
-  const hasHydratedRef = useRef(false);
+  const hydratedBusinessIdRef = useRef<string | null>(null);
+  const [offlineProfileSettled, setOfflineProfileSettled] = useState(false);
   /**
    * True while a cache wipe is in flight.
    *
@@ -1073,22 +1074,36 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [currentUserProfile]);
 
   // Restores businessId & role offline. The main hydration effect below returns early
-  // on a null businessId *before* setting hasHydratedRef, so it re-runs on its
+  // on a null businessId *before* setting hydratedBusinessIdRef, so it re-runs on its
   // own once this lands.
   useEffect(() => {
-    if (!user?.uid || offlineProfile?.id === user.uid) return;
+    if (!user?.uid || offlineProfile?.id === user.uid) {
+      setOfflineProfileSettled(true);
+      return;
+    }
     let cancelled = false;
+    setOfflineProfileSettled(false);
     (async () => {
-      if (isNativeApp()) {
-        const fromSqlite = await getCachedProfile(user.uid);
-        if (!cancelled && fromSqlite) {
-          setOfflineProfile(fromSqlite);
-          return;
+      try {
+        if (isNativeApp()) {
+          const fromSqlite = await getCachedProfile(user.uid);
+          if (!cancelled && fromSqlite) {
+            setOfflineProfile(fromSqlite);
+            if (!isImpersonationBoot()) {
+              secureStorage.setItem(USER_PROFILE_KEY, fromSqlite);
+            }
+            return;
+          }
         }
-      }
-      const fromIdb = await idb.get<UserProfile>(USER_PROFILE_KEY).catch(() => null);
-      if (!cancelled && fromIdb && (fromIdb.id === user.uid || (fromIdb as any).uid === user.uid)) {
-        setOfflineProfile(fromIdb);
+        const fromIdb = await idb.get<UserProfile>(USER_PROFILE_KEY).catch(() => null);
+        if (!cancelled && fromIdb && (fromIdb.id === user.uid || (fromIdb as any).uid === user.uid)) {
+          setOfflineProfile(fromIdb);
+          if (!isImpersonationBoot()) {
+            secureStorage.setItem(USER_PROFILE_KEY, fromIdb);
+          }
+        }
+      } finally {
+        if (!cancelled) setOfflineProfileSettled(true);
       }
     })();
     return () => { cancelled = true; };
@@ -1214,7 +1229,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [syncedAuditLogs, sqliteOk]);
 
   useEffect(() => {
-    if (initialBusiness) secureStorage.setItem(BUSINESS_INSTANCE_KEY, initialBusiness);
+    if (initialBusiness) {
+      secureStorage.setItem(BUSINESS_INSTANCE_KEY, initialBusiness);
+      idb.set(BUSINESS_INSTANCE_KEY, initialBusiness).catch(() => {});
+    }
   }, [initialBusiness]);
 
   const canFetchSubData = !!businessId && !!initialBusiness && initialBusiness.status !== 'deleted' && !!user && isProfileReady;
@@ -4539,6 +4557,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [businessId, business, toast, processQueue, currentUserProfile, isRealOnline, activeBranchId, user]);
 
   const addProductWithImage = useCallback(async (productData: any, imageFile: File | null) => {
+    const limit = productLimit(business);
+    if (limit !== Infinity && (products?.length ?? 0) >= limit) {
+      toast({
+        variant: 'destructive',
+        title: 'Product Limit Reached',
+        description: `Your current plan allows up to ${limit.toLocaleString()} products. Please upgrade to add more.`,
+      });
+      return;
+    }
+
     let imageUrl = productData.imageUrl || '';
     
     if (imageFile && typeof navigator !== 'undefined' && navigator.onLine) {
@@ -4573,7 +4601,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       title: "Product Saved",
       description: `${productData.name} has been added and will sync when online.`,
     });
-  }, [addToQueue, toast]);
+  }, [addToQueue, business, products?.length, toast]);
 
   const resetPOS = useCallback(async () => {
     setCart([]); setSelectedCustomer(null); setDiscount(0); setTaxRate(0); setPaymentMethod('Cash'); setSplitPayments([]);
@@ -5262,8 +5290,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [initialStats]);
   
   useEffect(() => {
-    if (!isMounted || !businessId || hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (!isMounted || !businessId || hydratedBusinessIdRef.current === businessId) return;
+    const targetBusinessId = businessId;
+    if (hydratedBusinessIdRef.current && hydratedBusinessIdRef.current !== targetBusinessId) {
+      setIsCacheHydrated(false);
+    }
+    hydratedBusinessIdRef.current = targetBusinessId;
 
     /*
      * Before reading a single row: does the global-key cache belong to *this*
@@ -5279,7 +5311,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
      * leaking cross-tenant data. 
      */
     const cacheOwner = secureStorage.getItem<string>(CACHE_OWNER_KEY);
-    const cacheWasForeign = !cacheOwner || cacheOwner !== businessId;
+    const cacheWasForeign = !cacheOwner || cacheOwner !== targetBusinessId;
     if (cacheWasForeign) {
       purgeOwnedCaches();
       // The initialisers may already have seeded another business's rows into
@@ -5292,88 +5324,127 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setOfflineBusiness(null);
       setOfflineStats(null);
     }
-    secureStorage.setItem(CACHE_OWNER_KEY, businessId);
+    secureStorage.setItem(CACHE_OWNER_KEY, targetBusinessId);
 
     const isTauri = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
     if (isTauri) {
-      const hydrate = () => {
+      const isStillCurrent = () => hydratedBusinessIdRef.current === targetBusinessId;
+
       // 1. Load Queue
-      getOfflineQueue(businessId).then(queue => {
+      getOfflineQueue(targetBusinessId).then(queue => {
+        if (!isStillCurrent()) return;
         if (queue.length > 0) {
           setQueuedActions(prev => [...prev, ...queue.filter(a => !prev.find(p => p.id === a.id))]);
           if (isRealOnline) processQueue();
         }
       });
-      
-       // 2. Hydrate POS from SQLite for instant start.
-       //
-       // Each read also reclaims the localStorage blob it supersedes, but only
-       // once SQLite has actually returned rows for this business - so there is
-       // never a moment where the data lives in neither store. This frees the
-       // quota on installs upgrading from the build that wrote both.
+
+      // 2. Hydrate POS from SQLite IMMEDIATELY — every reader filters foreign
+      //    payloads in memory (`belongsToTenant`), so we never block cold-start
+      //    POS rendering behind `purgeForeignRows`'s 10 full-table write scans.
+      //
+      // Each read also reclaims the localStorage blob it supersedes, but only
+      // once SQLite has actually returned rows for this business - so there is
+      // never a moment where the data lives in neither store. This frees the
+      // quota on installs upgrading from the build that wrote both.
       const reclaim = (key: string, hasRows: boolean) => {
         if (isDesktopApp && hasRows) secureStorage.removeItem(key);
+      };
+
+      const readProductsWithRetry = async () => {
+        const first = await getCachedProductsResult(targetBusinessId);
+        if (first.ok) return first;
+        // One short retry absorbs transient startup locks (antivirus / previous window closing).
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return getCachedProductsResult(targetBusinessId);
       };
 
       // Phase 1 (POS-critical): Hydrate products, business, and staff first so POS
       // paints immediately without competing with thousands of historical receipts/audit logs.
       Promise.all([
-        getCachedProductsResult(businessId).then(({ ok, rows }) => {
-          if (rows.length > 0) setSyncedProducts(rows);
+        readProductsWithRetry().then(({ ok, rows }) => {
+          if (!isStillCurrent()) return;
+          if (rows.length > 0) {
+            setSyncedProducts(rows);
+            setProductSyncError(null);
+          }
           if (!ok) {
             setProductSyncError('cache');
             reportAnomaly(
               'product_cache_unreadable',
               'The local SQLite product mirror could not be read. On desktop it is the only product store, so the POS starts with an empty catalogue until a re-sync lands.',
-              { userId: user?.uid, businessId }
+              { userId: user?.uid, businessId: targetBusinessId }
             );
           }
           reclaim('pos_synced_products', rows.length > 0);
         }),
-        getCachedBusiness(businessId).then(b => { if (b) setOfflineBusiness(b); }),
-        getCachedUsers(businessId).then(u => {
+        getCachedBusiness(targetBusinessId).then(async (b) => {
+          if (!isStillCurrent()) return;
+          let resolvedBusiness = b;
+          if (!resolvedBusiness && !cacheWasForeign) {
+            const fromIdb = await idb.get<BusinessInstance>(BUSINESS_INSTANCE_KEY).catch(() => null);
+            if (fromIdb && fromIdb.id === targetBusinessId) {
+              resolvedBusiness = fromIdb;
+            }
+          }
+          if (resolvedBusiness && isStillCurrent()) {
+            setOfflineBusiness(resolvedBusiness);
+            if (!isImpersonationBoot()) {
+              secureStorage.setItem(BUSINESS_INSTANCE_KEY, resolvedBusiness);
+            }
+          }
+        }),
+        getCachedUsers(targetBusinessId).then(u => {
+          if (!isStillCurrent()) return;
           if (u.length > 0) setSyncedUsers(u);
           reclaim('pos_synced_users', u.length > 0);
         }),
       ])
         // Phase 2 (Ledgers & history): Hydrate customers, receipts, audit logs, and stats right after.
-        .then(() => Promise.all([
-        getCachedCustomersResult(businessId).then(({ ok, rows }) => {
-          if (rows.length > 0) setSyncedCustomers(rows);
-          /*
-           * Same reasoning as products just above: on desktop this table is the
-           * only place the customer book lives once `reclaim` has dropped the
-           * localStorage blob, so an unreadable store has to be distinguishable
-           * from an empty one. `reclaim` is deliberately skipped on failure —
-           * throwing away the blob because SQLite happened to be locked is how a
-           * shop loses its customers outright rather than for one session.
-           */
-          if (!ok) {
-            customerCacheUnreadableRef.current = true;
-            reportAnomaly(
-              'customer_cache_unreadable',
-              'The local SQLite customer mirror could not be read. Staff will not find existing customers at the till and may create duplicates until a re-sync lands.',
-              { userId: user?.uid, businessId }
-            );
-          } else {
-            reclaim('pos_synced_customers', rows.length > 0);
-          }
-        }),
-        getCachedReceipts(businessId, 0).then(r => {
-          if (r.length > 0) setSyncedReceipts(r);
-          reclaim('pos_synced_receipts', r.length > 0);
-        }),
-        getCachedAuditLogs(businessId).then(l => {
-          if (l.length > 0) {
-            setSyncedAuditLogs(
-              l.sort((a: AuditLog, b: AuditLog) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime())
-            );
-          }
-          reclaim('pos_synced_audit_logs', l.length > 0);
-        }),
-        getCachedStats(businessId).then(s => { if (s) setOfflineStats(s); }),
-      ]))
+        .then(() => {
+          if (!isStillCurrent()) return;
+          return Promise.all([
+            getCachedCustomersResult(targetBusinessId).then(({ ok, rows }) => {
+              if (!isStillCurrent()) return;
+              if (rows.length > 0) setSyncedCustomers(rows);
+              /*
+               * Same reasoning as products just above: on desktop this table is the
+               * only place the customer book lives once `reclaim` has dropped the
+               * localStorage blob, so an unreadable store has to be distinguishable
+               * from an empty one. `reclaim` is deliberately skipped on failure —
+               * throwing away the blob because SQLite happened to be locked is how a
+               * shop loses its customers outright rather than for one session.
+               */
+              if (!ok) {
+                customerCacheUnreadableRef.current = true;
+                reportAnomaly(
+                  'customer_cache_unreadable',
+                  'The local SQLite customer mirror could not be read. Staff will not find existing customers at the till and may create duplicates until a re-sync lands.',
+                  { userId: user?.uid, businessId: targetBusinessId }
+                );
+              } else {
+                reclaim('pos_synced_customers', rows.length > 0);
+              }
+            }),
+            getCachedReceipts(targetBusinessId, 0).then(r => {
+              if (!isStillCurrent()) return;
+              if (r.length > 0) setSyncedReceipts(r);
+              reclaim('pos_synced_receipts', r.length > 0);
+            }),
+            getCachedAuditLogs(targetBusinessId).then(l => {
+              if (!isStillCurrent()) return;
+              if (l.length > 0) {
+                setSyncedAuditLogs(
+                  l.sort((a: AuditLog, b: AuditLog) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime())
+                );
+              }
+              reclaim('pos_synced_audit_logs', l.length > 0);
+            }),
+            getCachedStats(targetBusinessId).then(s => { if (s && isStillCurrent()) setOfflineStats(s); }),
+          ]);
+        })
         .then(async () => {
+          if (!isStillCurrent()) return;
           /*
            * SQLite could not be opened at all, so none of the reads above
            * hydrated anything — fall back to the IndexedDB mirror.
@@ -5394,37 +5465,58 @@ export function POSProvider({ children }: { children: ReactNode }) {
            * SQLite store is still better evidence than a mirror of unknown age.
            */
           if (offlineDbUsable() === false && !cacheWasForeign) {
-            const [p, c, r] = await Promise.all([
+            const [p, c, r, b] = await Promise.all([
               idb.get<Product[]>('pos_synced_products').catch(() => null),
               idb.get<Customer[]>('pos_synced_customers').catch(() => null),
               idb.get<Receipt[]>('pos_synced_receipts').catch(() => null),
+              idb.get<BusinessInstance>(BUSINESS_INSTANCE_KEY).catch(() => null),
             ]);
+            if (!isStillCurrent()) return;
             if (p && p.length > 0) setSyncedProducts(prev => (prev.length > 0 ? prev : p));
             if (c && c.length > 0) setSyncedCustomers(prev => (prev.length > 0 ? prev : c));
             if (r && r.length > 0) setSyncedReceipts(prev => (prev.length > 0 ? prev : r));
+            if (b && b.id === targetBusinessId) setOfflineBusiness(prev => prev || b);
           }
         })
         .finally(() => {
+          if (!isStillCurrent()) return;
           // Now that the store has actually been tried, the write effects can
           // stop mirroring to IndexedDB — or keep doing so, permanently, if
           // SQLite turned out to be unavailable on this install.
           setSqliteOk(offlineDbUsable());
           setIsCacheHydrated(true);
-        });
-      };
 
-      /*
-       * Repair tenancy before reading a single row. Rows filed under this
-       * business's column that belong to another tenant are re-filed to their
-       * real owner, and rows that belong here but were misfiled under another
-       * column are adopted, so the hydration below cannot put another business's
-       * customers or receipts on screen. Failure is non-fatal: hydration still
-       * runs, and the continuity effect refuses to re-persist foreign rows either
-       * way.
-       */
-      purgeForeignRows(businessId)
-        .catch(() => 0)
-        .then(hydrate);
+          /*
+           * Background tenancy repair: runs AFTER hydration paints so 10 full-table
+           * JSON-scan UPDATEs never stall offline startup. Foreign rows are already
+           * blocked at read time by `belongsToTenant`; if this pass adopts any rows
+           * that were previously misfiled under another column, refresh state cleanly.
+           */
+          purgeForeignRows(targetBusinessId)
+            .then((affected) => {
+              if (!affected || !isStillCurrent()) return;
+              getCachedProductsResult(targetBusinessId).then(({ rows }) => {
+                if (rows.length > 0 && isStillCurrent()) setSyncedProducts(rows);
+              });
+              getCachedCustomersResult(targetBusinessId).then(({ rows }) => {
+                if (rows.length > 0 && isStillCurrent()) setSyncedCustomers(rows);
+              });
+              getCachedReceipts(targetBusinessId, 0).then((r) => {
+                if (r.length > 0 && isStillCurrent()) setSyncedReceipts(r);
+              });
+              getCachedUsers(targetBusinessId).then((u) => {
+                if (u.length > 0 && isStillCurrent()) setSyncedUsers(u);
+              });
+              getCachedAuditLogs(targetBusinessId).then((l) => {
+                if (l.length > 0 && isStillCurrent()) {
+                  setSyncedAuditLogs(
+                    l.sort((a: AuditLog, b: AuditLog) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime())
+                  );
+                }
+              });
+            })
+            .catch(() => 0);
+        });
     } else {
       // 2. Hydrate POS from IndexedDB for instant startup on Web/PWA (Evades 5MB LocalStorage Cap)
       //
@@ -5439,6 +5531,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
           idb.get<Product[]>('pos_synced_products').then(p => { if (p && p.length > 0) setSyncedProducts(p); }),
           idb.get<Customer[]>('pos_synced_customers').then(c => { if (c && c.length > 0) setSyncedCustomers(c); }),
           idb.get<Receipt[]>('pos_synced_receipts').then(r => { if (r && r.length > 0) setSyncedReceipts(r); }),
+          idb.get<BusinessInstance>(BUSINESS_INSTANCE_KEY).then(b => {
+            if (b && b.id === targetBusinessId) setOfflineBusiness(prev => prev || b);
+          }),
         ]).finally(() => setIsCacheHydrated(true));
       }
     }
@@ -5459,7 +5554,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         // A different user has logged in — wipe ALL cached data from the previous business
         // to prevent data bleeding between accounts
         nuclearReset();
-        hasHydratedRef.current = false; // Allow the new user's data to be hydrated
+        hydratedBusinessIdRef.current = null; // Allow the new user's data to be hydrated
         setIsCacheHydrated(false);
         lastReceiptBackfillKeyRef.current = -1;
       }
@@ -6556,8 +6651,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
     onlineOrders: isMounted ? onlineOrders : null,
     currentUserProfile: isMounted ? profile : null,
     isLoading: (isUserLoading && !offlineProfile) ||
-               (!!user && !businessId) ||
-               (isLoadingBusiness && !business) || 
+               (!!user && !businessId && (isRealOnline || !offlineProfileSettled)) ||
+               (isLoadingBusiness && !business && (isRealOnline || !isCacheHydrated)) || 
                ((() => {
                  const isTauri = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
                  /*
@@ -6607,7 +6702,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats: isMounted ? stats : null, 
     isSubscriptionActive: isMounted ? resolveSubscriptionActive(business) : true,
     isReadOnly: isMounted ? isCoreFeatureBlocked(business) : false
-  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, isUserLoading, user, firestore, isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, voidReceipt, refundReceipt, recordReceiptPayment, users, auditLogs, isRealOnline, isDesktopApp, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, offlineProfileSettled, isCacheHydrated, isUserLoading, user, firestore, isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, voidReceipt, refundReceipt, recordReceiptPayment, users, auditLogs, isRealOnline, isDesktopApp, fetchFullCustomers]);
 
   const value: POSContextType = useMemo(() => ({
     ...catalogValue,

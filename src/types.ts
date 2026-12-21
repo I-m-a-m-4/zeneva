@@ -639,7 +639,7 @@ export interface BusinessInstance {
     ownerId: string;
     createdAt: any; // Firestore Timestamp
     trialExpiresAt?: any; // Firestore Timestamp
-    plan?: 'starter' | 'pro' | 'business';
+    plan?: 'starter' | 'pro' | 'growth' | 'business';
     accessLevel?: 'lifetime';
     status?: 'active' | 'deleted';
     deletedAt?: any;
@@ -788,6 +788,12 @@ export interface BusinessInstance {
         requireAdminApprovalForVoids?: boolean;
         allowBackorders?: boolean;
         /**
+         * Dual-Screen Customer-Facing Display (CFD) configuration
+         * (Settings -> Personalization). Powers rear/secondary displays on
+         * dual-screen POS terminals (Windows Tauri desktop & web browsers).
+         */
+        customerDisplay?: CustomerDisplaySettings;
+        /**
          * Selected invoice visual layout configured in Settings -> Financials & Billing.
          * Unset / `'classic'` preserves the original default Zeneva invoice design.
          */
@@ -801,6 +807,45 @@ export interface BusinessInstance {
 }
 
 export type InvoiceTemplateId = 'classic' | 'modern' | 'minimal' | 'executive' | 'bold';
+
+export type CustomerDisplayTheme = 'auto' | 'light' | 'brand' | 'dark';
+export type CustomerDisplayLayout = 'split' | 'classic' | 'compact';
+
+export interface CustomerDisplaySettings {
+    enabled: boolean;
+    theme: CustomerDisplayTheme;
+    layout: CustomerDisplayLayout;
+    welcomeHeadline: string;
+    welcomeSubtext: string;
+    thankYouHeadline: string;
+    thankYouSubtext: string;
+    thankYouDurationSec: number;
+    promoMessages: string[];
+    promoIntervalSec: number;
+    promoImageUrls?: string[];
+    showItemImages: boolean;
+    showFeaturedProducts: boolean;
+    /**
+     * When true (default), shoppers on a touch-capable customer screen can tap products
+     * and adjust line quantities — syncing automatically into the cashier's live POS cart.
+     * Switch off for non-touch / view-only rear monitors.
+     */
+    allowCustomerTouch: boolean;
+    showUnitPrice: boolean;
+    showSavingsBadge: boolean;
+    showCustomerName: boolean;
+    showCashChange: boolean;
+    showBankTransferDetails: boolean;
+    showStorefrontQr: boolean;
+    showDigitalReceiptQr: boolean;
+    showClock: boolean;
+    soundChime: boolean;
+    autoOpenOnPos: boolean;
+    /** -1 means Auto (pick secondary monitor when connected, else windowed preview). */
+    targetMonitorIndex: number;
+    fullscreen: boolean;
+    footerNote?: string;
+}
 
 export interface Invitation {
     id: string;

@@ -26,6 +26,7 @@ import {
   effectivePlan,
   featurePlan,
   hasBusinessFeatures,
+  hasGrowthFeatures,
   hasProFeatures,
   isCoreFeatureBlocked,
   isFoundingMerchant,
@@ -223,21 +224,27 @@ export async function run() {
   assert.ok(addProductSrc.includes('replaceUom([])'), 'Add Product must clear UoM field array via replaceUom([])');
   assert.ok(addProductSrc.includes('ProductVisualStockTakeDialog'), 'Add Product must expose Visual Stock Take parity with Edit Product');
 
-  // ── 6. 30-Day Pro Free Trial Entitlement & Billing Isolation Guards ───────
+  // ── 6. Pro Free Trial Entitlement & 3-Tier Growth/Business Billing Isolation Guards ───────
   const oneDayMs = 24 * 60 * 60 * 1000;
   const trialActiveBiz = { plan: 'starter', createdAt: new Date(Date.now() - 4 * oneDayMs) };
   const trialExpiredBiz = { plan: 'starter', createdAt: new Date(Date.now() - 35 * oneDayMs) };
   const lapsedPaidPro = { plan: 'pro', trialExpiresAt: new Date(Date.now() - 2 * oneDayMs) };
+  const activeGrowthBiz = { plan: 'growth', trialExpiresAt: new Date(Date.now() + 20 * oneDayMs) };
 
-  assert.equal(isTrialActive(trialActiveBiz), true, 'Day-4 starter must be an active 30-day Pro trial');
+  assert.equal(isTrialActive(trialActiveBiz), true, 'Day-4 starter must be an active Pro trial');
   assert.equal(effectivePlan(trialActiveBiz), 'starter', 'Active trial billing tier must stay starter so MRR stays 0');
   assert.equal(PLAN_MONTHLY_PRICE[effectivePlan(trialActiveBiz)].NGN, 0, 'Active trial must never inflate MRR');
   assert.equal(featurePlan(trialActiveBiz), 'pro', 'Active trial featurePlan must resolve to pro');
   assert.equal(hasProFeatures(trialActiveBiz), true, 'Active trial must unlock Pro features');
+  assert.equal(hasGrowthFeatures(trialActiveBiz), false, 'Active trial must keep Growth-only features gated');
   assert.equal(hasBusinessFeatures(trialActiveBiz), false, 'Active trial must keep Business-only features gated');
-  assert.equal(staffLimit(trialActiveBiz), 5, 'Active trial must allow inviting up to 5 staff');
+  assert.equal(staffLimit(trialActiveBiz), 3, 'Active trial must allow inviting up to 3 staff (Pro parity)');
   assert.equal(aiMonthlyLimit(trialActiveBiz), 3, 'Active trial must retain Starter AI credit cap');
   assert.equal(isCoreFeatureBlocked(trialActiveBiz), false);
+
+  assert.equal(hasGrowthFeatures(activeGrowthBiz), true, 'Active Growth must unlock Growth features');
+  assert.equal(hasBusinessFeatures(activeGrowthBiz), false, 'Active Growth must keep Business-only features gated');
+  assert.equal(staffLimit(activeGrowthBiz), 10, 'Active Growth must allow up to 10 staff');
 
   assert.equal(isTrialActive(trialExpiredBiz), false, 'Day-35 trial must no longer be active');
   assert.equal(featurePlan(trialExpiredBiz), 'starter', 'Expired trial must drop back to starter');
@@ -263,9 +270,11 @@ export async function run() {
   const platformRevenueSrc = readSrc('src/lib/platform-revenue.ts');
   assert.ok(platformRevenueSrc.includes('monthlyPriceNgn(effectivePlan('), 'Platform revenue MRR must continue using effectivePlan (never featurePlan)');
 
-  // ── 7. Pro ₦13,000 & Business ₦33,000 Pricing + Founding Lock Guards ───────
+  // ── 7. Pro ₦13,000, Growth ₦22,000 & Business ₦33,000 Pricing + Founding Lock Guards ───────
   assert.equal(PLAN_MONTHLY_PRICE.pro.NGN, 13_000, 'Standard Pro NGN price must be ₦13,000');
   assert.equal(PLAN_MONTHLY_PRICE.pro.USD, 10, 'Standard Pro USD price must remain $10');
+  assert.equal(PLAN_MONTHLY_PRICE.growth.NGN, 22_000, 'Standard Growth NGN price must be ₦22,000');
+  assert.equal(PLAN_MONTHLY_PRICE.growth.USD, 20, 'Standard Growth USD price must remain $20');
   assert.equal(PLAN_MONTHLY_PRICE.business.NGN, 33_000, 'Standard Business NGN price must be ₦33,000');
   assert.equal(PLAN_MONTHLY_PRICE.business.USD, 30, 'Standard Business USD price must remain $30');
   assert.equal(LEGACY_BUSINESS_MONTHLY_NGN, 30_000, 'Legacy Business NGN rollout fallback must remain ₦30,000');

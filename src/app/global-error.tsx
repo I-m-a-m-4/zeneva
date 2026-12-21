@@ -26,7 +26,7 @@ export default function GlobalError({
 
   // Replaces the whole document, so no app providers or shared UI are available.
   return (
-    <html lang="en">
+    <html lang="en" translate="no">
       <head>
         <title>Something went wrong - Zeneva</title>
         <link rel="preconnect" href="https://fonts.googleapis.com" />

@@ -92,7 +92,7 @@ const compareStructuredData = {
         '@type': 'Offer',
         price: '0',
         priceCurrency: 'NGN',
-        description: 'Automatic 14-day free Pro trial on signup with full offline POS, up to 5 staff, and up to 3 branches.',
+        description: 'Automatic 14-day free Pro trial on signup with full offline POS, up to 3 staff, and 1 branch.',
       },
     },
     {
@@ -144,7 +144,7 @@ const compareStructuredData = {
           name: 'Does Zeneva offer a free trial?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes. Every new store automatically starts with a 14-day free Pro trial including full offline POS, unlimited products, up to 5 staff accounts, up to 3 branches, Smart Bulk Import, and an online storefront. No credit card required.',
+            text: 'Yes. Every new store automatically starts with a 14-day free Pro trial including full offline POS, up to 1,500 products, up to 3 staff accounts, 1 branch, Smart Bulk Import, and an online storefront. No credit card required.',
           },
         },
       ],

@@ -937,7 +937,8 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
       // ── STAGE 05: EXPANSION (Usage-Triggered Upsells & Peak-Delight Referrals) ──
       const isUpsellCandidate =
         (!paid && (productsCount >= 60 || staffCount >= 2 || rStats.last14dCount >= 35 || rStats.last14dRev >= 500_000)) ||
-        (plan === 'pro' && (staffCount >= 4 || rStats.last14dRev >= 5_000_000));
+        (plan === 'pro' && (staffCount >= 3 || rStats.last14dRev >= 2_500_000)) ||
+        (plan === 'growth' && (staffCount >= 8 || rStats.last14dRev >= 8_000_000));
 
       const isReferralChampion = rStats.last14dCount >= 25 || rStats.last14dRev >= 500_000;
 
@@ -951,9 +952,11 @@ export async function getFullLifecycleSnapshot(forceRefresh = false): Promise<Li
         const reasons: string[] = [];
         if (isUpsellCandidate) {
           reasons.push(
-            plan === 'pro'
-              ? `High scale (${staffCount} staff, ${currencySymbol}${Math.round(rStats.last14dRev).toLocaleString()} / 14d) → Pitch Business Multi-Branch`
-              : `Outgrowing Starter (${productsCount} SKUs, ${rStats.last14dCount} sales / 14d, ${staffCount} staff) → Pitch Pro`,
+            plan === 'growth'
+              ? `Enterprise scale (${staffCount} staff, ${currencySymbol}${Math.round(rStats.last14dRev).toLocaleString()} / 14d) → Pitch Business Unlimited`
+              : plan === 'pro'
+                ? `Growing fast (${staffCount} staff, ${currencySymbol}${Math.round(rStats.last14dRev).toLocaleString()} / 14d) → Pitch Growth Multi-Branch`
+                : `Outgrowing Trial (${productsCount} SKUs, ${rStats.last14dCount} sales / 14d, ${staffCount} staff) → Pitch Pro or Growth`,
           );
         }
         if (isReferralChampion) {

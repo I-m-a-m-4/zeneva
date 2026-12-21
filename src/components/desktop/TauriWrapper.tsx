@@ -29,11 +29,13 @@ import { cn } from '@/lib/utils';
  * PWA, where there is no spacer to begin with.
  */
 const DARK_TOP_INSET_ROUTES = new Set(['/welcome']);
+const CHROMELESS_DESKTOP_ROUTES = new Set(['/customer-display']);
 
 export function TauriLayoutWrapper({ children }: { children: React.ReactNode }) {
   const [isTauri, setIsTauri] = useState(false);
   const pathname = usePathname();
   const darkTopInset = DARK_TOP_INSET_ROUTES.has(pathname ?? '');
+  const isChromelessRoute = CHROMELESS_DESKTOP_ROUTES.has(pathname ?? '');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -75,10 +77,10 @@ export function TauriLayoutWrapper({ children }: { children: React.ReactNode }) 
         darkTopInset ? "bg-black text-white" : "bg-background text-foreground",
         isTauri ? "h-screen overflow-hidden" : "min-h-screen"
       )}
-      style={{ '--tauri-title-height': isTauri ? '2.25rem' : '0px' } as React.CSSProperties}
+      style={{ '--tauri-title-height': isTauri && !isChromelessRoute ? '2.25rem' : '0px' } as React.CSSProperties}
     >
-      {/* Spacer for Tauri TitleBar (h-9 = 2.25rem) */}
-      {isTauri && <div className="h-9 w-full shrink-0 no-print" />}
+      {/* Spacer for Tauri TitleBar (h-9 = 2.25rem) — hidden on edge-to-edge Customer Display */}
+      {isTauri && !isChromelessRoute && <div className="h-9 w-full shrink-0 no-print" />}
       <div className={cn(
         "flex-1 flex flex-col relative h-full print:h-auto print:overflow-visible print:static",
         isTauri && "min-h-0"

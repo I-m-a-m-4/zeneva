@@ -1870,7 +1870,7 @@ export default function ReportsDashboard() {
                                 />
                             )}
                             <FeatureGate
-                                requiredPlan="pro"
+                                requiredPlan="growth"
                                 currentPlan={featurePlan(business)}
                                 hasLifetimeAccess={hasLifetimeAccess}
                                 bypass={isTodayOnlyRange}
@@ -1967,7 +1967,7 @@ export default function ReportsDashboard() {
                         </TabsContent>
                         <TabsContent value="profit-loss" className="mt-0">
                             <FeatureGate
-                                requiredPlan="business"
+                                requiredPlan="growth"
                                 currentPlan={featurePlan(business)}
                                 hasLifetimeAccess={hasLifetimeAccess}
                                 bypass={isTodayOnlyRange}

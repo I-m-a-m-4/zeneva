@@ -5,14 +5,14 @@ import PricingContent from './pricing-content';
 export const metadata: Metadata = {
   title: 'Pricing Plans | Zeneva POS & Inventory Management',
   description:
-    'Transparent POS and inventory management pricing for Nigerian and global retailers. Start with a free 14-day Pro trial (no card required), then scale with Pro (₦13,000/$10/mo) or Business (₦33,000/$30/mo) — billed monthly or yearly.',
+    'Transparent POS and inventory management pricing for Nigerian and global retailers. Start with a free 14-day Pro trial (no card required), then scale with Pro (₦13,000/$10/mo), Growth (₦22,000/$20/mo), or Business (₦33,000/$30/mo).',
   alternates: {
     canonical: '/pricing',
   },
   openGraph: {
     title: 'Zeneva Pricing - Scale Your Retail Business',
     description:
-      'Start with a free 14-day Pro trial (no card required), then upgrade to Pro (₦13,000/$10/mo) or Business (₦33,000/$30/mo) for multi-branch retail, RBAC, and Zen AI.',
+      'Start with a free 14-day Pro trial (no card required), then choose Pro (₦13,000/$10/mo), Growth (₦22,000/$20/mo), or Business (₦33,000/$30/mo) for multi-branch retail, RBAC, and Zen AI.',
     url: 'https://zeneva.space/pricing',
     siteName: 'Zeneva',
     images: [
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Zeneva Pricing - Scale Your Retail Business',
     description:
-      '14-Day Free Pro Trial (₦0/$0), Pro (₦13,000/$10/mo), and Business (₦33,000/$30/mo) POS & inventory plans for retail stores.',
+      'Free 14-day Pro trial, then Pro (₦13,000/$10/mo), Growth (₦22,000/$20/mo), and Business (₦33,000/$30/mo) POS & inventory plans.',
     images: ['https://zeneva.space/zeneva-og-image.png?v=5'],
   },
 };
@@ -65,7 +65,7 @@ const pricingJsonLd = {
           availability: 'https://schema.org/InStock',
           url: 'https://zeneva.space/pricing',
           description:
-            'Automatic 14-day Pro trial on signup: unlimited products, up to 5 staff accounts, up to 3 branches, offline-first POS, Smart Bulk Import, Pro reports, and online storefront.',
+            'Automatic 14-day Pro trial on signup: up to 1,500 products, up to 3 staff accounts, 1 branch, offline-first POS, Smart Bulk Import, web image search, and online storefront.',
         },
         {
           '@type': 'Offer',
@@ -75,7 +75,7 @@ const pricingJsonLd = {
           availability: 'https://schema.org/InStock',
           url: 'https://zeneva.space/pricing',
           description:
-            'Automatic 14-day Pro trial on signup: unlimited products, up to 5 staff accounts, up to 3 branches, offline-first POS, Smart Bulk Import, Pro reports, and online storefront.',
+            'Automatic 14-day Pro trial on signup: up to 1,500 products, up to 3 staff accounts, 1 branch, offline-first POS, Smart Bulk Import, web image search, and online storefront.',
         },
         {
           '@type': 'Offer',
@@ -92,7 +92,7 @@ const pricingJsonLd = {
             unitCode: 'MON',
           },
           description:
-            'Unlimited products, 5 staff accounts, barcode POS, debt management, 150 Zen AI credits/month, audit log, and granular RBAC permissions.',
+            'Up to 1,500 products & unlimited sales, up to 3 staff accounts, 1 branch, offline POS, barcode scanning, WhatsApp/PDF receipts, Smart Bulk Import, Online Storefront, and 150 Zen AI credits/month.',
         },
         {
           '@type': 'Offer',
@@ -125,7 +125,7 @@ const pricingJsonLd = {
             unitCode: 'MON',
           },
           description:
-            'Unlimited products, 5 staff accounts, barcode POS, debt management, 150 Zen AI credits/month, audit log, and granular RBAC permissions.',
+            'Up to 1,500 products & unlimited sales, up to 3 staff accounts, 1 branch, offline POS, barcode scanning, WhatsApp/PDF receipts, Smart Bulk Import, Online Storefront, and 150 Zen AI credits/month.',
         },
         {
           '@type': 'Offer',
@@ -142,6 +142,72 @@ const pricingJsonLd = {
             unitCode: 'ANN',
           },
           description: 'Annual billing for Zeneva Pro in USD (save $20 per year).',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Growth Plan — Monthly (Nigeria)',
+          price: '22000',
+          priceCurrency: 'NGN',
+          availability: 'https://schema.org/InStock',
+          url: 'https://zeneva.space/pricing',
+          priceSpecification: {
+            '@type': 'UnitPriceSpecification',
+            price: '22000',
+            priceCurrency: 'NGN',
+            billingDuration: 1,
+            unitCode: 'MON',
+          },
+          description:
+            'Up to 5,000 products & unlimited sales, up to 10 staff accounts (RBAC), up to 3 branches with stock sync, dual-screen customer display (two-way touch & live cart), customer debt ledger & partial payments, FEFO batch expiry, loss prevention forensics, Pro reports, automated email receipts, webhooks, and 300 Zen AI credits/month.',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Growth Plan — Yearly (Nigeria)',
+          price: '224400',
+          priceCurrency: 'NGN',
+          availability: 'https://schema.org/InStock',
+          url: 'https://zeneva.space/pricing',
+          priceSpecification: {
+            '@type': 'UnitPriceSpecification',
+            price: '224400',
+            priceCurrency: 'NGN',
+            billingDuration: 1,
+            unitCode: 'ANN',
+          },
+          description: 'Annual billing for Zeneva Growth in Nigeria (15% off — save ₦39,600 per year).',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Growth Plan — Monthly (International)',
+          price: '20',
+          priceCurrency: 'USD',
+          availability: 'https://schema.org/InStock',
+          url: 'https://zeneva.space/pricing',
+          priceSpecification: {
+            '@type': 'UnitPriceSpecification',
+            price: '20',
+            priceCurrency: 'USD',
+            billingDuration: 1,
+            unitCode: 'MON',
+          },
+          description:
+            'Up to 5,000 products & unlimited sales, up to 10 staff accounts (RBAC), up to 3 branches with stock sync, dual-screen customer display (two-way touch & live cart), customer debt ledger & partial payments, FEFO batch expiry, loss prevention forensics, Pro reports, automated email receipts, webhooks, and 300 Zen AI credits/month.',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Growth Plan — Yearly (International)',
+          price: '200',
+          priceCurrency: 'USD',
+          availability: 'https://schema.org/InStock',
+          url: 'https://zeneva.space/pricing',
+          priceSpecification: {
+            '@type': 'UnitPriceSpecification',
+            price: '200',
+            priceCurrency: 'USD',
+            billingDuration: 1,
+            unitCode: 'ANN',
+          },
+          description: 'Annual billing for Zeneva Growth in USD (save $40 per year).',
         },
         {
           '@type': 'Offer',
@@ -220,7 +286,7 @@ const pricingJsonLd = {
           name: 'Can I try Zeneva for free?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes! Every new store automatically starts on a 14-day free Pro trial with no credit card required — including unlimited products, up to 5 staff accounts, up to 3 branches, offline POS, Smart Bulk Import, Pro reports, and 3 Zen AI trial credits.',
+            text: 'Yes! Every new store automatically starts on a 14-day free Pro trial with no credit card required — including up to 1,500 products, up to 3 staff accounts, 1 branch, offline POS, Smart Bulk Import, web image search, and Online Storefront.',
           },
         },
         {
@@ -228,15 +294,15 @@ const pricingJsonLd = {
           name: 'What happens when my 14-day Pro trial ends?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Your store moves to Read-Only mode — you never lose your data. All your products, sales history, receipts, and customers stay safely preserved and viewable anytime. Simply upgrade to Pro or Business to resume recording sales and editing inventory.',
+            text: 'Your store moves to Read-Only mode — you never lose your data. All your products, sales history, receipts, and customers stay safely preserved and viewable anytime. Simply upgrade to Pro, Growth, or Business to resume recording sales and editing inventory.',
           },
         },
         {
           '@type': 'Question',
-          name: 'What happens if I stop paying for Pro or Business?',
+          name: 'What happens if I stop paying for Pro, Growth, or Business?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Your data stays 100% yours. Your products, sales history, and receipts remain safely viewable in Read-Only mode until you renew your Pro or Business subscription to resume live POS sales and inventory updates.',
+            text: 'Your data stays 100% yours. Your products, sales history, and receipts remain safely viewable in Read-Only mode until you renew your Pro, Growth, or Business subscription to resume live POS sales and inventory updates.',
           },
         },
         {
@@ -268,7 +334,7 @@ const pricingJsonLd = {
           name: 'Can I accept international payments?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro and Business plans.',
+            text: 'Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro, Growth, and Business plans.',
           },
         },
         {

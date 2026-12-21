@@ -67,7 +67,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import PageTitle from '@/components/shared/page-title';
 import { usePOS } from '@/context/pos-context';
-import { effectivePlan, hasProFeatures, isCoreFeatureBlocked, isTrialActive, staffLimit } from '@/lib/plan';
+import { effectivePlan, getTrialDurationDays, hasProFeatures, isCoreFeatureBlocked, isTrialActive, staffLimit } from '@/lib/plan';
 import { useBranch } from '@/context/branch-context';
 
 
@@ -469,7 +469,7 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                             {totalUsers} / {planLimit >= 1000000 ? '∞' : planLimit} Users
                                         </span>
                                         <span className="text-[10px] text-muted-foreground uppercase tracking-tight">
-                                            {onProTrial ? '30-Day Pro Trial' : `Plan: ${effectivePlan(businessInstance)}`}
+                                            {onProTrial ? `${getTrialDurationDays(businessInstance)}-Day Pro Trial` : `Plan: ${effectivePlan(businessInstance)}`}
                                         </span>
                                     </div>
                                 )}
@@ -503,8 +503,8 @@ function UserManagementDashboard({ businessId, currentUserId, inviterName }: { b
                                 <AlertTitle>Plan Limit Reached</AlertTitle>
                                 <AlertDescription>
                                     {onProTrial
-                                        ? `Your 30-day Pro trial includes up to ${planLimit} team members. Upgrade to Business to invite unlimited staff.`
-                                        : `You have reached the maximum number of users for your current plan. Please upgrade to invite more team members.`}
+                                        ? `Your ${getTrialDurationDays(businessInstance)}-day Pro trial includes up to ${planLimit} team members. Upgrade to Growth (up to 10 staff) or Business (unlimited staff) to invite more.`
+                                        : `You have reached the ${planLimit}-user limit for your current plan. Upgrade to Growth (up to 10 staff) or Business (unlimited staff) to invite more team members.`}
                                 </AlertDescription>
                             </Alert>
                         )}

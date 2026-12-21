@@ -55,7 +55,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form';
 import { usePOS } from '@/context/pos-context';
-import { effectivePlan, productLimit, isCoreFeatureBlocked } from '@/lib/plan';
+import { effectivePlan, getTrialDurationDays, isTrialActive, productLimit, isCoreFeatureBlocked } from '@/lib/plan';
 import { logAuditEvent } from '@/lib/audit';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
@@ -434,14 +434,16 @@ export default function AddProductPage() {
       return;
     }
 
-    const currentPlan = effectivePlan(business);
+    const currentPlan = isTrialActive(business)
+      ? `${getTrialDurationDays(business)}-day Pro trial`
+      : effectivePlan(business);
     const limit = productLimit(business);
 
     if (limit !== Infinity && products.length >= limit) {
       toast({
         variant: 'destructive',
         title: t('inventory.productLimitTitle'),
-        description: t('inventory.productLimitBody', { limit, plan: currentPlan }),
+        description: t('inventory.productLimitBody', { limit: limit.toLocaleString(), plan: currentPlan }),
       });
       isSubmitting.current = false;
       setIsSaving(false);

@@ -28,10 +28,12 @@ import { ChevronDown } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { formatDistanceToNow } from 'date-fns';
 import FeatureGate from '@/components/shared/feature-gate';
-import { featurePlan } from '@/lib/plan';
-import { BusinessInstance, InvoiceTemplateId, UserProfile } from '@/types';
+import { featurePlan, hasGrowthFeatures } from '@/lib/plan';
+import { BusinessInstance, CustomerDisplaySettings, InvoiceTemplateId, UserProfile } from '@/types';
+import { CustomerDisplayPanel } from '@/components/settings/customer-display-panel';
 import { InvoiceTemplatePicker } from '@/components/settings/invoice-template-picker';
 import { resolveInvoiceTemplate } from '@/lib/invoice-templates';
+import { closeCustomerDisplayWindow, normalizeCustomerDisplaySettings } from '@/lib/customer-display';
 import { ALL_CURRENCIES, CURRENCY_SYMBOLS } from '@/lib/constants';
 import { Combobox } from '@/components/ui/combobox';
 import { AppConfig } from '@/lib/config';
@@ -256,12 +258,24 @@ function SettingsPageContent() {
     const [allowManagerCostPriceView, setAllowManagerCostPriceView] = React.useState(false);
     const [requireAdminApprovalForVoids, setRequireAdminApprovalForVoids] = React.useState(false);
     const [allowBackorders, setAllowBackorders] = React.useState(true);
+    const [customerDisplay, setCustomerDisplay] = React.useState<CustomerDisplaySettings>(() =>
+        normalizeCustomerDisplaySettings(business?.settings?.customerDisplay, business?.name)
+    );
     const [invoiceTemplate, setInvoiceTemplate] = React.useState<InvoiceTemplateId>(() =>
         resolveInvoiceTemplate(business?.settings?.invoiceTemplate)
     );
     const [compactThermalInvoices, setCompactThermalInvoices] = React.useState<boolean>(() =>
         Boolean(business?.settings?.compactThermalInvoices)
     );
+    const [activeSettingsTab, setActiveSettingsTab] = React.useState<string>('general');
+
+    React.useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const tabParam = new URLSearchParams(window.location.search).get('tab');
+        if (tabParam && ['general', 'storefront', 'financials', 'system', 'developers', 'personalization', 'dual-screen'].includes(tabParam)) {
+            setActiveSettingsTab(tabParam);
+        }
+    }, []);
 
     // Batched debounced auto-save state (minimizes Firestore writes by merging
     // rapid toggles/edits into a single document write and skipping no-op diffs).
@@ -333,6 +347,9 @@ function SettingsPageContent() {
             if (!isFieldDirty('settings.allowManagerCostPriceView')) setAllowManagerCostPriceView(business.settings?.allowManagerCostPriceView || false);
             if (!isFieldDirty('settings.requireAdminApprovalForVoids')) setRequireAdminApprovalForVoids(business.settings?.requireAdminApprovalForVoids || false);
             if (!isFieldDirty('settings.allowBackorders')) setAllowBackorders(business.settings?.allowBackorders ?? true);
+            if (!isFieldDirty('settings.customerDisplay')) {
+                setCustomerDisplay(normalizeCustomerDisplaySettings(business.settings?.customerDisplay, business.name));
+            }
             if (!isFieldDirty('settings.invoiceTemplate')) {
                 setInvoiceTemplate(resolveInvoiceTemplate(business.settings?.invoiceTemplate));
             }
@@ -1241,7 +1258,7 @@ function SettingsPageContent() {
 
             <ReferralBanner />
 
-            <Tabs defaultValue="general" onValueChange={() => { void flushAutoSave(); }} className="space-y-6">
+            <Tabs value={activeSettingsTab} onValueChange={(nextTab) => { setActiveSettingsTab(nextTab); void flushAutoSave(); }} className="space-y-6">
                 <TabsList className="w-full flex justify-start overflow-x-auto overflow-y-hidden snap-x no-scrollbar h-auto bg-transparent p-0 gap-2 mb-4 border-b pb-4">
                     <TabsTrigger value="general" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">{t('settings.tabGeneral')}</TabsTrigger>
                     <TabsTrigger value="storefront" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">{t('settings.tabStorefront')}</TabsTrigger>
@@ -1249,6 +1266,12 @@ function SettingsPageContent() {
                     <TabsTrigger value="system" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">{t('settings.tabSystemSecurity')}</TabsTrigger>
                     <TabsTrigger value="developers" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">Developers</TabsTrigger>
                     <TabsTrigger value="personalization" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2">Personalization</TabsTrigger>
+                    <TabsTrigger value="dual-screen" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground border bg-muted/50 rounded-md px-4 py-2 inline-flex items-center gap-1.5">
+                        Dual Screen
+                        {customerDisplay.enabled && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        )}
+                    </TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="general" className="space-y-6 mt-0">
@@ -2441,6 +2464,27 @@ function SettingsPageContent() {
                                     queueAutoSave({ 'settings.allowBackorders': checked }, 800);
                                 },
                             },
+                            {
+                                id: 'customer-display-switch',
+                                category: hasGrowthFeatures(business) ? 'Display' : 'Growth',
+                                title: 'Dual-Screen Customer Display',
+                                description: 'Turn a second monitor or rear POS display into a live customer screen with cart items, totals, bank transfer card & receipt QR.',
+                                image: '/images/personalization/customer-display.jpg',
+                                checked: hasGrowthFeatures(business) && customerDisplay.enabled,
+                                onToggle: (checked: boolean) => {
+                                    if (!hasGrowthFeatures(business)) {
+                                        setActiveSettingsTab('dual-screen');
+                                        return;
+                                    }
+                                    const next = { ...customerDisplay, enabled: checked };
+                                    setCustomerDisplay(next);
+                                    queueAutoSave({ 'settings.customerDisplay': next }, 600);
+                                    if (!checked) {
+                                        void closeCustomerDisplayWindow();
+                                    }
+                                },
+                                configureTab: 'dual-screen',
+                            },
                         ];
 
                         const activeCount = personalizationCards.filter((c) => c.checked).length;
@@ -2525,14 +2569,24 @@ function SettingsPageContent() {
 
                                                 {/* Compact Card Footer Control */}
                                                 <CardFooter className="px-3 py-2 border-t bg-muted/20 flex items-center justify-between gap-2 mt-auto">
-                                                    <span
-                                                        className={cn(
-                                                            'text-[11px] font-medium',
-                                                            card.checked ? 'text-primary' : 'text-muted-foreground'
-                                                        )}
-                                                    >
-                                                        {card.checked ? 'Enabled' : 'Disabled'}
-                                                    </span>
+                                                    {'configureTab' in card && card.configureTab && card.checked ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setActiveSettingsTab(card.configureTab!)}
+                                                            className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                                                        >
+                                                            Configure →
+                                                        </button>
+                                                    ) : (
+                                                        <span
+                                                            className={cn(
+                                                                'text-[11px] font-medium',
+                                                                card.checked ? 'text-primary' : 'text-muted-foreground'
+                                                            )}
+                                                        >
+                                                            {card.checked ? 'Enabled' : 'Disabled'}
+                                                        </span>
+                                                    )}
                                                     <Switch
                                                         id={card.id}
                                                         checked={card.checked}
@@ -2547,6 +2601,41 @@ function SettingsPageContent() {
                             </Card>
                         );
                     })()}
+                </TabsContent>
+
+                <TabsContent value="dual-screen" className="space-y-6 mt-0">
+                    <FeatureGate
+                        requiredPlan="growth"
+                        currentPlan={featurePlan(business)}
+                        hasLifetimeAccess={hasLifetimeAccess}
+                        variant="rich"
+                        icon={Monitor}
+                        featureName="Dual-Screen Customer Display"
+                        featureDescription="Turn any second monitor or rear touchscreen POS terminal into a live customer-facing display synced automatically with your cashier lane."
+                        featurePoints={[
+                            {
+                                title: 'Live Barcode Cart & Running Totals',
+                                description: 'Every scanned item, discount, tax, and savings total streams instantaneously to the buyer screen.',
+                            },
+                            {
+                                title: 'Two-Way Touchscreen Ordering',
+                                description: 'Let customers browse featured items, adjust quantities, and tap Ready to Pay directly into your cashier cart.',
+                            },
+                            {
+                                title: 'Bank Transfer Details & Receipt QR',
+                                description: 'Display your store bank account during checkout and show a scannable digital receipt after every sale.',
+                            },
+                        ]}
+                    >
+                        <CustomerDisplayPanel
+                            settings={customerDisplay}
+                            business={business}
+                            onUpdate={(next) => {
+                                setCustomerDisplay(next);
+                                queueAutoSave({ 'settings.customerDisplay': next }, 700);
+                            }}
+                        />
+                    </FeatureGate>
                 </TabsContent>
             </Tabs>
         </div>

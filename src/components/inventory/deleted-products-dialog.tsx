@@ -31,6 +31,7 @@ import {
   ArchiveRestore,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import { productLimit } from '@/lib/plan';
 
 interface DeletedProductsDialogProps {
   open: boolean;
@@ -140,6 +141,16 @@ export function DeletedProductsDialog({ open, onOpenChange }: DeletedProductsDia
       toast({
         title: 'Cannot restore product',
         description: 'Missing product identification in audit log.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const limit = productLimit(business);
+    if (limit !== Infinity && (products?.length ?? 0) >= limit) {
+      toast({
+        title: 'Product Limit Reached',
+        description: `Your current plan allows up to ${limit.toLocaleString()} products. Upgrade to restore more products.`,
         variant: 'destructive',
       });
       return;

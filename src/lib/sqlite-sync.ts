@@ -41,11 +41,43 @@ export function offlineDbUsable(): boolean | null {
  */
 const SCHEMA_VERSION = 1;
 
+const REQUIRED_TABLES = [
+  'sync_metadata',
+  'business',
+  'products',
+  'customers',
+  'receipts',
+  'stats',
+  'sync_queue',
+  'profiles',
+  'users',
+  'audit_logs',
+  'shadow_sessions',
+  'shadow_observations',
+  'shadow_candidates',
+] as const;
+
+/**
+ * In-memory tenant guard for cached JSON rows.
+ *
+ * Rows carrying another business's `businessId` in their payload are skipped on
+ * read so cold-boot hydration never has to block behind `purgeForeignRows()`'s
+ * full-table write scans while still guaranteeing zero cross-tenant leakage.
+ * Legacy rows with no payload `businessId` are preserved (matching `purgeForeignRows`).
+ */
+function belongsToTenant(parsed: any, businessId: string): boolean {
+  if (!parsed || typeof parsed !== 'object') return false;
+  if (typeof parsed.businessId === 'string' && parsed.businessId && parsed.businessId !== businessId) {
+    return false;
+  }
+  return true;
+}
+
 async function ensureSchema(loadedDb: Database) {
   try {
     const queueColumns = await loadedDb.select<any[]>('PRAGMA table_info(sync_queue)');
     if (!queueColumns.some((c) => c.name === 'business_id')) {
-      await loadedDb.execute('ALTER TABLE sync_queue ADD COLUMN business_id TEXT');
+      await executeWithRetry(loadedDb, 'ALTER TABLE sync_queue ADD COLUMN business_id TEXT');
     }
   } catch (err) {
     console.error('SQLite Migration Error (sync_queue.business_id):', err);
@@ -54,7 +86,7 @@ async function ensureSchema(loadedDb: Database) {
   try {
     const sessCols = await loadedDb.select<any[]>('PRAGMA table_info(shadow_sessions)');
     if (sessCols.length > 0 && !sessCols.some((c) => c.name === 'target_title_filter')) {
-      await loadedDb.execute('ALTER TABLE shadow_sessions ADD COLUMN target_title_filter TEXT');
+      await executeWithRetry(loadedDb, 'ALTER TABLE shadow_sessions ADD COLUMN target_title_filter TEXT');
     }
   } catch (err) {
     console.error('SQLite Migration Error (shadow_sessions.target_title_filter):', err);
@@ -63,7 +95,7 @@ async function ensureSchema(loadedDb: Database) {
   try {
     const obsCols = await loadedDb.select<any[]>('PRAGMA table_info(shadow_observations)');
     if (obsCols.length > 0 && !obsCols.some((c) => c.name === 'raw_text')) {
-      await loadedDb.execute('ALTER TABLE shadow_observations ADD COLUMN raw_text TEXT');
+      await executeWithRetry(loadedDb, 'ALTER TABLE shadow_observations ADD COLUMN raw_text TEXT');
     }
   } catch (err) {
     console.error('SQLite Migration Error (shadow_observations.raw_text):', err);
@@ -94,72 +126,54 @@ async function ensureSchema(loadedDb: Database) {
   ];
   for (const sql of statements) {
     try {
-      await loadedDb.execute(sql);
+      await executeWithRetry(loadedDb, sql);
     } catch (err) {
       console.error('SQLite Index Creation Error:', err);
     }
   }
 
   try {
-    await loadedDb.execute(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    await executeWithRetry(loadedDb, `PRAGMA user_version = ${SCHEMA_VERSION}`);
   } catch (err) {
     console.error('SQLite user_version Error:', err);
-  }
-
-  /*
-   * WAL hygiene. The live database was carrying a WAL more than six times the
-   * size of the database itself because `journal_size_limit` was unset (-1) and
-   * nothing ever checkpointed explicitly, so every clear/sync left the WAL to grow
-   * without reclaiming the file. Truncating at startup is safe: it runs before
-   * hydration opens a read snapshot.
-   */
-  try {
-    await loadedDb.execute('PRAGMA journal_size_limit = 4194304');
-  } catch (err) {
-    console.error('SQLite journal_size_limit Error:', err);
-  }
-  try {
-    // 10,000ms gives aggressive antivirus filter drivers (Norton, Avast, Defender)
-    // and busy HDDs sufficient time to release locks on .db-wal files without failing sales.
-    await loadedDb.execute('PRAGMA busy_timeout = 10000');
-  } catch (err) {
-    console.error('SQLite busy_timeout Error:', err);
-  }
-  try {
-    await loadedDb.execute('PRAGMA optimize');
-  } catch (err) {
-    console.error('SQLite optimize Error:', err);
-  }
-  try {
-    await loadedDb.execute('PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch (err) {
-    // Busy here only means another connection is reading; the limit above still
-    // caps future growth.
-    console.error('SQLite WAL checkpoint Error:', err);
   }
 }
 
 let checkpointInterval: any = null;
+let initialCheckpointTimer: any = null;
+
+async function runIdleWalMaintenance() {
+  try {
+    if (db) {
+      await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      await db.execute('PRAGMA optimize');
+    }
+  } catch {
+    // Ignored: non-fatal if another connection is actively reading/writing
+  }
+}
 
 /**
- * Periodically checkpoints and truncates the WAL file in the background (every 5 minutes by default).
- * Flushes dirty memory into the main database file and prevents .db-wal bloat, minimizing the attack
- * surface for third-party antivirus file monitors while the cashier till is idle.
+ * Periodically checkpoints and truncates the WAL file in the background (every 5 minutes by default),
+ * plus a deferred idle pass 20s after boot so `getOfflineDb()` never blocks cold-start POS hydration
+ * behind a multi-second `PRAGMA wal_checkpoint(TRUNCATE)` flush.
  */
 export function startPeriodicWalCheckpointer(intervalMs = 5 * 60 * 1000) {
   if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
   if (checkpointInterval) return;
 
-  checkpointInterval = setInterval(async () => {
-    try {
-      if (db) {
-        await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
-        await db.execute('PRAGMA optimize');
-      }
-    } catch (err) {
-      // Ignored: non-fatal if another connection is actively reading/writing
-    }
-  }, intervalMs);
+  initialCheckpointTimer = setTimeout(() => {
+    initialCheckpointTimer = null;
+    runIdleWalMaintenance();
+  }, 20_000);
+  if (typeof initialCheckpointTimer?.unref === 'function') {
+    initialCheckpointTimer.unref();
+  }
+
+  checkpointInterval = setInterval(runIdleWalMaintenance, intervalMs);
+  if (typeof checkpointInterval?.unref === 'function') {
+    checkpointInterval.unref();
+  }
 }
 
 /**
@@ -170,6 +184,10 @@ export function startPeriodicWalCheckpointer(intervalMs = 5 * 60 * 1000) {
  * 4. Explicitly closes open database connection handles so Windows releases all file locks.
  */
 export async function prepareForRestart(): Promise<{ ok: boolean; backupName?: string }> {
+  if (initialCheckpointTimer) {
+    clearTimeout(initialCheckpointTimer);
+    initialCheckpointTimer = null;
+  }
   if (checkpointInterval) {
     clearInterval(checkpointInterval);
     checkpointInterval = null;
@@ -226,9 +244,42 @@ export async function getOfflineDb() {
   initPromise = (async () => {
     try {
       const loadedDb = await Database.load('sqlite:zeneva.db');
-      
-      // Initialize tables
-      await loadedDb.execute(`
+
+      // Configure lock tolerance & WAL cap BEFORE any DDL or reads so transient
+      // antivirus/shutdown locks never fail startup with SQLITE_BUSY.
+      try {
+        await loadedDb.execute('PRAGMA busy_timeout = 10000');
+      } catch (err) {
+        console.error('SQLite busy_timeout Error:', err);
+      }
+      try {
+        await loadedDb.execute('PRAGMA journal_size_limit = 4194304');
+      } catch (err) {
+        console.error('SQLite journal_size_limit Error:', err);
+      }
+
+      // Fast path for already-migrated databases: avoid 25+ write-locking DDL
+      // statements on every cold launch so offline POS reads begin in <5ms.
+      let needsSchemaInit = true;
+      try {
+        const versionRows = await loadedDb.select<any[]>('PRAGMA user_version');
+        const currentVersion = Number(versionRows?.[0]?.user_version ?? 0);
+        if (currentVersion >= SCHEMA_VERSION) {
+          const tableRows = await loadedDb.select<any[]>(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+          );
+          const existingTables = new Set(tableRows.map((row) => String(row?.name || '')));
+          needsSchemaInit = REQUIRED_TABLES.some((tableName) => !existingTables.has(tableName));
+        }
+      } catch {
+        // Damaged/corrupt database files fail here and fall through to CREATE TABLE,
+        // which cleanly records dbUsable = false in the catch below.
+        needsSchemaInit = true;
+      }
+
+      if (needsSchemaInit) {
+        // Initialize tables
+        await executeWithRetry(loadedDb, `
         CREATE TABLE IF NOT EXISTS sync_metadata (
           id TEXT PRIMARY KEY,
           business_id TEXT,
@@ -338,7 +389,8 @@ export async function getOfflineDb() {
         );
       `);
       
-      await ensureSchema(loadedDb);
+        await ensureSchema(loadedDb);
+      }
 
       db = loadedDb;
       dbUsable = true;
@@ -572,7 +624,8 @@ export async function getCachedProductsResult(
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // One corrupt row must not lose the rest of the catalogue.
       }
@@ -659,7 +712,8 @@ export async function getCachedCustomersResult(
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // One corrupt row must not lose the rest of the customer book.
       }
@@ -748,7 +802,8 @@ export async function getCachedUsers(businessId: string) {
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // One corrupt row must not lose the rest of the staff list.
       }
@@ -783,7 +838,8 @@ export async function getCachedAuditLogs(businessId: string) {
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // One corrupt row must not lose the rest of the audit trail.
       }
@@ -952,7 +1008,8 @@ export async function getCachedReceipts(businessId: string, limit: number = 0) {
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // skip
       }
@@ -986,7 +1043,8 @@ export async function getCachedReceiptsInRange(
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // skip corrupt row
       }
@@ -1020,7 +1078,8 @@ export async function getCachedCustomerReceipts(businessId: string, customerId: 
     const rows: any[] = [];
     for (const r of result) {
       try {
-        rows.push(JSON.parse(r.data));
+        const parsed = JSON.parse(r.data);
+        if (belongsToTenant(parsed, businessId)) rows.push(parsed);
       } catch {
         // skip the single corrupt row
       }

@@ -45,6 +45,12 @@ const DODO_PRODUCT_IDS: Record<string, Record<string, string>> = {
     '6': process.env.DODO_PRO_6M_PRODUCT_ID || 'pdt_0NkpBzjP613uXSgyPeP6C',
     '12': process.env.DODO_PRO_1Y_PRODUCT_ID || 'pdt_0NkpC3pkoA6FLfvUDr9Yq',
   },
+  'growth': {
+    '1': process.env.DODO_GROWTH_PRODUCT_ID || '',
+    '3': process.env.DODO_GROWTH_3M_PRODUCT_ID || '',
+    '6': process.env.DODO_GROWTH_6M_PRODUCT_ID || '',
+    '12': process.env.DODO_GROWTH_1Y_PRODUCT_ID || '',
+  },
   'business': {
     '1': process.env.DODO_BUSINESS_PRODUCT_ID || 'pdt_0Ne8FzxfnfO0Q55dQ2QuK',
     '3': process.env.DODO_BUSINESS_3M_PRODUCT_ID || 'pdt_0NkpBVh9ldI3byXk8hTQW',

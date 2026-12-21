@@ -9,11 +9,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import type { SystemBroadcast } from '@/types';
 import { safeSetLocalStorage } from '@/lib/storage-hygiene';
 
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 export function GlobalAnnouncement() {
     const firestore = useFirestore();
     const router = useRouter();
+    const pathname = usePathname();
     const [broadcast, setBroadcast] = useState<SystemBroadcast | null>(null);
     const [isVisible, setIsVisible] = useState(false);
 
@@ -71,7 +72,7 @@ export function GlobalAnnouncement() {
         }
     };
 
-    if (!broadcast || !isVisible) return null;
+    if (!broadcast || !isVisible || pathname === '/customer-display') return null;
 
     const bgColors = {
         info: 'bg-blue-600',

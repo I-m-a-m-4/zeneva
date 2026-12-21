@@ -3392,7 +3392,7 @@ function AdminDashboardContent({
     // User Management State
     const [searchQuery, setSearchQuery] = useState('');
     const [sortBy, setSortBy] = useState<'active' | 'joined' | 'name'>('active');
-    const [filterPlan, setFilterPlan] = useState<'all' | 'starter' | 'pro' | 'business' | 'lifetime'>('all');
+    const [filterPlan, setFilterPlan] = useState<'all' | 'starter' | 'pro' | 'growth' | 'business' | 'lifetime'>('all');
     const [filterPlatform, setFilterPlatform] = useState<string>('all');
 
     const userOptions = useMemo(() => (users || []).map(user => {
@@ -3652,13 +3652,13 @@ function AdminDashboardContent({
 
         // 2. Trial Conversion
         const expiredTrials = activeBusinesses.filter(b => b.trialExpiresAt && b.trialExpiresAt.toDate() < new Date() && (b.plan === 'starter' || !b.plan));
-        const paidUsers = activeBusinesses.filter(b => b.plan === 'pro' || b.plan === 'business');
+        const paidUsers = activeBusinesses.filter(b => b.plan === 'pro' || b.plan === 'growth' || b.plan === 'business');
         const conversionRate = (expiredTrials.length + paidUsers.length) > 0
             ? (paidUsers.length / (expiredTrials.length + paidUsers.length)) * 100
             : 0;
 
         const expiringSoonList = activeBusinesses.filter(b => {
-            if (!b.trialExpiresAt || b.plan === 'pro' || b.plan === 'business') return false;
+            if (!b.trialExpiresAt || b.plan === 'pro' || b.plan === 'growth' || b.plan === 'business') return false;
             const expiry = b.trialExpiresAt.toDate();
             const now = new Date();
             const diff = differenceInDays(expiry, now);
@@ -6177,6 +6177,7 @@ function AdminDashboardContent({
                                                     <SelectItem value="all">All Plans</SelectItem>
                                                     <SelectItem value="starter">Starter</SelectItem>
                                                     <SelectItem value="pro">Pro</SelectItem>
+                                                    <SelectItem value="growth">Growth</SelectItem>
                                                     <SelectItem value="business">Business</SelectItem>
                                                     <SelectItem value="lifetime">Lifetime</SelectItem>
                                                 </SelectContent>
@@ -6404,7 +6405,7 @@ function AdminDashboardContent({
                                 <CardHeader><CardTitle className="flex items-center gap-2"><Briefcase />Assign Plan</CardTitle><CardDescription>Manually set a subscription plan.</CardDescription></CardHeader>
                                 <CardContent className="space-y-4">
                                     <div className="space-y-2"><Label htmlFor="plan-email">User Email</Label><Combobox options={userOptions} value={planUserEmail} onChange={setPlanUserEmail} placeholder="Select a user..." /></div>
-                                    <div className="space-y-2"><Label>Plan</Label><Select value={selectedPlan} onValueChange={(v) => setSelectedPlan(v as any)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="starter">Starter</SelectItem><SelectItem value="pro">Pro</SelectItem><SelectItem value="business">Business</SelectItem></SelectContent></Select></div>
+                                    <div className="space-y-2"><Label>Plan</Label><Select value={selectedPlan} onValueChange={(v) => setSelectedPlan(v as any)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="starter">Starter</SelectItem><SelectItem value="pro">Pro</SelectItem><SelectItem value="growth">Growth</SelectItem><SelectItem value="business">Business</SelectItem></SelectContent></Select></div>
                                 </CardContent>
                                 <CardFooter><Button onClick={handleAssignPlan} disabled={isAssigningPlan} className="w-full">{isAssigningPlan && <Loader className="mr-2 h-4 w-4 animate-spin" />}Assign Plan</Button></CardFooter>
                             </Card>

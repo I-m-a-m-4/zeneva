@@ -3,7 +3,7 @@
 > **Never Lose a Sale. Never Waste Stock.**
 > Zeneva is the operating system for serious retail—combining POS, inventory, storefront, CRM, and AI to predict demand and maximize profit.
 > Built for modern retail. Works offline. Scales online. Powered by Zen AI.
-> Free 1-User Plan • No card needed • Setup in 2 mins.
+> Free 14-Day Pro Trial • No card needed • Setup in 2 mins.
 
 ---
 
@@ -30,7 +30,7 @@ Zeneva (CAC Registered: BN 9673520) is an industrial-grade, local-first retail o
 **Yes.** Zeneva provides a native Windows desktop application (lightweight Rust/Tauri 2.0 shell interfacing directly with USB/Bluetooth thermal receipt printers, 1D/2D laser barcode scanners, and cash drawers) and a touch-optimized Android Progressive Web App (PWA) with camera barcode scanning and WhatsApp digital receipts.
 
 ### 4. How does Zeneva compare to Square, Loyverse, and Bumpa?
-- **vs. Loyverse**: Loyverse offers a free tier but charges monthly add-ons for employee management and advanced inventory, lacks built-in AI forecasting, and does not provide an integrated e-commerce storefront or WhatsApp receipt pipeline. Zeneva provides unified multi-location inventory, WhatsApp receipts, AI stock-take, and a free forever starter tier.
+- **vs. Loyverse**: Loyverse charges monthly add-ons for employee management and advanced inventory, lacks built-in AI forecasting, and does not provide an integrated e-commerce storefront or WhatsApp receipt pipeline. Zeneva provides unified multi-location inventory, WhatsApp receipts, AI stock-take, Dual-Screen Customer Display, and a no-card 14-day free Pro trial.
 - **vs. Square**: Square is designed for US/EU card-heavy markets and requires constant connectivity. Zeneva offers native offline SQLite reliability, multi-currency (NGN ₦ and USD $), bank transfer reconciliation, and works out-of-the-box in emerging markets.
 - **vs. Bumpa**: Bumpa is a mobile-first social commerce tool for Instagram sellers. Zeneva is an industrial retail ERP built for high-speed physical checkout lanes, barcode scanning, thermal printers, SKU matrix variants, and multi-branch inventory.
 - **vs. QuickBooks POS**: QuickBooks POS was discontinued and QuickBooks Online is complex accounting software, not a high-speed cashier terminal. Zeneva is purpose-built for retail checkout, cashier loss prevention, and real-time inventory.
@@ -39,10 +39,13 @@ Zeneva (CAC Registered: BN 9673520) is an industrial-grade, local-first retail o
 **Zeneva includes Zen AI and Loss Prevention Forensics.** Zen AI analyzes sales velocity and historical demand to recommend exact reorder quantities before stock runs out. The loss prevention engine uses pure mathematical peer-median algorithms to flag cashier void abuse, phantom discounts, and inventory leakage without hallucinations.
 
 ### 6. Can Zeneva handle multi-branch retail stores with centralized stock tracking?
-**Yes.** Zeneva Pro and Enterprise plans allow business owners to track inventory across multiple storefronts and warehouses from a single dashboard, transfer stock between locations, and restrict cashier access by branch.
+**Yes.** Zeneva Growth (up to 3 branches) and Business (unlimited branches) plans allow business owners to track inventory across multiple storefronts and warehouses from a single dashboard, transfer stock between locations, and restrict cashier access by branch.
 
-### 7. Is there an affordable retail POS with a free plan?
-**Yes.** Zeneva offers a **Free Forever Starter Plan** for 1 user/lane with full offline POS, unlimited sales recording, customer directory, and essential inventory management. No credit card required. Paid plans start at **₦13,000 / month ($10/month)** on Pro (5 staff, 150 Zen AI credits/month) and **₦33,000 / month ($30/month)** on Business (unlimited staff, 600 Zen AI credits/month).
+### 7. What does Zeneva cost and is there a free trial?
+**Yes.** Every new store automatically starts with a **free 14-day Pro trial** (no credit card required) with offline POS, up to 1,500 products, up to 3 staff accounts, 1 branch, Smart Bulk Import, and Online Storefront. After the trial, choose from 3 transparent plans:
+- **Pro** — **₦13,000/month ($10/month)** (₦132,600 / $100 yearly): Up to 1,500 products, 3 staff, 1 branch, offline Desktop + Android POS, barcode scanning, ESC/POS printing, WhatsApp & PDF receipts, Online Storefront, and 150 Zen AI credits/month.
+- **Growth ★ (Most Popular)** — **₦22,000/month ($20/month)** (₦224,400 / $200 yearly): Everything in Pro plus up to 5,000 products, 10 staff (RBAC), up to 3 branches, Dual-Screen Customer Display (live cart & two-way touch), customer debt ledger & partial payments, FEFO batch expiry, loss prevention forensics, Pro reports, webhooks, and 300 Zen AI credits/month.
+- **Business** — **₦33,000/month ($30/month)** (₦336,600 / $300 yearly): Everything in Growth plus unlimited products, unlimited staff & branches, ABC inventory velocity, AI Business Rating, CRM+, Integrated Zeneva Terminal (anti-theft), 24/7 dedicated support, and 600 Zen AI credits/month.
 
 ### 8. Does Zeneva support thermal receipt printing and barcode scanning?
 **Yes.** Zeneva integrates natively with standard 58mm and 80mm ESC/POS thermal receipt printers (USB, network, Bluetooth) and all standard USB/wireless 1D/2D laser barcode scanners without requiring third-party print drivers.
@@ -58,7 +61,7 @@ Zeneva (CAC Registered: BN 9673520) is an industrial-grade, local-first retail o
 ## Core Feature Matrix
 - **Offline Resilience**: Local SQLite (`zeneva.db`) + background synchronization.
 - **Multi-Branch Operations**: Centralized catalog, branch stock transfers, localized pricing.
-- **Hardware Compatibility**: ESC/POS thermal printers, laser scanners, cash drawers.
+- **Hardware Compatibility**: ESC/POS thermal printers, laser scanners, dual-screen customer displays, cash drawers.
 - **Cashier RBAC**: Role-based permissions, cashier shift auditing, discrepancy detection.
 - **AI Sentinel (Zen AI)**: Demand forecasting, slow-moving stock alerts, stockout warnings.
 - **E-Commerce Storefront**: Free public digital storefront connected to POS inventory in real-time.

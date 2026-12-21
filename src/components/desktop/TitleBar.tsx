@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { X, Minus, Square, Copy, ArrowLeft, ArrowRight, RefreshCw, Pause, Play } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppConfig } from '@/lib/config';
@@ -12,6 +12,7 @@ import { usePOS } from '@/context/pos-context';
 
 export function DesktopTitleBar() {
   const router = useRouter();
+  const pathname = usePathname();
   const { business } = usePOS();
   const update = useUpdateStatus();
   const shadow = useShadowStatus();
@@ -57,7 +58,7 @@ export function DesktopTitleBar() {
     });
   }, []);
 
-  if (!isTauri) return null;
+  if (!isTauri || pathname === '/customer-display') return null;
 
   const handleMinimize = async () => {
     if (!isTauri) return;

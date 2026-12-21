@@ -228,18 +228,18 @@ const jsonLd = {
       offers: [
         {
           '@type': 'Offer',
-          name: 'Starter Plan',
-          price: '0',
+          name: 'Pro Plan',
+          price: '13000',
           priceCurrency: 'NGN',
-          description: '₦0 / $0 per month. 1 staff account, unlimited products, unlimited offline sales and receipts, no card required.',
+          description: '₦13,000 / $10 per month (₦132,600 / $100 yearly). Starts with a free 14-day Pro trial. Up to 1,500 products, 3 staff accounts, 1 branch, unlimited offline sales & POS, Smart Bulk Import, Online Storefront, and 150 Zen AI credits/month.',
           url: `${siteUrl}/pricing`,
         },
         {
           '@type': 'Offer',
-          name: 'Pro Plan',
-          price: '13000',
+          name: 'Growth Plan',
+          price: '22000',
           priceCurrency: 'NGN',
-          description: '₦13,000 / $10 per month (₦132,600 / $100 yearly). Up to 5 staff accounts with RBAC, barcode POS, debt ledger, and 150 Zen AI credits/month.',
+          description: '₦22,000 / $20 per month (₦224,400 / $200 yearly). Up to 10 staff accounts (RBAC), up to 3 branches, debt ledger & partial payments, FEFO batch expiry, loss prevention forensics, Pro reports, email receipts, and 300 Zen AI credits/month.',
           url: `${siteUrl}/pricing`,
         },
         {
@@ -247,7 +247,7 @@ const jsonLd = {
           name: 'Business Plan',
           price: '33000',
           priceCurrency: 'NGN',
-          description: '₦33,000 / $30 per month (₦336,600 / $300 yearly). Unlimited staff accounts, multi-branch stock transfers, peer-median forensics, and 600 Zen AI credits/month.',
+          description: '₦33,000 / $30 per month (₦336,600 / $300 yearly). Unlimited staff & branches, ABC velocity, AI Business Rating, CRM+, Integrated Zeneva Terminal, and 600 Zen AI credits/month.',
           url: `${siteUrl}/pricing`,
         },
       ],
@@ -279,6 +279,38 @@ const jsonLd = {
 };
 
 import Script from 'next/script';
+
+/**
+ * Browser auto-translate mutates React-owned text nodes (wrapping them in
+ * `<font>` elements), which makes React's commit throw
+ * `NotFoundError: insertBefore` and takes the whole route down with the error
+ * screen. The static HTML is always `lang="en"`, so Arabic/other-locale users
+ * get offered translation before the client i18n provider runs. Setting
+ * `translate="no"` / the notranslate meta blocks that, and this script applies
+ * the real locale's lang/dir before first paint so the document never
+ * advertises English to a non-English user.
+ */
+const localeBootScript = `
+(function () {
+  try {
+    var codes = ['en', 'fr', 'es', 'pt', 'de', 'it', 'ar', 'zh', 'ja', 'ko', 'hi'];
+    var raw = '';
+    try { raw = (localStorage.getItem('zeneva_locale') || '').trim().toLowerCase(); } catch (e) {}
+    if (codes.indexOf(raw) === -1) {
+      raw = '';
+      var candidates = [navigator.language, navigator.languages && navigator.languages[0]];
+      for (var i = 0; i < candidates.length; i++) {
+        var base = String(candidates[i] || '').toLowerCase().split(/[-_]/)[0];
+        if (codes.indexOf(base) !== -1) { raw = base; break; }
+      }
+    }
+    if (raw && codes.indexOf(raw) !== -1) {
+      document.documentElement.lang = raw;
+      document.documentElement.dir = raw === 'ar' ? 'rtl' : 'ltr';
+    }
+  } catch (e) {}
+})();
+`;
 
 /**
  * If a deploy replaces chunks while a client still has the old document (or a
@@ -383,8 +415,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" dir="ltr" prefix="og: http://ogp.me/ns#" className={cn(dmSans.variable, jakarta.variable)} suppressHydrationWarning>
+    <html lang="en" dir="ltr" translate="no" prefix="og: http://ogp.me/ns#" className={cn('notranslate', dmSans.variable, jakarta.variable)} suppressHydrationWarning>
       <head>
+        <meta name="google" content="notranslate" />
+        <script dangerouslySetInnerHTML={{ __html: localeBootScript }} />
         <meta name="google-site-verification" content="QGYrHkSlC71065ymk6dZc6DFesm14JeSPw-myjzZVso" />
         <link rel="alternate" type="text/markdown" href="https://zeneva.space/llms.txt" title="Zeneva LLM Context" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />

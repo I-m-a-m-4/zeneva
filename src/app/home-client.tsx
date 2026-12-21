@@ -115,7 +115,7 @@ const faqItems = [
     },
     {
         question: "Can I manage multiple business locations?",
-        answer: "Yes. Zeneva Pro (and your 14-day Pro trial) supports up to 3 branches, and Zeneva Business gives you unlimited storefronts and warehouses with synced stock levels, staff permissions, and unified analytics from one dashboard."
+        answer: "Yes. Zeneva Growth supports up to 3 branches, and Zeneva Business gives you unlimited storefronts and warehouses with synced stock levels, staff permissions, and unified analytics from one dashboard."
     },
     {
         question: "Does Zeneva support international payments?",
@@ -1159,37 +1159,28 @@ export default function Home() {
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                                {/* 14-Day Pro Trial */}
-                                <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-lg shadow-sm">
-                                    <h3 className="text-lg font-semibold leading-5">14-Day Pro Trial</h3>
-                                    <p className="mt-4 text-slate-500 text-sm">Automatic on signup — experience full Zeneva Pro features before paying a kobo.</p>
-
-                                    <div className="mt-4">
-                                        <span className="text-4xl font-bold tracking-tight">₦0</span>
-                                        <span className="text-base font-medium text-slate-500"> / 14 days</span>
-                                    </div>
-                                    <ul className="mt-6 space-y-4 text-sm">
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Unlimited products & offline POS</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Up to 5 Staff Accounts (RBAC)</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Up to 3 Store Branches</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Smart Bulk Import & Pro Reports</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Invoicing, Receipts & 3 Zen AI Credits</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> <b>Free Online Storefront · No Card Needed</b></li>
-                                    </ul>
-                                    <div className="mt-auto pt-6">
-                                        <Button asChild size="lg" className="w-full">
-                                            <Link href="/signup">Start 14-Day Free Pro Trial</Link>
-                                        </Button>
-                                    </div>
+                            {/* Clean 14-Day Pro Trial Banner */}
+                            <div className="mb-10 rounded-2xl border-2 border-dashed border-primary/35 bg-[#FFF7ED] px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                                <div className="text-center sm:text-left">
+                                    <p className="text-sm sm:text-base font-semibold text-slate-900">
+                                        Every new store starts with a free 14-day Pro trial — no credit card required.
+                                    </p>
+                                    <p className="text-xs text-slate-600 mt-0.5">
+                                        Try offline POS, barcode scanning, up to 1,500 products, and Smart Bulk Import free for 14 days.
+                                    </p>
                                 </div>
-                                {/* Pro Plan */}
-                                <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-primary rounded-lg shadow-2xl shadow-primary/10">
-                                    <p className="absolute top-0 -translate-y-1/2 bg-primary text-white px-3 py-1 text-sm font-semibold tracking-wide rounded-full">Most Popular</p>
-                                    <h3 className="text-lg font-semibold leading-5">Pro</h3>
-                                    <p className="mt-4 text-slate-500 text-sm">For growing businesses that need advanced tools and an online presence.</p>
+                                <Button asChild size="sm" className="shrink-0">
+                                    <Link href="/signup">Start 14-Day Free Pro Trial</Link>
+                                </Button>
+                            </div>
 
-                                    <div className="mt-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-8 items-stretch">
+                                {/* Pro Plan */}
+                                <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-xl shadow-sm">
+                                    <h3 className="text-lg font-semibold leading-5 text-slate-900">Pro</h3>
+                                    <p className="mt-3 text-slate-500 text-sm">Everything a single-store shop or supermarket needs to sell fast and stay offline-resilient.</p>
+
+                                    <div className="mt-5">
                                         <span className="text-4xl font-bold tracking-tight">
                                             {billingCycle === 'monthly' ? '₦13,000' : '₦132,600'}
                                         </span>
@@ -1197,34 +1188,67 @@ export default function Home() {
                                             {billingCycle === 'monthly' ? '/mo' : '/year'}
                                         </span>
                                         {billingCycle === 'yearly' && (
-                                            <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">Save ₦23,400!</div>
+                                            <div className="text-xs text-emerald-600 font-bold mt-1 block">Save ₦23,400!</div>
                                         )}
                                     </div>
-                                    <ul className="mt-6 space-y-4 text-sm">
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Up to 1,500 products</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> 5 Staff Accounts</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Advanced POS with barcode scanning</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Invoicing & Debt Management</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Zen AI — 400 credits/month</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Smart Bulk Inventory Import</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Shareable Receipt Links (WhatsApp/SMS)</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Backorders & Backdating Capability</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Advanced Reports & Analytics</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> AI Product Troubleshooter</li>
-                                        <li className="flex items-center gap-3 font-semibold"><Check className="h-5 w-5 text-primary" /> Granular Staff Permissions (RBAC)</li>
+                                    <ul className="mt-6 space-y-3.5 text-sm flex-1">
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Up to 1,500 products &amp; unlimited sales</li>
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Up to 3 Staff Accounts &amp; 1 Store Branch</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Offline Desktop + Android POS &amp; Barcode Scanning</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> ESC/POS Thermal Printing, WhatsApp &amp; PDF Receipts</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Zen AI — 150 credits/month (10 vision imgs/day)</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Online Storefront &amp; 7-Source Smart Bulk Import</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Web Image Search, Basic Invoicing &amp; Refunds</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Basic Audit Log &amp; Daily Sales Reports</li>
+                                    </ul>
+                                    <div className="mt-auto pt-6">
+                                        <Button asChild size="lg" variant="outline" className="w-full border-slate-300 hover:border-primary">
+                                            <Link href="/signup">Start 14-Day Free Trial</Link>
+                                        </Button>
+                                    </div>
+                                </div>
+                                {/* Growth Plan (Most Popular) */}
+                                <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-primary rounded-xl shadow-2xl shadow-primary/10">
+                                    <p className="absolute top-0 -translate-y-1/2 bg-primary text-white px-3.5 py-1 text-xs font-bold tracking-wide rounded-full">★ Most Popular</p>
+                                    <h3 className="text-lg font-semibold leading-5 text-slate-900">Growth</h3>
+                                    <p className="mt-3 text-slate-500 text-sm">For busy supermarkets and multi-location retailers scaling teams, branches, and controls.</p>
+
+                                    <div className="mt-5">
+                                        <span className="text-4xl font-bold tracking-tight">
+                                            {billingCycle === 'monthly' ? '₦22,000' : '₦224,400'}
+                                        </span>
+                                        <span className="text-base font-medium text-slate-500">
+                                            {billingCycle === 'monthly' ? '/mo' : '/year'}
+                                        </span>
+                                        {billingCycle === 'yearly' && (
+                                            <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">Save ₦39,600!</div>
+                                        )}
+                                    </div>
+                                    <ul className="mt-6 space-y-3.5 text-sm flex-1">
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Everything in Pro</li>
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Up to 5,000 products &amp; unlimited sales</li>
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Up to 10 Staff (RBAC) &amp; Up to 3 Store Branches</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Multi-Branch Stock Sync &amp; Transfers</li>
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Dual-Screen Customer Display (Live Cart &amp; Two-Way Touch)</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Customer Debt Ledger, Partial Payments &amp; B/F</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Multi-Batch FEFO Expiry &amp; Purchase Bills</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Loss Prevention Forensics &amp; Deep Audit Log</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Backorders, Backdating &amp; Price Override</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Pro Reports, Staff Analytics, Email Receipts &amp; Webhooks</li>
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Zen AI — 300 credits/month (12 vision imgs/day)</li>
                                     </ul>
                                     <div className="mt-auto pt-6">
                                         <Button asChild size="lg" className="w-full">
-                                            <Link href="/signup">Upgrade to Pro</Link>
+                                            <Link href="/signup">Start 14-Day Free Trial</Link>
                                         </Button>
                                     </div>
                                 </div>
                                 {/* Business Plan */}
-                                <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-lg shadow-sm">
+                                <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-xl shadow-sm">
                                     <h3 className="text-lg font-semibold leading-5 text-slate-900">Business</h3>
-                                    <p className="mt-4 text-slate-500 text-sm">For established businesses that require our most powerful AI tools and support.</p>
+                                    <p className="mt-3 text-slate-500 text-sm">For established multi-branch chains requiring unlimited scale, anti-theft terminals, and 24/7 support.</p>
   
-                                    <div className="mt-4">
+                                    <div className="mt-5">
                                         <span className="text-4xl font-bold tracking-tight">
                                             {billingCycle === 'monthly' ? '₦33,000' : '₦336,600'}
                                         </span>
@@ -1235,20 +1259,20 @@ export default function Home() {
                                             <div className="text-xs text-emerald-600 font-bold mt-1 block">Save ₦59,400!</div>
                                         )}
                                     </div>
-                                    <ul className="mt-6 space-y-4 text-sm">
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Unlimited products & staff accounts</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> All features in Pro</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Zen AI — 1,500 credits/month</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> AI Business Performance Dashboard</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Advanced Customer Intelligence (CRM+)</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Inventory Velocity Reports (ABC Analysis)</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Automated Email Receipts</li>
-                                        <li className="flex items-center gap-3 font-semibold"><Check className="h-5 w-5 text-primary" /> Multi-Branch Management</li>
-                                        <li className="flex items-center gap-3"><Check className="h-5 w-5 text-primary" /> Priority Phone & Email Support</li>
+                                    <ul className="mt-6 space-y-3.5 text-sm flex-1">
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Everything in Growth</li>
+                                        <li className="flex items-start gap-3 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Unlimited Products, Staff (RBAC) &amp; Branches</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Zen AI — 600 credits/month (15 vision imgs/day)</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> ABC Inventory Velocity &amp; Analytics</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> AI Business Rating Dashboard</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> CRM+ Advanced Customer Intelligence</li>
+                                        <li className="flex items-start gap-3 font-semibold text-primary"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Integrated Zeneva Terminal (Anti-Theft)</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> Global Multi-Branch Expense Reconciliation</li>
+                                        <li className="flex items-start gap-3"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> 24/7 Dedicated Support</li>
                                     </ul>
                                     <div className="mt-auto pt-6">
-                                        <Button asChild size="lg" className="w-full">
-                                            <Link href="/signup">Upgrade to Business</Link>
+                                        <Button asChild size="lg" variant="outline" className="w-full border-slate-300 hover:border-primary">
+                                            <Link href="/signup">Start 14-Day Free Trial</Link>
                                         </Button>
                                     </div>
                                 </div>

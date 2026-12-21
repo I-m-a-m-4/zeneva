@@ -140,7 +140,7 @@ export function detectEntitlementAbuse(
     // stays silent rather than accusing every legitimate customer.
     if (
       paidBusinessIds &&
-      (b.plan === 'pro' || b.plan === 'business') &&
+      (b.plan === 'pro' || b.plan === 'growth' || b.plan === 'business') &&
       b.accessLevel !== 'lifetime' &&
       !paidBusinessIds.has(b.id)
     ) {

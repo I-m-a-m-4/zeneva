@@ -93,7 +93,7 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
                 <div>
                     <p className="text-lg font-semibold text-amber-600">{trialDurationDays}-Day Pro Free Trial Ended — Read-Only Mode</p>
                     <p className="text-xs text-muted-foreground">
-                        Your products, receipts, and customers are safely preserved. Upgrade to Pro or Business to record sales and make changes.
+                        Your products, receipts, and customers are safely preserved. Upgrade to Pro, Growth, or Business to record sales and make changes.
                     </p>
                 </div>
             </div>
@@ -108,7 +108,7 @@ const TrialCountdown: React.FC<TrialCountdownProps> = ({ business, expiryDate })
                 <div>
                     <p className="text-lg font-semibold text-orange-600">{trialDurationDays}-Day Pro Free Trial — {trialDays} {trialDays === 1 ? 'day' : 'days'} remaining</p>
                     <p className="text-xs text-muted-foreground">
-                        Full Pro access unlocked (up to 5 staff, bulk product image import, multi-branch &amp; Pro reports). Upgrade anytime to continue without interruption.
+                        Full Pro access unlocked (up to 1,500 products, 3 staff, 1 branch, offline POS &amp; Smart Bulk Import). Upgrade to Pro, Growth, or Business anytime without interruption.
                     </p>
                 </div>
             </div>

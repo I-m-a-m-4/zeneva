@@ -22,7 +22,7 @@ export function UpgradeOverlay({
   open,
   onOpenChange,
   title = "Trial Expired (Read-Only Mode)",
-  description = "Your free Pro trial has finished or your plan has lapsed. Please upgrade to Pro or Business to record sales and manage your store."
+  description = "Your free Pro trial has finished or your plan has lapsed. Please upgrade to Pro, Growth, or Business to record sales and manage your store."
 }: UpgradeOverlayProps) {
   const router = useRouter();
 

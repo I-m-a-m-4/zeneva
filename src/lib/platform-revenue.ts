@@ -167,7 +167,11 @@ export function purchasePlanMonthlyNgn(
   currency?: string,
 ): number {
   const name = (planName || '').toLowerCase();
-  const plan: PlanId = name.includes('business') ? 'business' : 'pro';
+  const plan: PlanId = name.includes('business')
+    ? 'business'
+    : name.includes('growth')
+      ? 'growth'
+      : 'pro';
   return monthlyPriceNgn(plan, currency);
 }
 

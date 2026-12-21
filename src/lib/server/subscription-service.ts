@@ -1,7 +1,7 @@
 import { adminFirestore, adminAuth } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { notifyAdminsOfSubscription } from './notifications';
-import { FOUNDING_PRO_MONTHLY_NGN, LEGACY_BUSINESS_MONTHLY_NGN, PLAN_MONTHLY_PRICE } from '@/lib/plan';
+import { FOUNDING_PRO_MONTHLY_NGN, LEGACY_BUSINESS_MONTHLY_NGN, PLAN_MONTHLY_PRICE, PLAN_YEARLY_PRICE } from '@/lib/plan';
 
 export type SubscriptionVerificationParams = {
   reference: string;
@@ -20,6 +20,7 @@ export type SubscriptionVerificationResult =
 
 const PRICES: Record<string, { ngn: number; usd: number }> = {
   pro: { ngn: PLAN_MONTHLY_PRICE.pro.NGN, usd: PLAN_MONTHLY_PRICE.pro.USD },
+  growth: { ngn: PLAN_MONTHLY_PRICE.growth.NGN, usd: PLAN_MONTHLY_PRICE.growth.USD },
   business: { ngn: PLAN_MONTHLY_PRICE.business.NGN, usd: PLAN_MONTHLY_PRICE.business.USD },
 };
 
@@ -31,20 +32,46 @@ const PRICES: Record<string, { ngn: number; usd: number }> = {
  * Founding Merchants (e.g. UV Electric) and merchants paying from older
  * installed desktop builds never have real payments rejected.
  *
+ * Growth NGN uses the ₦22,000/mo rate ($20/mo USD).
+ *
  * Business NGN accepts both the current standard rate (₦33,000) and the
  * legacy Desktop v3.5.10–v3.5.18 rate (₦30,000) during app rollout so
  * merchants paying from older desktop installs never have payments rejected.
  *
- * All 16 discounted cycle totals are mutually disjoint:
- *   Pro ₦13k: 13,000 | 37,050 | 70,200 | 132,600
- *   Pro ₦10k: 10,000 | 28,500 | 54,000 | 102,000
- *   Biz ₦33k: 33,000 | 94,050 | 178,200 | 336,600
- *   Biz ₦30k: 30,000 | 85,500 | 162,000 | 306,000
+ * All 20 discounted NGN cycle totals are mutually disjoint:
+ *   Pro ₦13k:    13,000 | 37,050 |  70,200 | 132,600
+ *   Pro ₦10k:    10,000 | 28,500 |  54,000 | 102,000
+ *   Growth ₦22k: 22,000 | 62,700 | 118,800 | 224,400
+ *   Biz ₦33k:    33,000 | 94,050 | 178,200 | 336,600
+ *   Biz ₦30k:    30,000 | 85,500 | 162,000 | 306,000
  */
 const ACCEPTED_MONTHLY_PRICES: Record<string, { ngn: number[]; usd: number[] }> = {
   pro: { ngn: [PLAN_MONTHLY_PRICE.pro.NGN, FOUNDING_PRO_MONTHLY_NGN], usd: [PLAN_MONTHLY_PRICE.pro.USD] },
+  growth: { ngn: [PLAN_MONTHLY_PRICE.growth.NGN], usd: [PLAN_MONTHLY_PRICE.growth.USD] },
   business: { ngn: [PLAN_MONTHLY_PRICE.business.NGN, LEGACY_BUSINESS_MONTHLY_NGN], usd: [PLAN_MONTHLY_PRICE.business.USD] },
 };
+
+function expectedCycleAmounts(
+  planKey: 'pro' | 'growth' | 'business',
+  currencyKey: 'ngn' | 'usd',
+  months: number,
+  discountPct: number,
+): number[] {
+  const rates = ACCEPTED_MONTHLY_PRICES[planKey]?.[currencyKey] ?? [];
+  const amounts = rates.map((rate) =>
+    currencyKey === 'usd'
+      ? Math.round(rate * months * (1 - discountPct / 100) * 100) / 100
+      : Math.round(rate * months * (1 - discountPct / 100)),
+  );
+  // Also accept the clean annual USD list prices ($100 / $200 / $300) for 12-month cycles
+  if (currencyKey === 'usd' && months === 12) {
+    const cleanYearly = PLAN_YEARLY_PRICE[planKey]?.USD;
+    if (cleanYearly && !amounts.includes(cleanYearly)) {
+      amounts.push(cleanYearly);
+    }
+  }
+  return amounts;
+}
 
 const CYCLES: Record<string, { months: number; discount: number }> = {
   '1m': { months: 1, discount: 0 },
@@ -237,33 +264,35 @@ export async function verifyAndApplySubscription(
   // 4. Resolve Target Plan
   const currencyKey = currency === 'USD' ? 'usd' : 'ngn';
   let targetPlan = (params.planId || metaPlan || '').toLowerCase();
-  if (targetPlan !== 'pro' && targetPlan !== 'business') {
-    // First match exact cycle totals across Pro (13k & 10k) and Business (33k & 30k)
-    // so multi-month Pro payments (e.g. ₦37,050 / ₦70,200 / ₦132,600) are never
-    // misclassified as Business when webhook metadata omits `planId`.
+  if (targetPlan !== 'pro' && targetPlan !== 'growth' && targetPlan !== 'business') {
+    // Match exact cycle totals across Pro (13k & 10k), Growth (22k), and Business (33k & 30k)
+    // so multi-month payments are never misclassified when webhook metadata omits `planId`.
     const cycleValues = Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>;
-    const matchesPlanAmount = (planKey: 'pro' | 'business') =>
-      ACCEPTED_MONTHLY_PRICES[planKey][currencyKey].some((rate) =>
-        cycleValues.some((cycle) => {
-          const expected = Math.round(rate * cycle.months * (1 - cycle.discount / 100));
-          return expected > 0 && Math.abs(amountInUnits - expected) <= 1;
-        }),
+    const matchesPlanAmount = (planKey: 'pro' | 'growth' | 'business') =>
+      cycleValues.some((cycle) =>
+        expectedCycleAmounts(planKey, currencyKey, cycle.months, cycle.discount).some(
+          (expected) => expected > 0 && Math.abs(amountInUnits - expected) <= 1,
+        ),
       );
 
     if (matchesPlanAmount('pro')) {
       targetPlan = 'pro';
+    } else if (matchesPlanAmount('growth')) {
+      targetPlan = 'growth';
     } else if (matchesPlanAmount('business')) {
       targetPlan = 'business';
-    } else if (amountInUnits >= 25000) {
+    } else if (amountInUnits >= 28000) {
       targetPlan = 'business';
+    } else if (amountInUnits >= 18000) {
+      targetPlan = 'growth';
     } else {
       targetPlan = 'pro';
     }
   }
 
   // 5. Resolve Duration / Cycle
-  const acceptedRates = ACCEPTED_MONTHLY_PRICES[targetPlan]?.[currencyKey] ?? [];
-  const monthlyPrice = PRICES[targetPlan]?.[currencyKey] ?? 0;
+  const typedPlan = (targetPlan === 'business' || targetPlan === 'growth' ? targetPlan : 'pro') as 'pro' | 'growth' | 'business';
+  const monthlyPrice = PRICES[typedPlan]?.[currencyKey] ?? 0;
   let months = 1;
   let matchedCycle: (typeof CYCLES)[keyof typeof CYCLES] | null = null;
 
@@ -273,11 +302,11 @@ export async function verifyAndApplySubscription(
   } else {
     // Deduce the cycle from the amount actually paid, matched against the
     // exact discounted price of each cycle across all accepted rates for the plan.
-    const candidates = acceptedRates
-      .flatMap((rate) =>
-        (Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>).map((cycle) => ({
+    const candidates = (Object.values(CYCLES) as Array<(typeof CYCLES)[keyof typeof CYCLES]>)
+      .flatMap((cycle) =>
+        expectedCycleAmounts(typedPlan, currencyKey, cycle.months, cycle.discount).map((price) => ({
           cycle,
-          price: Math.round(rate * cycle.months * (1 - cycle.discount / 100)),
+          price,
         })),
       )
       .filter((c) => c.price > 0 && Math.abs(amountInUnits - c.price) <= 1)
@@ -297,9 +326,7 @@ export async function verifyAndApplySubscription(
   // for the resolved cycle (±1 unit for floating-point rounding).
   if (monthlyPrice > 0) {
     const discountPct = matchedCycle?.discount ?? 0;
-    const expectedAmounts = acceptedRates.map((rate) =>
-      Math.round(rate * months * (1 - discountPct / 100)),
-    );
+    const expectedAmounts = expectedCycleAmounts(typedPlan, currencyKey, months, discountPct);
     const amountMatches = expectedAmounts.some(
       (expected) => expected > 0 && Math.abs(amountInUnits - expected) <= 1,
     );

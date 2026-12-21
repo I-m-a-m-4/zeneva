@@ -202,11 +202,12 @@ export async function POST(req: Request) {
 
               // Fallback pricing if amount is missing or zero
               if (calculatedAmount <= 0) {
+                const planKey = planId === 'business' ? 'business' : planId === 'growth' ? 'growth' : 'pro';
                 if (currency === 'USD') {
-                  calculatedAmount = (planId === 'business' ? PLAN_MONTHLY_PRICE.business.USD : PLAN_MONTHLY_PRICE.pro.USD) * monthsToAdd;
+                  calculatedAmount = PLAN_MONTHLY_PRICE[planKey].USD * monthsToAdd;
                 } else {
                   currency = 'NGN';
-                  calculatedAmount = (planId === 'business' ? PLAN_MONTHLY_PRICE.business.NGN : PLAN_MONTHLY_PRICE.pro.NGN) * monthsToAdd;
+                  calculatedAmount = PLAN_MONTHLY_PRICE[planKey].NGN * monthsToAdd;
                 }
               }
 

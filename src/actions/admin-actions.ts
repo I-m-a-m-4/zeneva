@@ -78,7 +78,7 @@ export async function manuallySetBusinessPlan(params: {
     idToken?: string;
     businessId?: string;
     userEmail?: string;
-    plan: 'starter' | 'pro' | 'business' | 'lifetime';
+    plan: 'starter' | 'pro' | 'growth' | 'business' | 'lifetime';
     monthsToAdd?: number;
 }) {
     const { idToken, businessId: rawBizId, userEmail, plan, monthsToAdd = 1 } = params;

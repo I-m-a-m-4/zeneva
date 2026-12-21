@@ -9,7 +9,6 @@ import { InteractiveGrid } from '@/components/interactive-grid';
 import { Badge } from "@/components/ui/badge";
 import { 
   Users, 
-  ChevronRight,
   TrendingUp,
   Zap,
   PartyPopper,
@@ -22,7 +21,13 @@ import {
   Package,
   Box,
   Tag,
-  Receipt
+  Receipt,
+  Briefcase,
+  Clock,
+  Wallet,
+  Award,
+  CalendarDays,
+  ShieldCheck
 } from "lucide-react";
 import { motion, AnimatePresence } from 'framer-motion';
 import { useEffect } from 'react';
@@ -83,28 +88,56 @@ const values = [
 
 const jobs = [
   {
-    id: "marketing-lead",
-    title: "Marketing Team Lead",
-    department: "Growth",
-    location: "Lagos",
+    id: "customer-success-rep",
+    title: "Customer Success Representative",
+    department: "Customer Success",
+    location: "Remote (Nigeria)",
+    arrangement: "Remote (Nigeria)",
     type: "Full-time",
-    description: "Drive Zeneva's global marketing strategy and lead our growth initiatives."
-  },
-  {
-    id: "ambassador",
-    title: "Community Ambassador",
-    department: "Growth",
-    location: "Global",
-    type: "Contract",
-    description: "Represent Zeneva in your local market and build vibrant merchant communities."
-  },
-  {
-    id: "sales-rep",
-    title: "Sales Representative",
-    department: "Growth",
-    location: "Nigeria",
-    type: "Contract",
-    description: "The boots on the ground helping retailers digitize their operations with Zeneva."
+    salaryRange: "₦100,000+",
+    salaryNote: "Paid monthly, in addition to the performance bonus shown here.",
+    commission: "₦200,000",
+    commissionNote: "Performance Bonus Per Month",
+    applyTime: "3–5 min",
+    workingDays: "Monday – Friday & Weekend Shift",
+    workingHours: "9:00 AM – 5:00 PM",
+    probation: "3 months",
+    paymentSchedule: "Monthly, Last Friday of every month",
+    statusLabel: "Open · Rolling Applications",
+    description:
+      "The Customer Success Representative is responsible for ensuring that Business Owners successfully adopt, actively use, and derive value from the Zeneva platform. The role focuses on customer onboarding, product adoption, engagement, retention, and subscription renewals. You will proactively engage assigned Business Owners, identify usage challenges, provide product guidance, and implement follow-up strategies to prevent customer inactivity and churn.",
+    responsibilities: [
+      "Make outbound calls to customers",
+      "Receive calls from customers",
+      "Understand customer needs and recommend appropriate solutions",
+      "Maintain accurate records of calls and customer conversations",
+      "Meet daily, weekly, and monthly sales targets",
+      "Maintain professional communication with customers",
+      "Implement follow-up strategies to prevent customer inactivity and churn",
+      "Proactively identify inactive and at-risk customers and investigate reasons for disengagement",
+      "Collaborate with the support department",
+      "Collaborate with Business Relationship Managers",
+      "Drive ongoing customer engagement",
+      "Monitor subscription expiration dates",
+      "Collect customer feedback",
+      "Handle regular reporting activities"
+    ],
+    requirements: [
+      "Good spoken English",
+      "Time-management skills",
+      "Excellent verbal and written communication skills",
+      "Comfortable speaking with customers on the phone",
+      "Ability to follow up consistently",
+      "Basic smartphone and internet literacy",
+      "Ability to work toward customer recovery and retention",
+      "Previous customer support experience is an advantage, but not mandatory",
+      "Must have a reliable power source and backup power option to remain available during working hours",
+      "Must have reliable internet access with at least one alternative/backup internet connection",
+      "Must be able to join video calls, team meetings, training sessions, and other online work activities without frequent connectivity or power disruptions",
+      "Experience working with SaaS products, ERP systems, or business management platforms is an added advantage",
+      "Proficiency in Microsoft Excel, Google Sheets, and customer management tools",
+      "Ability to understand software products and explain their functionality to non-technical users"
+    ]
   }
 ];
 
@@ -135,7 +168,7 @@ export default function CareersPage() {
       email: formData.get('email'),
       phone: formData.get('phone'),
       pitch: formData.get('pitch'),
-      portfolio: formData.get('portfolio'),
+      portfolio: (formData.get('portfolio') as string) || '',
       createdAt: serverTimestamp(),
       status: 'pending'
     };
@@ -316,37 +349,231 @@ export default function CareersPage() {
         </section>
 
         <section id="openings" className="py-24 px-6 bg-white">
-          <div className="max-w-5xl mx-auto bg-slate-50 rounded-[2rem] p-8 md:p-16">
-            <div className="mb-10 text-left">
-              <h2 className="text-3xl md:text-4xl font-bold text-slate-900 font-dm-sans tracking-tight">Open Positions</h2>
+          <div className="max-w-5xl mx-auto bg-slate-50 rounded-[2rem] p-6 sm:p-10 md:p-16">
+            <div className="mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-left">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-primary font-dm-sans mb-2">
+                  Now Hiring · 1 Open Role
+                </p>
+                <h2 className="text-3xl md:text-4xl font-bold text-slate-900 font-dm-sans tracking-tight">
+                  Open Position
+                </h2>
+              </div>
+              <Badge className="w-fit bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-50 font-dm-sans font-semibold px-3.5 py-1.5 rounded-full">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 mr-2 inline-block animate-pulse" />
+                Accepting Applications
+              </Badge>
             </div>
             
-            <div className="space-y-6">
+            <div className="space-y-8">
               {jobs.map((job) => (
                 <div 
                   key={job.id} 
-                  className="bg-white rounded-2xl p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-8 shadow-sm border-2 border-dashed border-slate-200 transition-all hover:shadow-md hover:border-primary/30"
+                  className="bg-white rounded-2xl p-6 sm:p-8 md:p-10 shadow-sm border-2 border-dashed border-slate-200 space-y-10"
                 >
-                  <div className="space-y-3 flex-1">
-                    <h3 className="text-xl md:text-2xl font-bold text-slate-900 font-dm-sans">
-                      {job.title}
-                    </h3>
-                    <p className="text-slate-600 text-[15px] leading-snug font-dm-sans max-w-2xl">
-                      {job.description}
-                    </p>
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-400 font-dm-sans pt-1">
-                      <span className="text-slate-500">{job.department}</span>
-                      <span>•</span>
-                      <span>{job.type}, {job.location}</span>
+                  {/* Role Header */}
+                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6 pb-8 border-b border-slate-100">
+                    <div className="space-y-4 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold font-dm-sans">
+                        <span className="px-3 py-1 rounded-full bg-orange-50 text-primary border border-orange-200/70">
+                          {job.department}
+                        </span>
+                        <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 inline-flex items-center gap-1.5">
+                          <Briefcase className="w-3.5 h-3.5 text-slate-500" />
+                          {job.type}
+                        </span>
+                        <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 inline-flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                          {job.location}
+                        </span>
+                      </div>
+
+                      <h3 className="text-2xl sm:text-3xl font-bold text-slate-900 font-dm-sans tracking-tight">
+                        {job.title}
+                      </h3>
+
+                      <p className="text-slate-600 text-[15px] leading-relaxed font-dm-sans max-w-3xl">
+                        {job.description}
+                      </p>
+                    </div>
+
+                    <div className="shrink-0 w-full lg:w-auto flex flex-col items-stretch lg:items-end gap-2">
+                      <Button 
+                        onClick={() => setSelectedJob(job)}
+                        className="bg-primary hover:bg-primary/90 text-white rounded-lg px-8 h-12 text-sm font-bold w-full lg:w-auto transition-colors shadow-sm"
+                      >
+                        Apply Now
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Button>
+                      <span className="text-xs text-slate-400 font-dm-sans text-center lg:text-right">
+                        No account or password needed
+                      </span>
                     </div>
                   </div>
-                  
-                  <div className="shrink-0 w-full md:w-auto">
+
+                  {/* Key Highlights Strip */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="p-4 rounded-xl bg-orange-50/60 border border-orange-100">
+                      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-orange-700 font-dm-sans mb-1">
+                        <Wallet className="w-4 h-4" />
+                        Monthly Salary
+                      </div>
+                      <p className="text-xl font-bold text-slate-900 font-dm-sans">{job.salaryRange}</p>
+                      <p className="text-xs text-slate-500 font-dm-sans mt-0.5">+ {job.commission} performance bonus</p>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/70">
+                      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-600 font-dm-sans mb-1">
+                        <Briefcase className="w-4 h-4" />
+                        Employment
+                      </div>
+                      <p className="text-xl font-bold text-slate-900 font-dm-sans">{job.type}</p>
+                      <p className="text-xs text-slate-500 font-dm-sans mt-0.5">{job.arrangement}</p>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 font-dm-sans mb-1">
+                        <Clock className="w-4 h-4" />
+                        To Apply
+                      </div>
+                      <p className="text-xl font-bold text-slate-900 font-dm-sans">{job.applyTime}</p>
+                      <p className="text-xs text-slate-500 font-dm-sans mt-0.5">Quick mobile-friendly form</p>
+                    </div>
+                  </div>
+
+                  {/* Responsibilities & Requirements */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-primary font-dm-sans mb-1">
+                        What you&apos;ll do
+                      </p>
+                      <h4 className="text-xl font-bold text-slate-900 font-dm-sans mb-4">
+                        Responsibilities
+                      </h4>
+                      <ul className="space-y-3">
+                        {job.responsibilities.map((item, idx) => (
+                          <li key={idx} className="flex items-start gap-3 text-sm text-slate-600 leading-relaxed font-dm-sans">
+                            <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-1" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-primary font-dm-sans mb-1">
+                        What we&apos;re looking for
+                      </p>
+                      <h4 className="text-xl font-bold text-slate-900 font-dm-sans mb-4">
+                        Requirements
+                      </h4>
+                      <ul className="space-y-3">
+                        {job.requirements.map((item, idx) => (
+                          <li key={idx} className="flex items-start gap-3 text-sm text-slate-600 leading-relaxed font-dm-sans">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-1" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  {/* Pay & Commission */}
+                  <div className="pt-8 border-t border-slate-100">
+                    <p className="text-xs font-bold uppercase tracking-wider text-primary font-dm-sans mb-1">
+                      Pay &amp; commission
+                    </p>
+                    <h4 className="text-xl font-bold text-slate-900 font-dm-sans mb-4">
+                      Compensation
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 font-dm-sans mb-2">
+                          <Wallet className="w-4 h-4 text-primary" />
+                          Salary Range
+                        </div>
+                        <p className="text-2xl font-bold text-slate-900 font-dm-sans">{job.salaryRange}</p>
+                        <p className="text-sm text-slate-600 font-dm-sans mt-1">{job.salaryNote}</p>
+                      </div>
+
+                      <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 font-dm-sans mb-2">
+                          <Award className="w-4 h-4 text-emerald-600" />
+                          Commission
+                        </div>
+                        <p className="text-2xl font-bold text-slate-900 font-dm-sans">{job.commission}</p>
+                        <p className="text-sm text-slate-600 font-dm-sans mt-1">{job.commissionNote}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Employment Terms */}
+                  <div className="pt-8 border-t border-slate-100">
+                    <p className="text-xs font-bold uppercase tracking-wider text-primary font-dm-sans mb-1">
+                      Employment terms
+                    </p>
+                    <h4 className="text-xl font-bold text-slate-900 font-dm-sans mb-4">
+                      The Details
+                    </h4>
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 font-dm-sans">
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Employment type</dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.type}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Location</dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.location}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Work arrangement</dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.arrangement}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <CalendarDays className="w-3.5 h-3.5 text-slate-400" />
+                          Working days
+                        </dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.workingDays}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          Working hours
+                        </dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.workingHours}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
+                          Probation period
+                        </dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.probation}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100 sm:col-span-2">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Payment schedule</dt>
+                        <dd className="text-sm font-bold text-slate-900 mt-1">{job.paymentSchedule}</dd>
+                      </div>
+                      <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                        <dt className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Application status</dt>
+                        <dd className="text-sm font-bold text-emerald-800 mt-1">{job.statusLabel}</dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  {/* Bottom Application CTA */}
+                  <div className="rounded-xl bg-[#1e293b] p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 text-white">
+                    <div className="space-y-1.5">
+                      <h4 className="text-xl font-bold font-dm-sans tracking-tight">Ready to get started?</h4>
+                      <p className="text-sm text-slate-300 font-dm-sans max-w-xl">
+                        Takes about {job.applyTime} on your phone or computer. No account or password needed — you&apos;ll get updates by email and WhatsApp.
+                      </p>
+                    </div>
                     <Button 
                       onClick={() => setSelectedJob(job)}
-                      className="bg-primary hover:bg-primary/90 text-white rounded-lg px-8 h-12 text-sm font-bold w-full md:w-auto transition-colors"
+                      className="bg-primary hover:bg-primary/90 text-white rounded-lg px-8 h-12 text-sm font-bold w-full md:w-auto shrink-0 transition-colors"
                     >
-                      Apply Now
+                      Start Application
+                      <ArrowRight className="w-4 h-4 ml-2" />
                     </Button>
                   </div>
                 </div>
@@ -354,7 +581,7 @@ export default function CareersPage() {
             </div>
 
             <div className="mt-16 text-center">
-              <p className="text-slate-500 font-dm-sans mb-4">Don't see a role that fits? We're always looking for geniuses.</p>
+              <p className="text-slate-500 font-dm-sans mb-4">Don&apos;t see a role that fits? We&apos;re always looking for geniuses.</p>
               <a href="mailto:careers@zeneva.space" className="text-emerald-600 font-bold flex items-center justify-center gap-2 hover:underline">
                 careers@zeneva.space <ArrowRight className="w-5 h-5" />
               </a>
@@ -391,18 +618,18 @@ export default function CareersPage() {
             </div>
             
             <div className="space-y-1">
-              <Label htmlFor="phone" className="text-slate-900 font-bold text-[10px] uppercase tracking-wider">Phone Number</Label>
+              <Label htmlFor="phone" className="text-slate-900 font-bold text-[10px] uppercase tracking-wider">Phone / WhatsApp Number</Label>
               <Input id="phone" name="phone" required placeholder="+234 ..." className="h-10 rounded-lg border-2 border-dashed border-slate-200 focus:border-primary focus:ring-0 transition-all bg-slate-50/50 text-sm" />
             </div>
  
             <div className="space-y-1">
-              <Label htmlFor="portfolio" className="text-slate-900 font-bold text-[10px] uppercase tracking-wider">Work Links / LinkedIn</Label>
-              <Input id="portfolio" name="portfolio" required placeholder="https://..." className="h-10 rounded-lg border-2 border-dashed border-slate-200 focus:border-primary focus:ring-0 transition-all bg-slate-50/50 text-sm" />
+              <Label htmlFor="portfolio" className="text-slate-900 font-bold text-[10px] uppercase tracking-wider">LinkedIn / CV Link (Optional)</Label>
+              <Input id="portfolio" name="portfolio" placeholder="https://..." className="h-10 rounded-lg border-2 border-dashed border-slate-200 focus:border-primary focus:ring-0 transition-all bg-slate-50/50 text-sm" />
             </div>
  
             <div className="space-y-1">
-              <Label htmlFor="pitch" className="text-slate-900 font-bold text-[10px] uppercase tracking-wider">Short Pitch</Label>
-              <Textarea id="pitch" name="pitch" required placeholder="Describe your relevant experience..." className="min-h-[100px] rounded-lg border-2 border-dashed border-slate-200 focus:border-primary focus:ring-0 transition-all bg-slate-50/50 p-3 text-sm resize-none" />
+              <Label htmlFor="pitch" className="text-slate-900 font-bold text-[10px] uppercase tracking-wider">Why You&apos;re a Great Fit</Label>
+              <Textarea id="pitch" name="pitch" required placeholder="Tell us about your communication, customer engagement, or SaaS experience, and confirm your power & internet readiness..." className="min-h-[100px] rounded-lg border-2 border-dashed border-slate-200 focus:border-primary focus:ring-0 transition-all bg-slate-50/50 p-3 text-sm resize-none" />
             </div>
  
             <Button 

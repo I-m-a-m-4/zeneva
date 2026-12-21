@@ -704,7 +704,7 @@ export default function InvoicesPage() {
                                                             if (isReadOnlyStore) return;
                                                             setInvoiceToPay(invoice);
                                                         }}
-                                                        className="h-8 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                        className="h-8 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-800 dark:hover:text-emerald-300"
                                                     >
                                                         <Wallet className="h-3.5 w-3.5" />
                                                         <span className="hidden sm:inline">Record Payment</span>
@@ -939,7 +939,7 @@ export default function InvoicesPage() {
                                                                     <Button
                                                                         variant="outline"
                                                                         size="sm"
-                                                                        className="h-8 text-xs gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                                                        className="h-8 text-xs gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-800 dark:hover:text-emerald-300"
                                                                         onClick={() => {
                                                                             const matchingOpen = allInvoices.filter((inv) => {
                                                                                 if (!hasReceiptBalanceDue(inv)) return false;

@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Sparkles, ExternalLink, ArrowRight } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useFirestore } from '@/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { DEFAULT_PROMO_CONFIG, THEME_STYLES } from '@/lib/promo-toast';
@@ -13,6 +13,7 @@ import type { PromoToastConfig } from '@/types';
 
 export function PromoToastWindow() {
   const router = useRouter();
+  const pathname = usePathname();
   const firestore = useFirestore();
 
   const [config, setConfig] = useState<PromoToastConfig>(DEFAULT_PROMO_CONFIG);
@@ -21,7 +22,7 @@ export function PromoToastWindow() {
 
   // Check if promo should be visible based on settings and cooldown
   const evaluateVisibility = useCallback((currentConfig: PromoToastConfig) => {
-    if (!currentConfig.enabled) {
+    if (pathname === '/customer-display' || !currentConfig.enabled) {
       setIsVisible(false);
       return;
     }

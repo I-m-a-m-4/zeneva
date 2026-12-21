@@ -3,10 +3,9 @@
 import * as React from 'react';
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { MessageCircle } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/context/i18n-context';
-import { appendAttributionToHref, trackMetaContact } from '@/lib/meta-pixel';
+import { appendAttributionToHref } from '@/lib/meta-pixel';
 
 export function HeroInputForm() {
     const router = useRouter();
@@ -119,19 +118,6 @@ export function HeroInputForm() {
                 <span>No card needed</span>
                 <span className="text-slate-300">•</span>
                 <span>Setup in 2 mins</span>
-            </div>
-
-            <div className="mt-3.5 flex items-center justify-center lg:justify-start">
-                <a
-                    href="https://wa.me/2349064233805?text=Hello%20Zeneva!%20I%20saw%20your%20POS%20system%20and%20I%27d%20like%20a%20quick%20demo%20for%20my%20store."
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => trackMetaContact({ channel: 'whatsapp', source: 'hero_whatsapp_cta' })}
-                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50/90 hover:bg-emerald-100/80 border border-emerald-200/90 rounded-full px-3.5 py-1.5 transition-colors shadow-sm"
-                >
-                    <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Prefer WhatsApp? Chat for a 2-min live demo</span>
-                </a>
             </div>
         </div>
     );

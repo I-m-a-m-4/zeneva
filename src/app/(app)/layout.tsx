@@ -39,6 +39,7 @@ import { usePOSCatalog } from '@/context/pos-context';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeToDate, getCountryFromIP } from '@/lib/utils';
 import { isPaidPlan, getTrialDaysRemaining, getTrialDurationDays, isPaidPlanExpired, isCoreFeatureBlocked, isTrialActive, isFoundingMerchantEmail } from '@/lib/plan';
+import { CustomerDisplaySyncBridge } from '@/components/pos/customer-display-sync';
 import { isBusinessOwner } from '@/lib/permissions';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -252,7 +253,7 @@ export default function AuthenticatedLayout({
     }
   }, [pathname]);
 
-  const isPremium = businessInstance?.plan === 'pro' || businessInstance?.plan === 'business';
+  const isPremium = businessInstance?.plan === 'pro' || businessInstance?.plan === 'growth' || businessInstance?.plan === 'business';
   const isReadOnly = businessInstance ? isCoreFeatureBlocked(businessInstance) : false;
   const trialDaysRemaining = businessInstance ? getTrialDaysRemaining(businessInstance) : null;
   const trialDurationDays = businessInstance ? getTrialDurationDays(businessInstance) : 14;
@@ -1606,7 +1607,7 @@ export default function AuthenticatedLayout({
             <Button asChild className="w-full h-11 bg-primary hover:bg-primary/90 font-bold">
               <a href="https://wa.me/2349064233805" target="_blank" rel="noopener noreferrer" className="flex items-center justify-center">Contact Support</a>
             </Button>
-            <Button variant="outline" onClick={handleLogout} className="w-full h-11 border-destructive text-destructive hover:bg-destructive/5 font-semibold">
+            <Button variant="outline" onClick={handleLogout} className="w-full h-11 border-destructive text-destructive hover:bg-destructive/5 hover:text-destructive font-semibold">
               Log Out
             </Button>
           </CardFooter>
@@ -1763,7 +1764,7 @@ export default function AuthenticatedLayout({
                             <>
                               <span className="truncate text-sm font-medium" title={resolvedUserName}>{resolvedUserName}</span>
                               {hasLifetimeAccess && <Badge className="bg-gradient-to-r from-amber-500 to-orange-600 text-white border-0 shadow-sm animate-pulse-slow">Lifetime</Badge>}
-                              {!hasLifetimeAccess && plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs px-1.5 py-0.5 mt-1', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{planBadgeLabel}</Badge>}
+                              {!hasLifetimeAccess && plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs px-1.5 py-0.5 mt-1', plan === 'growth' && 'bg-emerald-600 hover:bg-emerald-700 border-emerald-700 text-white', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{planBadgeLabel}</Badge>}
                             </>
                           )}
                         </div>
@@ -1799,6 +1800,7 @@ export default function AuthenticatedLayout({
               </SidebarFooter>
             </Sidebar>
             <div className="flex-1 flex flex-col overflow-hidden bg-background relative print:overflow-visible print:h-auto">
+              <CustomerDisplaySyncBridge />
               {isReadOnly && (
                 <div className="no-print bg-red-500/10 border-b border-red-500/30 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-20 animate-in fade-in">
                   <div className="flex items-center gap-2 text-red-700 dark:text-red-400 text-xs sm:text-sm font-medium min-w-0">
@@ -1821,7 +1823,7 @@ export default function AuthenticatedLayout({
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <Button variant="outline" size="sm" className="h-7 text-xs bg-orange-100 hover:bg-orange-200 border-orange-300 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200 dark:border-orange-700 shrink-0" asChild>
+                    <Button variant="outline" size="sm" className="h-7 text-xs bg-orange-100 hover:bg-orange-200 border-orange-300 text-orange-800 hover:text-orange-900 dark:bg-orange-900/40 dark:text-orange-200 dark:hover:text-orange-100 dark:border-orange-700 shrink-0" asChild>
                       <Link href="/billing">Upgrade Now</Link>
                     </Button>
                     <button
@@ -2135,7 +2137,7 @@ export default function AuthenticatedLayout({
                         <div className="flex flex-col space-y-2">
                           <div className="flex justify-between items-center">
                             <p className="text-sm font-medium leading-none truncate">{resolvedUserName}</p>
-                            {plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{planBadgeLabel}</Badge>}
+                            {plan && <Badge variant={plan === 'pro' ? 'secondary' : 'default'} className={cn('capitalize text-xs', plan === 'growth' && 'bg-emerald-600 hover:bg-emerald-700 border-emerald-700 text-white', (plan === 'starter' || plan === 'business') && 'bg-orange-500 hover:bg-orange-300 border-orange-600 text-white')}>{planBadgeLabel}</Badge>}
                           </div>
                           <p className="text-xs leading-none text-muted-foreground">
                             {currentUserProfile?.email}

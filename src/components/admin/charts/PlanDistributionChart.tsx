@@ -34,6 +34,7 @@ export default function PlanDistributionChart({ businesses }: PlanDistributionCh
     const groups: Record<string, number> = {
       'Starter': 0,
       'Pro': 0,
+      'Growth': 0,
       'Business': 0,
       'Lifetime': 0
     };
@@ -41,6 +42,7 @@ export default function PlanDistributionChart({ businesses }: PlanDistributionCh
     filtered.forEach(b => {
       if (b.accessLevel === 'lifetime') groups['Lifetime']++;
       else if (b.plan === 'business') groups['Business']++;
+      else if (b.plan === 'growth') groups['Growth']++;
       else if (b.plan === 'pro') groups['Pro']++;
       else groups['Starter']++;
     });
@@ -48,6 +50,7 @@ export default function PlanDistributionChart({ businesses }: PlanDistributionCh
     return [
       { name: 'Starter', value: groups['Starter'], fill: '#3b82f6' },
       { name: 'Pro', value: groups['Pro'], fill: '#10b981' },
+      { name: 'Growth', value: groups['Growth'], fill: '#f47125' },
       { name: 'Business', value: groups['Business'], fill: '#f59e0b' },
       { name: 'Lifetime', value: groups['Lifetime'], fill: '#8b5cf6' }
     ].filter(d => d.value > 0);

@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePOS } from '@/context/pos-context';
-import { hasProFeatures } from '@/lib/plan';
+import { hasBusinessFeatures } from '@/lib/plan';
 import PageTitle from '@/components/shared/page-title';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -318,7 +318,7 @@ export default function TerminalAlertsPage() {
     });
   };
 
-  const hasAccess = hasProFeatures(business);
+  const hasAccess = hasBusinessFeatures(business) || Boolean((business as any)?.settings?.terminalAccountNumber);
 
   const displayedAlerts = hasAccess ? filteredAlerts : MOCK_STARTER_ALERTS;
   const displayedCash = hasAccess ? dailyCash : 245000;

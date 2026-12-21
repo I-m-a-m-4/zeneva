@@ -13,6 +13,7 @@ import {
   effectivePlan,
   featurePlan,
   hasProFeatures,
+  hasGrowthFeatures,
   hasBusinessFeatures,
   staffLimit,
   aiMonthlyLimit,
@@ -45,6 +46,7 @@ console.log('Testing plan and trial expiration logic...');
 assert('starter is not paid', isPaidPlan({ plan: 'starter' }), false);
 assert('null is not paid', isPaidPlan(null), false);
 assert('pro is paid', isPaidPlan({ plan: 'pro' }), true);
+assert('growth is paid', isPaidPlan({ plan: 'growth' }), true);
 assert('business is paid', isPaidPlan({ plan: 'business' }), true);
 
 // 2. isPaidPlanExpired
@@ -105,6 +107,8 @@ const expiredTrialBiz = { plan: 'starter', createdAt: new Date(now - 35 * oneDay
 const blockedTrialBiz = { plan: 'starter', status: 'blocked', createdAt: new Date(now - 5 * oneDayMs) };
 const lapsedProBiz = { plan: 'pro', trialExpiresAt: new Date(now - 5 * oneDayMs) };
 const activeProBiz = { plan: 'pro', trialExpiresAt: new Date(now + 15 * oneDayMs) };
+const activeGrowthBiz = { plan: 'growth', trialExpiresAt: new Date(now + 15 * oneDayMs) };
+const lapsedGrowthBiz = { plan: 'growth', trialExpiresAt: new Date(now - 2 * oneDayMs) };
 const lifetimeBiz = { plan: 'starter', accessLevel: 'lifetime' };
 
 assert('fresh trial is active', isTrialActive(activeTrialBiz), true);
@@ -117,8 +121,9 @@ assert('lifetime is NOT a trial', isTrialActive(lifetimeBiz), false);
 
 assert('active trial featurePlan is pro', featurePlan(activeTrialBiz), 'pro');
 assert('active trial unlocks Pro features', hasProFeatures(activeTrialBiz), true);
+assert('active trial does NOT unlock Growth-only features', hasGrowthFeatures(activeTrialBiz), false);
 assert('active trial does NOT unlock Business-only features', hasBusinessFeatures(activeTrialBiz), false);
-assert('active trial gets Pro 5 staff limit', staffLimit(activeTrialBiz), 5);
+assert('active trial gets Pro 3 staff limit', staffLimit(activeTrialBiz), 3);
 assert('active trial keeps Starter AI credit cost guard', aiMonthlyLimit(activeTrialBiz), 3);
 
 assert('expired trial featurePlan drops to starter', featurePlan(expiredTrialBiz), 'starter');
@@ -129,12 +134,16 @@ assert('lapsed pro featurePlan drops to starter', featurePlan(lapsedProBiz), 'st
 assert('lapsed pro loses Pro features', hasProFeatures(lapsedProBiz), false);
 assert('lapsed pro staff limit drops to 1', staffLimit(lapsedProBiz), 1);
 
-assert('paid pro gets Pro features & 5 staff', hasProFeatures(activeProBiz) && staffLimit(activeProBiz) === 5, true);
+assert('paid pro gets Pro features & 3 staff', hasProFeatures(activeProBiz) && staffLimit(activeProBiz) === 3, true);
+assert('paid growth gets Growth features & 10 staff', hasGrowthFeatures(activeGrowthBiz) && !hasBusinessFeatures(activeGrowthBiz) && staffLimit(activeGrowthBiz) === 10, true);
+assert('lapsed growth drops to starter & 1 staff', effectivePlan(lapsedGrowthBiz) === 'starter' && !hasGrowthFeatures(lapsedGrowthBiz) && staffLimit(lapsedGrowthBiz) === 1, true);
 assert('lifetime gets Business features & unlimited staff', hasBusinessFeatures(lifetimeBiz) && staffLimit(lifetimeBiz) >= 1000000, true);
 
-// 8. Pro ₦13,000 & Business ₦33,000 Pricing + Founding Merchant ₦10,000 Lock
+// 8. Pro ₦13,000, Growth ₦22,000 & Business ₦33,000 Pricing + Founding Merchant ₦10,000 Lock
 assert('standard Pro NGN is 13,000', PLAN_MONTHLY_PRICE.pro.NGN, 13_000);
 assert('standard Pro USD stays 10', PLAN_MONTHLY_PRICE.pro.USD, 10);
+assert('standard Growth NGN is 22,000', PLAN_MONTHLY_PRICE.growth.NGN, 22_000);
+assert('standard Growth USD is 20', PLAN_MONTHLY_PRICE.growth.USD, 20);
 assert('standard Business NGN is 33,000', PLAN_MONTHLY_PRICE.business.NGN, 33_000);
 assert('standard Business USD stays 30', PLAN_MONTHLY_PRICE.business.USD, 30);
 assert('Legacy Business NGN rollout fallback is 30,000', LEGACY_BUSINESS_MONTHLY_NGN, 30_000);

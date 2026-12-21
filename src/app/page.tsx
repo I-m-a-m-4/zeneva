@@ -104,13 +104,13 @@ const faqItems = [
         qKey: "landing.faq5q",
         aKey: "landing.faq5a",
         question: "Can I manage multiple business locations?",
-        answer: "Yes. Zeneva Pro (and your 14-day Pro trial) supports up to 3 branches, and Zeneva Business gives you unlimited storefronts and warehouses with synced stock levels, staff permissions, and unified analytics from one dashboard."
+        answer: "Yes. Zeneva Growth supports up to 3 branches, and Zeneva Business gives you unlimited storefronts and warehouses with synced stock levels, staff permissions, and unified analytics from one dashboard."
     },
     {
         qKey: "landing.faq6q",
         aKey: "landing.faq6a",
         question: "Does Zeneva support international payments?",
-        answer: "Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro and Business plans."
+        answer: "Yes! Zeneva supports international payments via Paystack and global card billing. You can subscribe in NGN or USD on our Pro, Growth, and Business plans."
     },
     {
         qKey: "landing.faq7q",
@@ -231,18 +231,6 @@ export default function Home() {
                                 </p>
 
                                 <HeroInputForm />
-
-                                <div className="mt-5 flex flex-wrap items-center justify-center lg:justify-start gap-2 text-[11px] font-medium text-slate-700">
-                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200 px-2.5 py-1 shadow-xs">
-                                        <WifiOff className="w-3 h-3 text-primary" /> Works 100% Offline
-                                    </span>
-                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200 px-2.5 py-1 shadow-xs">
-                                        <Printer className="w-3 h-3 text-primary" /> Thermal &amp; WhatsApp Receipts
-                                    </span>
-                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200 px-2.5 py-1 shadow-xs">
-                                        <ShieldCheck className="w-3 h-3 text-primary" /> Staff Anti-Theft Alerts
-                                    </span>
-                                </div>
 
                                 <div className="mt-8 flex flex-wrap items-center justify-center lg:justify-start gap-3 sm:gap-4">
                                     <a href={microsoftStoreUrl} target="_blank" rel="noopener noreferrer" className="inline-block transition-transform hover:scale-[1.02] active:scale-[0.98] rounded-[2px] overflow-hidden flex-shrink-0">

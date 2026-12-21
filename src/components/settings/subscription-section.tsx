@@ -4,7 +4,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Check, ArrowRight, Loader2, ShieldCheck, Star, Store, Award } from 'lucide-react';
+import { Check, ArrowRight, Loader2, ShieldCheck, Star, Store, Award, TrendingUp } from 'lucide-react';
 import type { UserProfile, BusinessInstance } from '@/types';
 import { useFirestore, auth } from '@/firebase';
 import { writeBatch, doc, serverTimestamp, collection, addDoc } from 'firebase/firestore';
@@ -19,7 +19,14 @@ import { Label } from '../ui/label';
 import useDodoPayments from '@/hooks/use-dodopayments';
 import { track } from '@vercel/analytics';
 import { trackMetaInitiateCheckout, trackMetaSubscribe } from '@/lib/meta-pixel';
-import { AI_MONTHLY_LIMITS, FOUNDING_PRO_MONTHLY_NGN, PLAN_MONTHLY_PRICE, effectivePlan, isFoundingMerchant, isPaidPlan, isPaidPlanExpired } from '@/lib/plan';
+import {
+    FOUNDING_PRO_MONTHLY_NGN,
+    PLAN_MONTHLY_PRICE,
+    getPlanCyclePrice,
+    isFoundingMerchant,
+    type BillingCycleId,
+    type PaidPlanId,
+} from '@/lib/plan';
 import { apiBase } from '@/lib/platform';
 import { usePOS } from '@/context/pos-context';
 import { useI18n } from '@/context/i18n-context';
@@ -28,19 +35,23 @@ const PAYSTACK_PUBLIC_KEY = process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY || '';
 
 type PlanDef = {
     name: string;
+    description: string;
     price: number;
     priceUSD: number;
     features: string[];
-    planId: string;
+    planId: PaidPlanId;
+    popular?: boolean;
 };
 
 const getPlans = (t: (key: string) => string): PlanDef[] => [
     {
         name: t('pricing.proName'),
+        description: t('pricing.proDesc'),
         price: PLAN_MONTHLY_PRICE.pro.NGN,
         priceUSD: PLAN_MONTHLY_PRICE.pro.USD,
         features: [
-            `${t('pricing.proF1')} & ${t('pricing.proF2')}`,
+            t('pricing.proF1'),
+            t('pricing.proF2'),
             t('pricing.proF3'),
             t('pricing.proF4'),
             t('pricing.proF5'),
@@ -49,41 +60,67 @@ const getPlans = (t: (key: string) => string): PlanDef[] => [
             t('pricing.proF8'),
             t('pricing.proF9'),
             t('pricing.proF10'),
-            t('pricing.proF12'),
-            t('pricing.proF11'),
-            t('pricing.proF13'),
-            t('pricing.proF14'),
         ],
         planId: 'pro',
     },
     {
+        name: t('pricing.growthName'),
+        description: t('pricing.growthDesc'),
+        price: PLAN_MONTHLY_PRICE.growth.NGN,
+        priceUSD: PLAN_MONTHLY_PRICE.growth.USD,
+        features: [
+            t('pricing.growthF1'),
+            t('pricing.growthF12'),
+            t('pricing.growthF2'),
+            t('pricing.growthF3'),
+            t('pricing.growthF11'),
+            t('pricing.growthF4'),
+            t('pricing.growthF5'),
+            t('pricing.growthF6'),
+            t('pricing.growthF7'),
+            t('pricing.growthF8'),
+            t('pricing.growthF9'),
+            t('pricing.growthF10'),
+        ],
+        planId: 'growth',
+        popular: true,
+    },
+    {
         name: t('pricing.bizName'),
+        description: t('pricing.bizDesc'),
         price: PLAN_MONTHLY_PRICE.business.NGN,
         priceUSD: PLAN_MONTHLY_PRICE.business.USD,
         features: [
             t('pricing.bizF1'),
             t('pricing.bizF2'),
-            t('pricing.bizF8'),
-            t('pricing.bizF9'),
             t('pricing.bizF3'),
             t('pricing.bizF4'),
             t('pricing.bizF5'),
             t('pricing.bizF6'),
             t('pricing.bizF7'),
+            t('pricing.bizF8'),
+            t('pricing.bizF9'),
             t('pricing.bizF10'),
-            t('pricing.bizF11'),
-            t('pricing.bizF12'),
         ],
         planId: 'business',
     }
 ];
 
-const billingCycles = [
+const billingCycles: Array<{ id: BillingCycleId; months: number; label: string; discount: number }> = [
     { id: '1m', months: 1, label: '1 month', discount: 0 },
     { id: '3m', months: 3, label: '3 months', discount: 5 }, // 5% off
     { id: '6m', months: 6, label: '6 months', discount: 10 }, // 10% off
-    { id: '12m', months: 12, label: '1 year', discount: 15 }, // 15% off
+    { id: '12m', months: 12, label: '1 year', discount: 15 }, // 15% off NGN / clean annual USD
 ];
+
+function formatCurrencyAmount(amount: number, currency: 'NGN' | 'USD'): string {
+    const symbol = currency === 'NGN' ? '₦' : '$';
+    const hasCents = currency === 'USD' && Math.abs(amount - Math.round(amount)) > 0.001;
+    return `${symbol}${amount.toLocaleString(undefined, {
+        minimumFractionDigits: hasCents ? 2 : 0,
+        maximumFractionDigits: hasCents ? 2 : 0,
+    })}`;
+}
 
 // New self-contained button component using custom hook
 const PaystackSubscriptionButton = ({ 
@@ -466,17 +503,15 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
         business: businessInstance as any,
     });
     const [processingPlan, setProcessingPlan] = useState<string | null>(null);
-    const [globalCycleId, setGlobalCycleId] = useState('12m');
-    const [activeSelection, setActiveSelection] = useState<{ planId: string, cycleId: string }>({ planId: 'pro', cycleId: '12m' });
+    const [activeSelection, setActiveSelection] = useState<{ planId: PaidPlanId; cycleId: BillingCycleId }>({
+        planId: businessInstance?.plan === 'business' ? 'business' : businessInstance?.plan === 'pro' ? 'pro' : 'growth',
+        cycleId: '12m',
+    });
     const { currency, isResolved: isRegionResolved } = usePricingCurrency(
         (businessInstance as any)?.country || (businessInstance as any)?.settings?.country || (userProfile as any)?.country
     );
 
-    const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
-    const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    const isMobileApp = isTauri && isMobile;
-
-    const handleCycleChange = (planId: string, cycleId: string) => {
+    const handleCycleChange = (planId: PaidPlanId, cycleId: BillingCycleId) => {
         setActiveSelection({ planId, cycleId });
     };
 
@@ -507,27 +542,45 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
 
     return (
         <div className="space-y-6 mt-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
                 {plans.map((plan) => {
                     const isSelectedPlan = activeSelection.planId === plan.planId;
                     const visualCycleId = isSelectedPlan ? activeSelection.cycleId : '';
-                    const computationCycleId = isSelectedPlan ? activeSelection.cycleId : '1m';
+                    const computationCycleId: BillingCycleId = isSelectedPlan ? activeSelection.cycleId : '1m';
                     
                     const selectedCycle = billingCycles.find(c => c.id === computationCycleId)!;
                     const hasFoundingProLock = foundingMerchant && plan.planId === 'pro' && currency === 'NGN';
-                    const standardBasePrice = currency === 'NGN' ? plan.price : (plan as any).priceUSD;
+                    const standardBasePrice = currency === 'NGN' ? plan.price : plan.priceUSD;
                     const displayBasePrice = hasFoundingProLock ? FOUNDING_PRO_MONTHLY_NGN : standardBasePrice;
-                    const finalAmount = Math.round(displayBasePrice * selectedCycle.months * (1 - selectedCycle.discount / 100));
+                    const finalAmount = getPlanCyclePrice(plan.planId, selectedCycle.id, currency, {
+                        foundingProLock: hasFoundingProLock,
+                    });
                     
                     const isCurrentPlan = plan.planId === businessInstance.plan;
 
                     return (
-                        <Card key={plan.name} className={`flex flex-col ${isCurrentPlan ? 'border-primary ring-1 ring-primary/20' : ''}`}>
+                        <Card
+                            key={plan.planId}
+                            className={`relative flex flex-col ${
+                                isCurrentPlan
+                                    ? 'border-primary ring-1 ring-primary/30'
+                                    : plan.popular
+                                        ? 'border-primary/70 ring-1 ring-primary/15 shadow-md'
+                                        : ''
+                            }`}
+                        >
+                            {plan.popular && !isCurrentPlan && (
+                                <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-primary text-primary-foreground text-[11px] font-bold px-3 py-0.5 rounded-full shadow-sm whitespace-nowrap">
+                                    ★ {t('pricing.mostPopular')}
+                                </span>
+                            )}
                             <CardHeader>
                                 <div className="flex justify-between items-start gap-2">
                                     <CardTitle className="flex items-center gap-2">
                                         {plan.planId === 'pro' ? (
                                             <Star className="h-5 w-5 text-indigo-500 shrink-0" />
+                                        ) : plan.planId === 'growth' ? (
+                                            <TrendingUp className="h-5 w-5 text-primary shrink-0" />
                                         ) : (
                                             <Store className="h-5 w-5 text-amber-500 shrink-0" />
                                         )}
@@ -543,7 +596,8 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                         {isCurrentPlan && <Badge variant="secondary" className="font-bold">Current Plan</Badge>}
                                     </div>
                                 </div>
-                                <CardDescription>
+                                <p className="text-xs text-muted-foreground pt-1">{plan.description}</p>
+                                <CardDescription className="pt-2">
                                     {!isRegionResolved ? (
                                         <div className="h-9 w-36 rounded-md bg-muted animate-pulse" aria-label="Loading regional pricing" />
                                     ) : (
@@ -555,7 +609,7 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                                     </span>
                                                 )}
                                                 <span className="text-3xl font-bold text-foreground">
-                                                    {currency === 'NGN' ? '₦' : '$'}{displayBasePrice.toLocaleString()}
+                                                    {formatCurrencyAmount(displayBasePrice, currency)}
                                                 </span>
                                                 <span className="text-muted-foreground">/ month</span>
                                             </div>
@@ -581,8 +635,8 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                             <CardContent className="flex-grow space-y-6">
                                 <ul className="space-y-2">
                                     {plan.features.map(feature => (
-                                        <li key={feature} className="flex items-center gap-2 text-sm">
-                                            <Check className="h-4 w-4 text-primary shrink-0" />
+                                        <li key={feature} className="flex items-start gap-2 text-xs sm:text-sm">
+                                            <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                                             <span>{feature}</span>
                                         </li>
                                     ))}
@@ -592,20 +646,26 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                     <Label className="text-xs font-semibold text-muted-foreground uppercase">Billing Cycle</Label>
                                     <RadioGroup 
                                         value={visualCycleId}
-                                        onValueChange={(value) => handleCycleChange(plan.planId, value)}
+                                        onValueChange={(value) => handleCycleChange(plan.planId, value as BillingCycleId)}
                                         className="grid gap-2"
                                     >
                                         {billingCycles.map(cycle => {
-                                            const standardDiscountedNGN = Math.round(plan.price * cycle.months * (1 - cycle.discount / 100));
-                                            const activeMonthlyNGN = hasFoundingProLock ? FOUNDING_PRO_MONTHLY_NGN : plan.price;
-                                            const discountedPriceNGN = Math.round(activeMonthlyNGN * cycle.months * (1 - cycle.discount / 100));
-                                            const discountedPriceUSD = ((plan as any).priceUSD * cycle.months) * (1 - cycle.discount / 100);
+                                            const standardCycleTotal = getPlanCyclePrice(plan.planId, cycle.id, currency);
+                                            const activeCycleTotal = getPlanCyclePrice(plan.planId, cycle.id, currency, {
+                                                foundingProLock: hasFoundingProLock,
+                                            });
+                                            const badgeLabel =
+                                                cycle.id === '12m' && currency === 'USD'
+                                                    ? '2 MONTHS FREE'
+                                                    : cycle.discount > 0
+                                                        ? `-${cycle.discount}% OFF`
+                                                        : null;
 
                                             return (
                                                 <Label 
                                                     key={cycle.id}
                                                     htmlFor={`${plan.planId}-${cycle.id}`}
-                                                    className={`flex items-center justify-between p-3 border rounded-md cursor-pointer transition-colors ${
+                                                    className={`flex items-center justify-between p-2.5 border rounded-md cursor-pointer transition-colors ${
                                                         visualCycleId === cycle.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
                                                     }`}
                                                 >
@@ -613,7 +673,7 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                                         <RadioGroupItem value={cycle.id} id={`${plan.planId}-${cycle.id}`} className="mt-0.5 shrink-0" />
                                                         <div className="flex flex-col">
                                                             <span className="text-sm font-medium">{cycle.label}</span>
-                                                            {cycle.discount > 0 && <span className="text-[10px] text-green-600 font-bold">-{cycle.discount}% OFF</span>}
+                                                            {badgeLabel && <span className="text-[10px] text-green-600 font-bold">{badgeLabel}</span>}
                                                         </div>
                                                     </div>
                                                     <div className="text-right flex items-baseline gap-1.5">
@@ -623,11 +683,11 @@ export default function SubscriptionSection({ userProfile, businessInstance }: {
                                                             <>
                                                                 {hasFoundingProLock && (
                                                                     <span className="text-xs text-muted-foreground line-through">
-                                                                        ₦{standardDiscountedNGN.toLocaleString()}
+                                                                        {formatCurrencyAmount(standardCycleTotal, currency)}
                                                                     </span>
                                                                 )}
-                                                                <span className="text-sm font-bold">
-                                                                    {currency === 'NGN' ? '₦' : '$'}{currency === 'NGN' ? discountedPriceNGN.toLocaleString() : discountedPriceUSD.toLocaleString()}
+                                                                <span className="text-sm font-bold tabular-nums">
+                                                                    {formatCurrencyAmount(activeCycleTotal, currency)}
                                                                 </span>
                                                             </>
                                                         )}

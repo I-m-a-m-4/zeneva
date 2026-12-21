@@ -209,7 +209,7 @@ const USE_CASES: UseCase[] = [
     icon: Store,
     pain: 'One person runs the whole shop, the power and the data are both unreliable, and there is no software budget.',
     solves: [
-      { label: '14-day free Pro trial', detail: 'Start automatically on full Pro features — unlimited products, up to 5 staff, offline POS, and 3 Zen AI trial credits. No card needed.' },
+      { label: '14-day free Pro trial', detail: 'Start automatically on full Pro features — up to 1,500 products, 3 staff, 1 branch, offline POS, and Smart Bulk Import. No card needed.' },
       { label: 'Runs on what you own', detail: 'Windows and macOS desktop, Android, iOS, or just the browser.' },
       { label: 'Your data always stays yours', detail: 'If a trial or plan ends, your account enters Read-Only mode with all sales, receipts, and stock records safely preserved until you upgrade.' },
     ],
@@ -254,9 +254,9 @@ const PLATFORMS: { icon: IconType; label: string; detail: string }[] = [
  * approximation of them, so change both together or neither.
  */
 const PLANS = [
-  { name: 'Starter', price: 'Free', products: '50 products', staff: '1 staff account', ai: '3 Zen AI credits a month' },
-  { name: 'Pro', price: 'NGN 13,000 / $10 a month', products: 'Unlimited products', staff: '5 staff accounts', ai: '150 Zen AI credits a month', featured: true },
-  { name: 'Business', price: 'NGN 33,000 / $30 a month', products: 'Unlimited products', staff: 'Unlimited staff', ai: '600 Zen AI credits a month' },
+  { name: 'Pro', price: 'NGN 13,000 / $10 a month', products: 'Up to 1,500 products · 1 branch', staff: 'Up to 3 staff accounts', ai: '150 Zen AI credits/mo (10 vision/day)' },
+  { name: 'Growth', price: 'NGN 22,000 / $20 a month', products: 'Up to 5,000 products · Up to 3 branches · Dual-Screen Display', staff: 'Up to 10 staff accounts', ai: '300 Zen AI credits/mo (12 vision/day)', featured: true },
+  { name: 'Business', price: 'NGN 33,000 / $30 a month', products: 'Unlimited products & branches', staff: 'Unlimited staff accounts', ai: '600 Zen AI credits/mo (15 vision/day)' },
 ];
 
 /**

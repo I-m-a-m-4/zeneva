@@ -129,7 +129,7 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
             {!hasBranchAccess && (
               <div className="flex items-center gap-1 bg-muted text-muted-foreground text-[9px] uppercase px-1.5 py-0.5 rounded-sm font-bold">
                 <Lock className="w-2.5 h-2.5" />
-                Pro
+                Growth
               </div>
             )}
           </DropdownMenuItem>
@@ -138,11 +138,11 @@ export function BranchSwitcher({ variant = 'sidebar', className }: BranchSwitche
 
       <Dialog open={showProModal} onOpenChange={setShowProModal}>
         <DialogContent className="max-w-lg p-0 border-none bg-transparent shadow-none">
-          <DialogTitle className="sr-only">Upgrade to Pro</DialogTitle>
+          <DialogTitle className="sr-only">Upgrade to Growth</DialogTitle>
           <FeatureGateUpgradeCard 
             featureName="Multi-Branch Management"
-            featureDescription="Add and manage multiple store locations effortlessly. Keep inventory in sync across all your branches."
-            requiredPlan="pro"
+            featureDescription="Add and manage up to 3 store locations on Growth (or unlimited on Business). Keep inventory synced across all your branches."
+            requiredPlan="growth"
             icon={Store}
             currency={currency}
             featurePoints={[

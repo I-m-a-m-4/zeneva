@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link'; // Import Link
 import { usePOS } from '@/context/pos-context';
-import { featurePlan, hasBusinessFeatures } from '@/lib/plan';
+import { featurePlan, hasGrowthFeatures } from '@/lib/plan';
 import { useBranch } from '@/context/branch-context';
 import { collection, query, orderBy, limit, startAfter, onSnapshot, getDocs } from 'firebase/firestore';
 import { useCollection, useFirestore, useUser, useMemoFirebase } from '@/firebase';
@@ -223,7 +223,7 @@ function AuditLogPageContent() {
      * to give the same answer twice.
      */
     const handleScan = async () => {
-        if (!hasBusinessFeatures(business)) {
+        if (!hasGrowthFeatures(business)) {
             setIsUpgradeModalOpen(true);
             return;
         }
@@ -536,11 +536,11 @@ export default function AuditLogPage() {
         <div className="space-y-6">
             <PageTitle title="Audit Log" subtitle="Track important actions taken in your business." />
             <FeatureGate
-                requiredPlan="business"
+                requiredPlan="growth"
                 currentPlan={featurePlan(business)}
                 hasLifetimeAccess={business?.accessLevel === 'lifetime'}
-                featureName="Audit Log"
-                featureDescription="Keep a detailed, secure record of all critical system events to enhance security and accountability."
+                featureName="Loss Prevention & Deep Audit Log"
+                featureDescription="Track critical events and run automated loss-prevention forensics across cashiers, voids, and price overrides."
                 icon={ShieldCheck}
                 featurePoints={[
                     { title: "Activity Tracking", description: "Monitor all user actions and system events seamlessly." },

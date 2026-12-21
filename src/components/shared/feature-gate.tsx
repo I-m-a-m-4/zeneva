@@ -6,6 +6,20 @@ import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePricingCurrency } from '@/hooks/use-pricing-currency';
+import { PLAN_MONTHLY_PRICE, type PaidPlanId, type PlanId } from '@/lib/plan';
+
+const PLAN_DISPLAY_NAME: Record<PaidPlanId, string> = {
+  pro: 'Pro',
+  growth: 'Growth',
+  business: 'Business',
+};
+
+function formatPlanMonthlyStart(plan: PaidPlanId, currency: 'NGN' | 'USD'): string {
+  const prices = PLAN_MONTHLY_PRICE[plan] || PLAN_MONTHLY_PRICE.pro;
+  return currency === 'NGN'
+    ? `₦${prices.NGN.toLocaleString()}`
+    : `$${prices.USD.toLocaleString()}`;
+}
 
 const AnalyticsIcon = ({ className }: { className?: string }) => (
   <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
@@ -98,12 +112,13 @@ interface FeaturePoint {
 }
 
 interface FeatureGateProps {
-  children: React.ReactNode;
-  requiredPlan: 'pro' | 'business';
-  currentPlan: 'starter' | 'pro' | 'business' | undefined;
+  children?: React.ReactNode;
+  requiredPlan: PaidPlanId;
+  currentPlan: PlanId | undefined;
   hasLifetimeAccess: boolean;
   featureName: string;
-  featureDescription: string;
+  featureDescription?: string;
+  description?: string;
   featurePoints?: FeaturePoint[];
   icon?: React.ElementType;
   className?: string;
@@ -120,6 +135,7 @@ export default function FeatureGate({
   hasLifetimeAccess,
   featureName,
   featureDescription,
+  description,
   featurePoints,
   icon: Icon = BarChart2,
   className,
@@ -128,16 +144,19 @@ export default function FeatureGate({
   bypass,
   variant = 'full',
 }: FeatureGateProps) {
-  const planHierarchy = {
+  const resolvedDescription = featureDescription || description || '';
+  const planHierarchy: Record<PlanId, number> = {
     starter: 0,
     pro: 1,
-    business: 2,
+    growth: 2,
+    business: 3,
   };
 
-  const userPlanLevel = planHierarchy[currentPlan || 'starter'];
-  const requiredPlanLevel = planHierarchy[requiredPlan];
+  const userPlanLevel = planHierarchy[currentPlan || 'starter'] ?? 0;
+  const requiredPlanLevel = planHierarchy[requiredPlan] ?? 1;
 
   const hasAccess = bypass || hasLifetimeAccess || userPlanLevel >= requiredPlanLevel;
+  const planLabel = PLAN_DISPLAY_NAME[requiredPlan] || 'Pro';
 
   const { currency } = usePricingCurrency();
 
@@ -157,7 +176,7 @@ export default function FeatureGate({
   const UpgradeNotice = () => (
     <FeatureGateUpgradeCard
       featureName={featureName}
-      featureDescription={featureDescription}
+      featureDescription={resolvedDescription}
       requiredPlan={requiredPlan}
       icon={Icon}
       featurePoints={featurePoints}
@@ -168,23 +187,27 @@ export default function FeatureGate({
   const RichSectionNotice = () => (
     <div className="bg-background border rounded-xl shadow-xl max-w-sm w-full p-4 text-left border-orange-100 dark:border-orange-950/40 relative z-20">
         <h3 className="text-base font-bold tracking-tight mb-0.5 text-stone-900 dark:text-stone-100">Unlock {featureName}</h3>
-        <p className="text-muted-foreground text-xs leading-normal mb-3">{featureDescription}</p>
+        <p className="text-muted-foreground text-xs leading-normal mb-3">{resolvedDescription}</p>
         
         <div className="bg-gradient-to-r from-orange-50 via-orange-50/50 to-transparent dark:from-orange-950/10 dark:via-orange-950/5 to-transparent rounded-lg p-3 mb-3 border border-orange-100/50 dark:border-orange-950/20">
             <h4 className="text-xs font-bold text-orange-950 dark:text-orange-400 mb-1">
-                Upgrade to {requiredPlan === 'business' ? 'Business' : 'Pro'}
+                Upgrade to {planLabel}
             </h4>
             <p className="text-[11px] text-stone-700 dark:text-stone-300 font-medium">
-                Unlocks reports, Zen AI tools, and unlimited products/inventory.
+                {requiredPlan === 'business'
+                    ? 'Unlocks unlimited products, unlimited branches & staff, CRM+, ABC analytics, and Zeneva Terminal.'
+                    : requiredPlan === 'growth'
+                        ? 'Unlocks up to 5,000 products, 3 branches, 10 staff, Dual-Screen Display, and Pro analytics.'
+                        : 'Unlocks up to 1,500 products, 3 staff, offline POS, Smart Bulk Import, and Zen AI.'}
             </p>
         </div>
 
         <div className="flex items-center justify-between gap-4">
             <Button asChild size="sm" className="text-[11px] h-8 px-3.5 bg-orange-600 hover:bg-orange-700 text-white font-medium">
-                <Link href="/billing">Get {requiredPlan === 'business' ? 'Business' : 'Pro'}</Link>
+                <Link href="/billing">Get {planLabel}</Link>
             </Button>
             <div className="text-[11px] text-muted-foreground font-medium">
-                Starting at <span className="font-semibold text-foreground">{currency === 'NGN' ? (requiredPlan === 'business' ? '₦33,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo</span>.
+                Starting at <span className="font-semibold text-foreground">{formatPlanMonthlyStart(requiredPlan, currency)}/mo</span>.
             </div>
         </div>
     </div>
@@ -196,7 +219,7 @@ export default function FeatureGate({
         
         <div className="bg-gradient-to-r from-orange-50/70 via-orange-50/30 to-transparent dark:from-orange-950/10 dark:via-orange-950/5 to-transparent rounded-lg p-2.5 mb-2.5 border border-orange-100/30 dark:border-orange-950/10">
             <h4 className="text-xs font-bold text-orange-950 dark:text-orange-400 mb-0.5">
-                Requires {requiredPlan === 'business' ? 'Business' : 'Pro'} Plan
+                Requires {planLabel} Plan
             </h4>
             <p className="text-[10px] text-stone-700 dark:text-stone-300 leading-tight">
                 Unlock detailed statistics, AI analytics, and more.
@@ -208,7 +231,7 @@ export default function FeatureGate({
                 <Link href="/billing">Upgrade</Link>
             </Button>
             <div className="text-[10px] text-muted-foreground">
-                {currency === 'NGN' ? (requiredPlan === 'business' ? '₦33,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo
+                {formatPlanMonthlyStart(requiredPlan, currency)}/mo
             </div>
         </div>
     </div>
@@ -254,12 +277,13 @@ export function FeatureGateUpgradeCard({
 }: {
   featureName: string;
   featureDescription: string;
-  requiredPlan: 'pro' | 'business';
+  requiredPlan: PaidPlanId;
   icon?: React.ElementType;
   featurePoints?: { title: string; description: string }[];
   currency?: 'USD' | 'NGN';
   onUpgradeClick?: () => void;
 }) {
+  const planLabel = PLAN_DISPLAY_NAME[requiredPlan] || 'Pro';
   const defaultFeaturePoints = [
     { title: "Analytical Reports", description: "Get full access to detailed business graphs and analytics." },
     { title: "AI Executive Briefing", description: "Obtain automated ratings and smart health advice for your store." },
@@ -301,10 +325,10 @@ export function FeatureGateUpgradeCard({
 
         <div className="space-y-3 pt-2">
             <Button asChild onClick={onUpgradeClick} className="w-full h-12 bg-orange-400 hover:bg-orange-500 text-white hover:text-white font-extrabold rounded-full shadow-md hover:scale-[1.01] active:scale-95 transition-all duration-300">
-                <Link href="/billing">Get {requiredPlan === 'business' ? 'Business' : 'Pro'} Plan</Link>
+                <Link href="/billing">Get {planLabel} Plan</Link>
             </Button>
             <div className="text-xs text-muted-foreground font-semibold">
-                Starting at <span className="font-extrabold text-foreground">{currency === 'NGN' ? (requiredPlan === 'business' ? '₦33,000' : '₦13,000') : (requiredPlan === 'business' ? '$30' : '$10')}/mo</span>.
+                Starting at <span className="font-extrabold text-foreground">{formatPlanMonthlyStart(requiredPlan, currency)}/mo</span>.
             </div>
         </div>
     </div>

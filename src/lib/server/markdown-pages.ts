@@ -10,11 +10,13 @@ import { SEO_HUBS } from '@/lib/seo-hubs';
 const SITE_URL = 'https://zeneva.space';
 
 const PRICING_SUMMARY = [
-  '| Plan | Monthly (NGN / USD) | Yearly (NGN / USD) | Staff Accounts | Zen AI Credits | Key Inclusions |',
-  '| :--- | :--- | :--- | :--- | :--- | :--- |',
-  '| **Starter** | ₦0 / $0 | ₦0 / $0 | 1 | — | Unlimited products, unlimited offline sales & receipts, basic analytics, no card required |',
-  '| **Pro** | ₦13,000 / $10 | ₦132,600 / $100 | Up to 5 | 150 / month | Everything in Starter + RBAC permissions, barcode POS, debt & invoice ledger, WhatsApp receipts |',
-  '| **Business** | ₦33,000 / $30 | ₦336,600 / $300 | Unlimited | 600 / month | Everything in Pro + multi-branch stock transfers, pure-arithmetic peer-median loss forensics |',
+  '> Every new store starts with a free 14-day Pro trial — no credit card required.',
+  '',
+  '| Plan | Monthly (NGN / USD) | Yearly (NGN / USD) | Products | Staff & Branches | Zen AI Credits | Key Inclusions |',
+  '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+  '| **Pro** | ₦13,000 / $10 | ₦132,600 / $100 | Up to 1,500 | Up to 3 staff · 1 branch | 150 / month | Offline Desktop + Android POS, barcode scanning, ESC/POS printing, WhatsApp/PDF receipts, Online Storefront, 7-Source Smart Import |',
+  '| **Growth ★** | ₦22,000 / $20 | ₦224,400 / $200 | Up to 5,000 | Up to 10 staff · Up to 3 branches | 300 / month | Everything in Pro + Dual-Screen Customer Display, multi-branch stock sync, debt ledger & partial payments, FEFO expiry, loss prevention forensics, Pro reports & webhooks |',
+  '| **Business** | ₦33,000 / $30 | ₦336,600 / $300 | Unlimited | Unlimited staff & branches | 600 / month | Everything in Growth + ABC velocity, AI Business Rating, CRM+, Integrated Zeneva Terminal (anti-theft), 24/7 dedicated support |',
 ].join('\n');
 
 function renderHomeMarkdown(): string {
@@ -85,9 +87,9 @@ function renderPricingMarkdown(): string {
     PRICING_SUMMARY,
     '',
     '## Pricing Policy & Guarantees',
-    '- **No credit card required** for the Starter plan (₦0 / $0).',
+    '- **No credit card required** for the automatic 14-day free Pro trial.',
     '- **No per-device tax**: Running two tills in one shop on Pro still costs ₦13,000 / $10 per month total.',
-    '- **Annual discount**: 15% off on 12-month billing (save ₦23,400 on Pro or ₦59,400 on Business).',
+    '- **Multi-month discounts**: 3 months (5% off), 6 months (10% off), and 12 months (15% off NGN — save ₦23,400 on Pro, ₦39,600 on Growth, or ₦59,400 on Business).',
     '- **Full data ownership**: Export your products, customers, and sales to CSV/Excel anytime.',
   ].join('\n');
 }

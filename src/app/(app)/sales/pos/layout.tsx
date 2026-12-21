@@ -8,6 +8,7 @@ import { usePOS } from "@/context/pos-context";
 import { isCoreFeatureBlocked } from "@/lib/plan";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CustomerDisplayPosControl } from "@/components/pos/customer-display-sync";
 
 const steps = [
   { name: "Select Products", path: "/sales/pos/select-products" },
@@ -24,7 +25,7 @@ export default function POSLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="px-2 py-6 sm:px-6 sm:py-6 mx-auto w-full max-w-[2000px]">
-      <nav aria-label="Progress" className="mb-8 no-print">
+      <nav aria-label="Progress" className="mb-8 no-print flex items-center justify-between gap-4 flex-wrap">
         <ol role="list" className="flex items-center">
           {steps.map((step, stepIdx) => (
             <li
@@ -76,6 +77,7 @@ export default function POSLayout({ children }: { children: React.ReactNode }) {
             </li>
           ))}
         </ol>
+        <CustomerDisplayPosControl />
       </nav>
       {children}
     </div>

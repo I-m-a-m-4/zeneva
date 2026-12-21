@@ -2,13 +2,13 @@ import { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: 'Pricing Plans | Zeneva Retail OS',
-  description: 'Explore transparent pricing for Zeneva. From our Starter plan to Enterprise-grade infrastructure, find the perfect retail operating system to scale your business globally.',
+  description: 'Start with a free 14-day Pro trial (no card required), then choose Pro (₦13,000/mo), Growth (₦22,000/mo), or Business (₦33,000/mo). Transparent retail POS & inventory pricing.',
   alternates: {
     canonical: '/pricing'
   },
   openGraph: {
-    title: 'Zeneva Pricing - Flexible Plans for Growth-Minded Retailers',
-    description: 'Start for free or scale globally with our Pro and Enterprise tiers. No hidden fees, just high-performance retail software for inventory and POS management.',
+    title: 'Zeneva Pricing - Pro, Growth & Business Plans for Modern Retailers',
+    description: 'Every new store starts with a free 14-day Pro trial. Scale effortlessly across Pro, Growth (multi-branch), and Business (unlimited).',
   }
 };
 

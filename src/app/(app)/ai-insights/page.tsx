@@ -357,7 +357,9 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
         description: `You have reached your daily limit of ${imageDailyLimit} images on ${plan}. ${
           plan === 'business'
             ? 'Your allowance resets tomorrow.'
-            : 'Upgrade to Business for 15 image scans per day.'
+            : plan === 'growth'
+              ? 'Upgrade to Business for 15 image scans per day.'
+              : 'Upgrade to Growth (12/day) or Business (15/day) for more daily scans.'
         }`,
         variant: 'destructive',
       });
@@ -1358,7 +1360,9 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
                                 description: `You have reached your limit of ${imageDailyLimit} images today. ${
                                   plan === 'business'
                                     ? 'Your limit resets tomorrow.'
-                                    : 'Upgrade to Business for 15 image scans per day.'
+                                    : plan === 'growth'
+                                      ? 'Upgrade to Business for 15 image scans per day.'
+                                      : 'Upgrade to Growth (12/day) or Business (15/day) for more daily scans.'
                                 }`,
                                 variant: 'destructive',
                               });
@@ -1763,7 +1767,9 @@ function ZenAIChat({ businessId, user, firestore }: { businessId: string; user: 
                           description: `You have reached your limit of ${imageDailyLimit} images today. ${
                             plan === 'business'
                               ? 'Your limit resets tomorrow.'
-                              : 'Upgrade to Business for 15 image scans per day.'
+                              : plan === 'growth'
+                                ? 'Upgrade to Business for 15 image scans per day.'
+                                : 'Upgrade to Growth (12/day) or Business (15/day) for more daily scans.'
                           }`,
                           variant: 'destructive',
                         });

@@ -43,8 +43,8 @@ Zeneva communicates directly with retail hardware:
 | Feature / Metric | Zeneva | Loyverse | Square POS | Bumpa | QuickBooks POS (Discontinued) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Offline Architecture** | **True Local SQLite** (`zeneva.db`) + Auto-sync | Local tablet app cache | Basic offline card queue (US/EU/APAC only, 24h expiry) | Mobile offline order logging (storefront-first, not local SQLite desktop POS) | Legacy desktop software |
-| **Starter Tier** | **₦0 / $0 Starter** (1 user, unlimited products & receipts, offline POS) | Free basic POS (paid USD add-ons for staff/inventory) | Free POS (2.6% + 10¢ per card swipe, unsupported in Africa) | Paid tiered Naira plans | Discontinued |
-| **Monthly Pricing** | ₦0 Starter · ₦13,000 ($10) Pro · ₦33,000 ($30) Business (per business) | Free + $5–$25/mo USD per add-on per store/staff | $0 basic + $89/mo/loc Retail Plus + card fees | Tiered Naira plans (typically quarterly/annual) | $1,200+ upfront (Historic) |
+| **Free Trial** | **14-Day Free Pro Trial** (up to 1,500 products, 3 staff, 1 branch, offline POS — no card) | Free basic POS (paid USD add-ons for staff/inventory) | Free POS (2.6% + 10¢ per card swipe, unsupported in Africa) | Paid tiered Naira plans | Discontinued |
+| **Monthly Pricing** | ₦13,000 ($10) Pro · ₦22,000 ($20) Growth · ₦33,000 ($30) Business (per business) | Free + $5–$25/mo USD per add-on per store/staff | $0 basic + $89/mo/loc Retail Plus + card fees | Tiered Naira plans (typically quarterly/annual) | $1,200+ upfront (Historic) |
 | **Thermal Receipt Printing** | **Native ESC/POS** (USB, Bluetooth, Ethernet) | Requires proprietary print drivers | Requires proprietary Square hardware | None / Basic browser print | Complex Windows drivers |
 | **WhatsApp Receipts** | **One-Click Automated** WhatsApp dispatch | No native WhatsApp receipts | SMS/Email only (US/UK) | Manual link sharing | None |
 | **AI Demand Forecasting** | **Zen AI Integrated** (46 typed server tools) | None | Basic predictive analytics | None | None |
@@ -79,9 +79,10 @@ Zeneva centralizes inventory across multiple store branches and warehouses. Owne
 Zen AI acts as an automated inventory sentinel. It analyzes sales velocity, lead times, and seasonal purchase trends to generate restocking proposals. Zen AI tools operate under a **Strict Security Boundary**: the AI cannot mutate database records directly. It issues structured proposal cards that require explicit merchant approval before committing via `addToQueue`.
 
 ### 5. What are the subscription costs and limits?
-- **Starter**: 1 staff account, unlimited products, unlimited sales and thermal/WhatsApp receipts, offline POS, essential inventory, customer directory. **₦0 / $0 per month** (no card required).
-- **Pro**: Everything in Starter, plus 5 staff accounts, role-based access control (RBAC), barcode POS, debt management, and 150 Zen AI credits/month. **₦13,000 / $10 per month** (₦132,600 / $100 yearly).
-- **Business**: Everything in Pro, plus unlimited staff accounts, multi-branch operations, peer-median loss prevention forensics, and 600 Zen AI credits/month. **₦33,000 / $30 per month** (₦336,600 / $300 yearly).
+- **14-Day Free Pro Trial**: Every new store automatically starts with 14 days of Pro access (up to 1,500 products, 3 staff, 1 branch, offline POS, Smart Bulk Import, Online Storefront) — no credit card required.
+- **Pro**: Up to 1,500 products, unlimited sales, up to 3 staff accounts, 1 branch, offline Desktop + Android POS, barcode scanning, ESC/POS thermal printing, WhatsApp & PDF receipts, Online Storefront, 7-Source Smart Bulk Import, and 150 Zen AI credits/month (10 vision imgs/day). **₦13,000 / $10 per month** (₦132,600 / $100 yearly).
+- **Growth ★ (Most Popular)**: Everything in Pro, plus up to 5,000 products, up to 10 staff accounts (RBAC), up to 3 branches with stock sync, Dual-Screen Customer Display (live cart & two-way touch), customer debt ledger & partial payments, FEFO batch expiry, loss prevention forensics, Pro reports, automated email receipts, webhooks, and 300 Zen AI credits/month (12 vision imgs/day). **₦22,000 / $20 per month** (₦224,400 / $200 yearly).
+- **Business**: Everything in Growth, plus unlimited products, unlimited staff & branches, ABC inventory velocity, AI Business Rating, CRM+, Integrated Zeneva Terminal (anti-theft), global multi-branch expense reconciliation, 24/7 dedicated support, and 600 Zen AI credits/month (15 vision imgs/day). **₦33,000 / $30 per month** (₦336,600 / $300 yearly).
 
 ---
 

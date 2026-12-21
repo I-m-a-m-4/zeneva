@@ -131,7 +131,7 @@ const UserPlatformsBadges = ({ user }: { user: UserProfile }) => {
   const hasMobile = platforms.some(p => {
     const s = String(p).toLowerCase();
     return s.includes('mobile app') || s.includes('android') || s.includes('ios');
-  }) || ((ua.includes('android') || ua.includes('iphone') || ua.includes('mobile')) && (ua.includes('tauri') || user.deviceType === 'Mobile App'));
+  }) || ((ua.includes('android') || ua.includes('iphone') || ua.includes('mobile')) && (ua.includes('tauri') || ua.includes('zenevamobile') || user.deviceType === 'Mobile App'));
 
   const hasWeb = platforms.some(p => {
     const s = String(p).toLowerCase();
@@ -141,7 +141,7 @@ const UserPlatformsBadges = ({ user }: { user: UserProfile }) => {
   const currentDev = (user.deviceType || '').toLowerCase();
   const currentUa = ((user as any).userAgent || '').toLowerCase();
   const isMsActive = currentDev.includes('desktop') || currentDev.includes('microsoft') || currentDev.includes('windows') || (currentUa.includes('windows') && (currentUa.includes('tauri') || currentDev === 'desktop app'));
-  const isMobileActive = currentDev.includes('mobile app') || currentDev === 'mobile' || currentDev.includes('android') || currentDev.includes('ios');
+  const isMobileActive = currentDev.includes('mobile app') || (currentDev === 'mobile' && hasMobile) || currentDev.includes('android') || currentDev.includes('ios') || currentUa.includes('zenevamobile');
   const isWebActive = !isMsActive && !isMobileActive;
 
   return (
@@ -611,6 +611,7 @@ export default function UsersPage() {
                       <SelectItem value="all">All plans</SelectItem>
                       <SelectItem value="starter">Starter</SelectItem>
                       <SelectItem value="pro">Pro</SelectItem>
+                      <SelectItem value="growth">Growth</SelectItem>
                       <SelectItem value="business">Business</SelectItem>
                       <SelectItem value="lifetime">Lifetime</SelectItem>
                     </SelectContent>
@@ -766,8 +767,8 @@ export default function UsersPage() {
                             )}
                           </TableCell>
                           <TableCell className="hidden xl:table-cell">
-                            <DeviceIcon device={user.deviceType} />
-                            {user.country && <div className="text-[10px] text-muted-foreground">{user.country}</div>}
+                            <UserPlatformsBadges user={user} />
+                            {user.country && <div className="text-[10px] text-muted-foreground mt-0.5">{user.country}</div>}
                           </TableCell>
                           <TableCell className="hidden lg:table-cell">
                             {user.appVersion ? (

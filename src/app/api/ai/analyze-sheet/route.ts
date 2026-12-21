@@ -107,7 +107,9 @@ export async function POST(req: Request) {
           error: `Daily image limit reached. Your plan allows ${dailyLimit} images per day (${usedToday} used today). ${
             plan === 'business'
               ? 'Your allowance resets tomorrow.'
-              : 'Upgrade to Business for 15 image scans per day.'
+              : plan === 'growth'
+                ? 'Upgrade to Business for 15 image scans per day.'
+                : 'Upgrade to Growth (12/day) or Business (15/day) for more daily scans.'
           }`,
           code: 'daily_image_limit_exceeded',
           dailyLimit,

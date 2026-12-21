@@ -70,7 +70,7 @@ export function classifyUserPlatform(user: UserProfile): UserPlatformClassificat
 
     const hasMobileApp = rawPlatforms.some(p => 
         p.includes('mobile app') || p.includes('android') || p.includes('ios')
-    ) || ((ua.includes('android') || ua.includes('iphone') || ua.includes('mobile')) && (ua.includes('tauri') || user.deviceType === 'Mobile App'));
+    ) || ((ua.includes('android') || ua.includes('iphone') || ua.includes('mobile')) && (ua.includes('tauri') || ua.includes('zenevamobile') || user.deviceType === 'Mobile App'));
 
     const hasWeb = rawPlatforms.some(p => 
         p.includes('web') && !p.includes('desktop app')
@@ -107,13 +107,13 @@ export function classifyUserPlatform(user: UserProfile): UserPlatformClassificat
         currentActivePlatform = 'microsoft';
     } else if (
         currentDev.includes('mobile app') || 
-        currentDev === 'mobile' ||
         currentDev.includes('android') || 
         currentDev.includes('ios') ||
-        ((currentUa.includes('android') || currentUa.includes('iphone') || currentUa.includes('mobile')) && (currentUa.includes('tauri') || currentDev === 'mobile app'))
+        (currentDev === 'mobile' && hasMobileApp) ||
+        ((currentUa.includes('android') || currentUa.includes('iphone') || currentUa.includes('mobile')) && (currentUa.includes('tauri') || currentUa.includes('zenevamobile') || currentDev === 'mobile app'))
     ) {
         currentActivePlatform = 'mobile';
-    } else if (currentDev === 'web' || currentDev.includes('browser') || currentUa.length > 0) {
+    } else if (currentDev === 'web' || currentDev === 'mobile' || currentDev.includes('browser') || currentUa.length > 0) {
         currentActivePlatform = 'web';
     } else if (hasMicrosoftApp && !hasMobileApp) {
         currentActivePlatform = 'microsoft';

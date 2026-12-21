@@ -482,10 +482,10 @@ export default function MasteringZenevaClient() {
                 <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-8 text-center md:text-left">
                   <div className="max-w-md">
                     <h3 className="text-2xl md:text-3xl font-semibold tracking-tight mb-3 leading-tight text-slate-950">
-                      Test Zeneva on one till for free
+                      Try Zeneva Pro free for 14 days
                     </h3>
                     <p className="text-slate-600 font-medium text-base">
-                      Start free on one till — offline POS, unlimited products, receipts, and margin tracking included. Upgrade only when you add staff or branches.
+                      Start your free 14-day Pro trial — offline POS, up to 1,500 products, receipts, and margin tracking included. No credit card required.
                     </p>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto">

@@ -42,7 +42,8 @@ export async function run(context: LabContext) {
 
   // ── 1. Plan Entitlements & Expired Subscription Enforcement ──
   assert.equal(BRANCH_LIMITS.starter, 1);
-  assert.equal(BRANCH_LIMITS.pro, 3);
+  assert.equal(BRANCH_LIMITS.pro, 1);
+  assert.equal(BRANCH_LIMITS.growth, 3);
   assert.equal(BRANCH_LIMITS.business, Infinity);
 
   const activeTrialStarter = { id: businessId, plan: 'starter', createdAt: new Date() };
@@ -50,32 +51,37 @@ export async function run(context: LabContext) {
   const legacyStarter = { id: businessId, plan: 'starter' };
   const activePro = { id: businessId, plan: 'pro', trialExpiresAt: futureDate };
   const expiredPro = { id: businessId, plan: 'pro', trialExpiresAt: pastDate };
+  const activeGrowth = { id: businessId, plan: 'growth', trialExpiresAt: futureDate };
+  const expiredGrowth = { id: businessId, plan: 'growth', trialExpiresAt: pastDate };
   const activeBiz = { id: businessId, plan: 'business', trialExpiresAt: futureDate };
   const expiredBiz = { id: businessId, plan: 'business', trialExpiresAt: pastDate };
   const lifetimePro = { id: businessId, plan: 'pro', accessLevel: 'lifetime', trialExpiresAt: pastDate };
   const blockedBiz = { id: businessId, plan: 'business', status: 'blocked', trialExpiresAt: futureDate };
 
-  // Active 30-day free trial enjoys Pro parity (up to 3 branches)
-  assert.equal(hasMultiBranchAccess(activeTrialStarter), true, 'Active 30-day trial unlocks Pro multi-branch access');
-  assert.equal(branchLimit(activeTrialStarter), 3, 'Active 30-day trial gets Pro 3-branch limit');
-  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 1), true);
-  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 2), true);
-  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 3), false, 'Active 30-day trial caps at 3 branches like Pro');
+  // Active Pro trial & paid Pro are single-location (multi-branch starts on Growth: 3 branches)
+  assert.equal(hasMultiBranchAccess(activeTrialStarter), false, 'Active Pro trial stays single-branch (Growth unlocks multi-branch)');
+  assert.equal(branchLimit(activeTrialStarter), 1, 'Active Pro trial gets Pro 1-branch limit');
+  assert.equal(canCreateAdditionalBranch(activeTrialStarter, 1), false);
 
-  // Expired or undated Starter loses multi-branch access immediately
+  // Expired or undated Starter stays single-branch and read-only
   assert.equal(hasMultiBranchAccess(expiredStarter), false, 'Expired Starter trial must not unlock multi-branch');
   assert.equal(canCreateAdditionalBranch(expiredStarter, 1), false);
   assert.equal(hasMultiBranchAccess(legacyStarter), false, 'Undated Starter must not unlock multi-branch');
   assert.equal(canCreateAdditionalBranch(legacyStarter, 1), false);
 
-  assert.equal(hasMultiBranchAccess(activePro), true);
-  assert.equal(branchLimit(activePro), 3);
-  assert.equal(canCreateAdditionalBranch(activePro, 1), true);
-  assert.equal(canCreateAdditionalBranch(activePro, 2), true);
-  assert.equal(canCreateAdditionalBranch(activePro, 3), false, 'Pro must cap at 3 branches');
+  assert.equal(hasMultiBranchAccess(activePro), false, 'Pro is single-location; Growth unlocks up to 3 branches');
+  assert.equal(branchLimit(activePro), 1);
+  assert.equal(canCreateAdditionalBranch(activePro, 1), false);
+  assert.equal(hasMultiBranchAccess(expiredPro), false, 'Expired Pro must not unlock multi-branch');
+  assert.equal(canCreateAdditionalBranch(expiredPro, 1), false);
 
-  assert.equal(hasMultiBranchAccess(expiredPro), false, 'Expired Pro must lose multi-branch access');
-  assert.equal(canCreateAdditionalBranch(expiredPro, 1), false, 'Expired Pro must not create branches');
+  assert.equal(hasMultiBranchAccess(activeGrowth), true, 'Active Growth unlocks multi-branch');
+  assert.equal(branchLimit(activeGrowth), 3);
+  assert.equal(canCreateAdditionalBranch(activeGrowth, 1), true);
+  assert.equal(canCreateAdditionalBranch(activeGrowth, 2), true);
+  assert.equal(canCreateAdditionalBranch(activeGrowth, 3), false, 'Growth must cap at 3 branches');
+  assert.equal(hasMultiBranchAccess(expiredGrowth), false, 'Expired Growth must lose multi-branch access');
+  assert.equal(canCreateAdditionalBranch(expiredGrowth, 1), false, 'Expired Growth must not create branches');
 
   assert.equal(hasMultiBranchAccess(activeBiz), true);
   assert.equal(canCreateAdditionalBranch(activeBiz, 25), true, 'Business allows unlimited branches');

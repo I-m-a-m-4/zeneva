@@ -400,12 +400,12 @@ export async function qualifyReferral(params: {
   // 1. Calculate referee 30-day extension
   const refereeCurrentExpiry = refereeData.trialExpiresAt?.toDate ? refereeData.trialExpiresAt.toDate() : null;
   const refereeNewExpiry = add30Days(refereeCurrentExpiry);
-  const refereePlan = refereeData.plan === 'business' ? 'business' : 'pro';
+  const refereePlan = refereeData.plan === 'business' ? 'business' : refereeData.plan === 'growth' ? 'growth' : 'pro';
 
   // 2. Calculate referrer 30-day extension
   const referrerCurrentExpiry = referrerData.trialExpiresAt?.toDate ? referrerData.trialExpiresAt.toDate() : null;
   const referrerNewExpiry = add30Days(referrerCurrentExpiry);
-  const referrerPlan = referrerData.plan === 'business' ? 'business' : 'pro';
+  const referrerPlan = referrerData.plan === 'business' ? 'business' : referrerData.plan === 'growth' ? 'growth' : 'pro';
 
   const refereeName = refereeData.name || 'Store';
   const referrerName = referrerData.name || 'Store';

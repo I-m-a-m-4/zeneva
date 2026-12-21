@@ -327,6 +327,7 @@ function InventoryPageContent() {
     fetchMoreProducts,
     queuedActions,
     isImpersonating,
+    isProductCatalogPending,
     productSyncError,
     isCatalogUnverified,
     retryProductSync,
@@ -448,7 +449,9 @@ function InventoryPageContent() {
   const [archiveFilter, setArchiveFilter] = React.useState<'active' | 'archived' | 'all'>('active');
   const [sortBy, setSortBy] = React.useState<'name' | 'stock-desc' | 'stock-asc' | 'newest'>((searchParams.get('sortBy') as any) || DEFAULT_SORT_BY);
 
-  const isLoading = isPosLoading;
+  const isLoading =
+    isProductCatalogPending ||
+    (isPosLoading && (!products || products.length === 0));
   const isPageLoading = isLoading;
 
   /*

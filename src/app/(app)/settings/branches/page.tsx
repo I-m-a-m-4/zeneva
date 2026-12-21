@@ -405,7 +405,7 @@ export default function BranchesSettingsPage() {
   };
 
   const showUpgradeOverlay = !hasBranchAccess || isUpgradeOpen;
-  const upgradeTargetPlan = plan === 'pro' ? 'Business Plan' : 'Pro or Business Plan';
+  const upgradeTargetPlan = plan === 'growth' ? 'Business Plan' : 'Growth or Business Plan';
 
   return (
     <>
@@ -634,12 +634,12 @@ export default function BranchesSettingsPage() {
               </div>
 
               <CardTitle className="text-2xl sm:text-3xl font-black tracking-tight text-foreground px-4">
-                {plan === 'pro' ? 'Branch Limit Reached (3/3)' : 'Multi-Branch Management'}
+                {plan === 'growth' ? 'Branch Limit Reached (3/3)' : 'Multi-Branch Management'}
               </CardTitle>
               <CardDescription className="text-sm sm:text-base mt-2 px-6">
-                {plan === 'pro'
-                  ? 'Your Pro plan includes up to 3 store locations. Upgrade to Business for unlimited branches.'
-                  : 'Scale your business across multiple locations. Pro supports up to 3 branches; Business unlocks unlimited locations.'}
+                {plan === 'growth'
+                  ? 'Your Growth plan includes up to 3 store locations. Upgrade to Business for unlimited branches.'
+                  : 'Scale your business across multiple locations. Growth supports up to 3 branches; Business unlocks unlimited locations.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="px-6 sm:px-8 pb-8 space-y-6">
@@ -647,7 +647,7 @@ export default function BranchesSettingsPage() {
                 <div className="flex items-start gap-3">
                   <Check className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
                   <p className="text-sm text-muted-foreground text-left">
-                    <strong className="text-foreground font-semibold">{isBusinessPlan || plan === 'pro' ? 'Unlimited Branches' : 'Up to 3 Branches (Pro) or Unlimited (Business)'}</strong>: Add retail outlets or warehouses as you grow.
+                    <strong className="text-foreground font-semibold">{isBusinessPlan || plan === 'growth' ? 'Unlimited Branches' : 'Up to 3 Branches (Growth) or Unlimited (Business)'}</strong>: Add retail outlets or warehouses as you grow.
                   </p>
                 </div>
                 <div className="flex items-start gap-3">

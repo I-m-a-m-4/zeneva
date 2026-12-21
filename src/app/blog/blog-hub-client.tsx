@@ -513,10 +513,10 @@ export default function BlogHubClient({ posts }: { posts: BlogHubPost[] }) {
               <div className="container mx-auto px-6">
                 <div className="max-w-5xl mx-auto rounded-[2rem] bg-gradient-to-l from-[#f1dfd1] to-white border border-[#f1dfd1] p-10 md:p-14 text-center shadow-sm">
                   <h3 className="text-2xl md:text-4xl font-black tracking-tight text-slate-950 mb-4 font-bricolage">
-                    Test Zeneva on one till for free
+                    Try Zeneva Pro free for 14 days
                   </h3>
                   <p className="text-slate-600 text-base md:text-lg font-medium mb-8 max-w-2xl mx-auto">
-                    Start free on one till — offline POS, unlimited products, receipts, and margin tracking included. Upgrade only when you add staff or branches.
+                    Start your free 14-day Pro trial — offline POS, up to 1,500 products, thermal &amp; WhatsApp receipts, and margin tracking included. No credit card required.
                   </p>
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
                     <Link href={buildBlogAttributionUrl('/signup', 'blog-hub', 'hub_footer_cta')}>

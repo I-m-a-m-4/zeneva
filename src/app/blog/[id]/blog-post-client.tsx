@@ -83,20 +83,20 @@ import {
 // support, which is the kind of copy that costs more trust than it wins.
 const PLAN_PROMO = [
   {
-    name: 'Starter',
-    price: '₦0 / $0',
-    detail: 'Unlimited products, 1 staff account, unlimited sales and receipts, basic analytics. No card required.',
+    name: 'Pro',
+    price: '₦13,000 / $10 a month',
+    detail: 'Starts with a free 14-day Pro trial. Up to 1,500 products, up to 3 staff, 1 branch, offline POS, Smart Bulk Import, Online Storefront & 150 Zen AI credits/month.',
   },
   {
-    name: 'Pro',
-    price: '₦10,000 / $10 a month',
-    detail: 'Everything in Starter, plus 5 staff accounts, 150 Zen AI credits a month, barcode POS, debt management and RBAC.',
+    name: 'Growth',
+    price: '₦22,000 / $20 a month',
+    detail: 'Everything in Pro, plus up to 5,000 products, up to 10 staff (RBAC), up to 3 branches, dual-screen customer display, debt ledger & partial payments, FEFO expiry, loss prevention forensics & 300 Zen AI credits/month.',
     highlight: true,
   },
   {
     name: 'Business',
-    price: '₦30,000 / $30 a month',
-    detail: 'Everything in Pro, with unlimited staff accounts and 600 Zen AI credits a month.',
+    price: '₦33,000 / $30 a month',
+    detail: 'Everything in Growth, with unlimited products, staff & branches, ABC velocity, AI Business Rating, Integrated Zeneva Terminal & 600 Zen AI credits/month.',
   },
 ];
 
@@ -877,7 +877,7 @@ export default function BlogPostClient({ initialPostData }: { initialPostData?: 
                         Test Zeneva offline on your shop counter
                       </p>
                       <p className="text-xs leading-relaxed text-slate-600">
-                        Unlimited products, thermal &amp; WhatsApp receipts, and margin tracking. No card required.
+                        Up to 1,500 products on your 14-day free Pro trial, thermal &amp; WhatsApp receipts, and margin tracking. No card required.
                       </p>
                       <Link
                         href={buildBlogAttributionUrl('/signup', activeSlug, 'sidebar_cta')}

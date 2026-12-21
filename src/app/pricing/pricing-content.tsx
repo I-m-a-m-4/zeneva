@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Zap, Barcode, Package, Box, Tag, Receipt } from "lucide-react";
+import { Check, Zap, Barcode, Package, Box, Tag, Sparkles, ArrowRight } from "lucide-react";
 import { usePricingCurrency } from '@/hooks/use-pricing-currency';
 import { motion } from 'framer-motion';
 import MarketingHeader from "@/components/layout/marketing-header";
@@ -16,18 +16,24 @@ import {
 import Link from 'next/link';
 import { InteractiveGrid } from '@/components/interactive-grid';
 import { useI18n } from '@/context/i18n-context';
+import { PLAN_MONTHLY_PRICE, PLAN_YEARLY_PRICE } from '@/lib/plan';
 
 const FAQ_INDEXES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
-const PRO_MONTHLY_NGN = 13000;
-const PRO_YEARLY_NGN = 132600;
-const PRO_MONTHLY_USD = 10;
-const PRO_YEARLY_USD = 100;
+const PRO_MONTHLY_NGN = PLAN_MONTHLY_PRICE.pro.NGN;
+const PRO_YEARLY_NGN = PLAN_YEARLY_PRICE.pro.NGN;
+const PRO_MONTHLY_USD = PLAN_MONTHLY_PRICE.pro.USD;
+const PRO_YEARLY_USD = PLAN_YEARLY_PRICE.pro.USD;
 
-const BIZ_MONTHLY_NGN = 33000;
-const BIZ_YEARLY_NGN = 336600;
-const BIZ_MONTHLY_USD = 30;
-const BIZ_YEARLY_USD = 300;
+const GROWTH_MONTHLY_NGN = PLAN_MONTHLY_PRICE.growth.NGN;
+const GROWTH_YEARLY_NGN = PLAN_YEARLY_PRICE.growth.NGN;
+const GROWTH_MONTHLY_USD = PLAN_MONTHLY_PRICE.growth.USD;
+const GROWTH_YEARLY_USD = PLAN_YEARLY_PRICE.growth.USD;
+
+const BIZ_MONTHLY_NGN = PLAN_MONTHLY_PRICE.business.NGN;
+const BIZ_YEARLY_NGN = PLAN_YEARLY_PRICE.business.NGN;
+const BIZ_MONTHLY_USD = PLAN_MONTHLY_PRICE.business.USD;
+const BIZ_YEARLY_USD = PLAN_YEARLY_PRICE.business.USD;
 
 export default function PricingContent() {
     const { t } = useI18n();
@@ -36,6 +42,8 @@ export default function PricingContent() {
 
     const proSavingsNGN = (PRO_MONTHLY_NGN * 12) - PRO_YEARLY_NGN;
     const proSavingsUSD = (PRO_MONTHLY_USD * 12) - PRO_YEARLY_USD;
+    const growthSavingsNGN = (GROWTH_MONTHLY_NGN * 12) - GROWTH_YEARLY_NGN;
+    const growthSavingsUSD = (GROWTH_MONTHLY_USD * 12) - GROWTH_YEARLY_USD;
     const bizSavingsNGN = (BIZ_MONTHLY_NGN * 12) - BIZ_YEARLY_NGN;
     const bizSavingsUSD = (BIZ_MONTHLY_USD * 12) - BIZ_YEARLY_USD;
 
@@ -126,46 +134,39 @@ export default function PricingContent() {
                     </div>
                 </section>
 
-                {/* Pricing Section (Exact Replica of Homepage) */}
-                <section className="py-24 px-6 bg-white">
+                {/* Pricing Section (14-Day Trial Banner + 3 Paid Tiers: Pro, Growth, Business) */}
+                <section className="py-20 px-6 bg-white">
                     <div className="max-w-6xl mx-auto">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                            {/* Starter Plan */}
-                            <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-lg shadow-sm">
-                                <h3 className="text-lg font-semibold leading-5 text-slate-900">{t('pricing.starterName')}</h3>
-                                <p className="mt-4 text-slate-500 text-sm">{t('pricing.starterDesc')}</p>
-
-                                <div className="mt-4">
-                                    <span className="text-4xl font-bold tracking-tight text-slate-900">
-                                        {isResolved ? (currency === 'NGN' ? '₦0' : '$0') : t('pricing.free')}
-                                    </span>
-                                    <span className="text-base font-medium text-slate-500"> / 14 days</span>
-                                    <div className="text-xs text-slate-500 font-medium mt-1">
-                                        Full Pro features · No credit card required
-                                    </div>
+                        {/* Clean 14-Day Free Pro Trial Banner */}
+                        <div className="mb-12 rounded-2xl border-2 border-dashed border-primary/35 bg-[#FFF7ED] px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 text-center sm:text-left">
+                                <div className="h-10 w-10 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                                    <Sparkles className="h-5 w-5" />
                                 </div>
-                                <ul className="mt-6 space-y-4 text-sm flex-1">
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF1')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF2')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF3')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF4')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.starterF5')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700 font-bold">{t('pricing.starterF6')}</li>
-                                </ul>
-                                <div className="mt-auto pt-8">
-                                    <Button asChild size="lg" className="w-full">
-                                        <Link href="/signup">{t('pricing.ctaStarter')}</Link>
-                                    </Button>
+                                <div>
+                                    <p className="text-sm sm:text-base font-semibold text-slate-900">
+                                        {t('pricing.trialBannerTitle')}
+                                    </p>
+                                    <p className="text-xs text-slate-600 mt-0.5">
+                                        {t('pricing.trialBannerSub')}
+                                    </p>
                                 </div>
                             </div>
+                            <Button asChild size="sm" className="shrink-0 gap-1.5">
+                                <Link href="/signup">
+                                    {t('pricing.ctaStarter')}
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                </Link>
+                            </Button>
+                        </div>
 
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 items-stretch">
                             {/* Pro Plan */}
-                            <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-primary rounded-lg shadow-2xl shadow-primary/10">
-                                <p className="absolute top-0 -translate-y-1/2 bg-primary text-white px-3 py-1 text-sm font-semibold tracking-wide rounded-full">{t('pricing.mostPopular')}</p>
+                            <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-xl shadow-sm">
                                 <h3 className="text-lg font-semibold leading-5 text-slate-900">{t('pricing.proName')}</h3>
-                                <p className="mt-4 text-slate-500 text-sm">{t('pricing.proDesc')}</p>
+                                <p className="mt-3 text-slate-500 text-sm">{t('pricing.proDesc')}</p>
 
-                                <div className="mt-4">
+                                <div className="mt-5">
                                     {!isResolved ? (
                                         <span className="inline-block h-10 w-36 rounded-md bg-slate-100 animate-pulse align-middle" aria-label="Loading regional price" />
                                     ) : (
@@ -180,40 +181,89 @@ export default function PricingContent() {
                                                 {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
                                             </span>
                                             {billingCycle === 'yearly' && (
-                                                <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">
+                                                <div className="text-xs text-emerald-600 font-bold mt-1 block">
                                                     {t('pricing.saveAmount', { amount: currency === 'NGN' ? `₦${proSavingsNGN.toLocaleString()}` : `$${proSavingsUSD}` })}
                                                 </div>
                                             )}
                                         </>
                                     )}
                                 </div>
-                                <ul className="mt-6 space-y-4 text-sm flex-1">
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF1')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF2')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF3')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF4')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF5')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF6')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF7')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF8')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF9')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF10')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF11')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary" /> {t('pricing.proF12')}</li>
+                                <ul className="mt-6 space-y-3.5 text-sm flex-1">
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF1')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF2')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF3')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF4')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF5')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF6')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF7')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF8')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF9')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.proF11')}</li>
                                 </ul>
                                 <div className="mt-auto pt-8">
-                                    <Button asChild size="lg" className="w-full">
+                                    <Button asChild size="lg" variant="outline" className="w-full border-slate-300 hover:border-primary">
                                         <Link href="/signup">{t('pricing.ctaPro')}</Link>
                                     </Button>
                                 </div>
                             </div>
 
-                            {/* Business Plan */}
-                            <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-lg shadow-sm">
-                                <h3 className="text-lg font-semibold leading-5 text-slate-900">{t('pricing.bizName')}</h3>
-                                <p className="mt-4 text-slate-500 text-sm">{t('pricing.bizDesc')}</p>
+                            {/* Growth Plan (Most Popular) */}
+                            <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-primary rounded-xl shadow-2xl shadow-primary/10">
+                                <p className="absolute top-0 -translate-y-1/2 bg-primary text-white px-3.5 py-1 text-xs font-bold tracking-wide rounded-full shadow-sm">
+                                    ★ {t('pricing.mostPopular')}
+                                </p>
+                                <h3 className="text-lg font-semibold leading-5 text-slate-900">{t('pricing.growthName')}</h3>
+                                <p className="mt-3 text-slate-500 text-sm">{t('pricing.growthDesc')}</p>
 
-                                <div className="mt-4">
+                                <div className="mt-5">
+                                    {!isResolved ? (
+                                        <span className="inline-block h-10 w-36 rounded-md bg-slate-100 animate-pulse align-middle" aria-label="Loading regional price" />
+                                    ) : (
+                                        <>
+                                            <span className="text-4xl font-bold tracking-tight text-slate-900">
+                                                {currency === 'NGN'
+                                                    ? (billingCycle === 'monthly' ? `₦${GROWTH_MONTHLY_NGN.toLocaleString()}` : `₦${GROWTH_YEARLY_NGN.toLocaleString()}`)
+                                                    : (billingCycle === 'monthly' ? `$${GROWTH_MONTHLY_USD}` : `$${GROWTH_YEARLY_USD}`)
+                                                }
+                                            </span>
+                                            <span className="text-base font-medium text-slate-500">
+                                                {billingCycle === 'monthly' ? t('pricing.perMoShort') : t('pricing.perYear')}
+                                            </span>
+                                            {billingCycle === 'yearly' && (
+                                                <div className="text-xs text-emerald-600 font-bold mt-1 block animate-pulse">
+                                                    {t('pricing.saveAmount', { amount: currency === 'NGN' ? `₦${growthSavingsNGN.toLocaleString()}` : `$${growthSavingsUSD}` })}
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                </div>
+                                <ul className="mt-6 space-y-3.5 text-sm flex-1">
+                                    <li className="flex items-start gap-3 text-slate-900 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF1')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF12')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF2')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF3')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF11')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF4')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF5')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF6')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF7')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF8')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF9')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.growthF10')}</li>
+                                </ul>
+                                <div className="mt-auto pt-8">
+                                    <Button asChild size="lg" className="w-full">
+                                        <Link href="/signup">{t('pricing.ctaGrowth')}</Link>
+                                    </Button>
+                                </div>
+                            </div>
+
+                            {/* Business Plan */}
+                            <div className="relative flex flex-col p-8 bg-white border-2 border-dashed border-slate-200 rounded-xl shadow-sm">
+                                <h3 className="text-lg font-semibold leading-5 text-slate-900">{t('pricing.bizName')}</h3>
+                                <p className="mt-3 text-slate-500 text-sm">{t('pricing.bizDesc')}</p>
+
+                                <div className="mt-5">
                                     {!isResolved ? (
                                         <span className="inline-block h-10 w-36 rounded-md bg-slate-100 animate-pulse align-middle" aria-label="Loading regional price" />
                                     ) : (
@@ -235,25 +285,29 @@ export default function PricingContent() {
                                         </>
                                     )}
                                 </div>
-                                <ul className="mt-6 space-y-4 text-sm flex-1">
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF1')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF2')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF3')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF4')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF5')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF6')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF7')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF8')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700 font-semibold text-primary animate-pulse"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF9')}</li>
-                                    <li className="flex items-center gap-3 text-slate-700"><Check className="h-5 w-5 text-primary" /> {t('pricing.bizF10')}</li>
+                                <ul className="mt-6 space-y-3.5 text-sm flex-1">
+                                    <li className="flex items-start gap-3 text-slate-900 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF1')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF2')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF3')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF4')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF5')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF6')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700 font-semibold text-primary"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF7')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF8')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF9')}</li>
+                                    <li className="flex items-start gap-3 text-slate-700"><Check className="h-5 w-5 text-primary shrink-0 mt-0.5" /> {t('pricing.bizF10')}</li>
                                 </ul>
                                 <div className="mt-auto pt-8">
-                                    <Button asChild size="lg" className="w-full">
+                                    <Button asChild size="lg" variant="outline" className="w-full border-slate-300 hover:border-primary">
                                         <Link href="/signup">{t('pricing.ctaBiz')}</Link>
                                     </Button>
                                 </div>
                             </div>
                         </div>
+
+                        <p className="text-center text-xs text-slate-500 mt-8">
+                            {t('pricing.multiMonthNote')}
+                        </p>
                     </div>
                 </section>
 

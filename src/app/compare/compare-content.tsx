@@ -143,7 +143,7 @@ const COMPARISON_FEATURES: FeatureRow[] = [
   {
     category: 'Pricing & Economics',
     name: 'Full-Access Free Pro Trial',
-    description: '14-day full Pro trial on signup: unlimited products, up to 5 staff, 3 branches, offline POS, zero card required.',
+    description: '14-day full Pro trial on signup: up to 1,500 products, up to 3 staff, 1 branch, offline POS, zero card required.',
     zeneva: '14-Day Free Pro Trial ($0)',
     loyverse: 'Free (Paid Add-ons)',
     square: 'Free (Charges 2.6% + 10¢)',
@@ -185,7 +185,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How much does Zeneva cost?',
-    a: 'Every new store automatically starts with a 14-day free Pro trial (unlimited products, up to 5 staff, up to 3 branches, full offline POS — no card required). Paid plans start at ₦13,000 / month ($10/mo internationally) for Pro and ₦33,000 / month ($30/mo) for Business.'
+    a: 'Every new store automatically starts with a 14-day free Pro trial (up to 1,500 products, up to 3 staff, 1 branch, full offline POS — no card required). Paid plans are Pro at ₦13,000/mo ($10/mo, 1,500 products), Growth at ₦22,000/mo ($20/mo, 5,000 products + Dual-Screen Display & 3 branches), and Business at ₦33,000/mo ($30/mo, unlimited products & branches).'
   }
 ];
 

@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AppConfig } from '@/lib/config';
 
 export function SplashScreen() {
+  const pathname = usePathname();
   const [mounted, setMounted] = useState(false);
   const [isTauri, setIsTauri] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -53,7 +55,7 @@ export function SplashScreen() {
     }
   }, []);
 
-  if (!mounted || !isTauri) return null;
+  if (!mounted || !isTauri || pathname === '/customer-display') return null;
 
   return (
     <AnimatePresence>

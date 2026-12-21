@@ -31,6 +31,7 @@ const cases = [
   { name: 'partial-payments-and-print-guard', suite: 'storage' },
   { name: 'batch-fefo-and-pos-speed-guard', suite: 'storage' },
   { name: 'purchase-restock-and-pricing-guard', suite: 'storage' },
+  { name: 'offline-cold-boot-guard', suite: 'storage' },
   { name: 'client-rules-guard', suite: 'emulator' },
   { name: 'split-tender-balance', suite: 'emulator' },
   { name: 'stock-deduction-50', suite: 'emulator' },
