@@ -158,7 +158,7 @@ export const DEFAULT_CUSTOMER_DISPLAY_SETTINGS: CustomerDisplaySettings = {
   showSavingsBadge: true,
   showCustomerName: true,
   showCashChange: true,
-  showBankTransferDetails: true,
+  showBankTransferDetails: false,
   showStorefrontQr: true,
   showDigitalReceiptQr: true,
   showClock: true,

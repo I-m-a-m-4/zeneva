@@ -4,7 +4,6 @@ import * as React from 'react';
 import { useTheme } from 'next-themes';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  ArrowLeft,
   Banknote,
   Check,
   CheckCircle2,
@@ -398,10 +397,10 @@ export function CustomerDisplayScreen({
   const showCatalogGrid = settings.showFeaturedProducts !== false;
 
   const showBankCard =
-    settings.showBankTransferDetails &&
+    payload.mode === 'payment' &&
+    settings.showBankTransferDetails === true &&
     !!payload.bankDetails &&
-    (payload.mode !== 'payment' ||
-      payload.paymentMethod === 'Bank Transfer' ||
+    (payload.paymentMethod === 'Bank Transfer' ||
       (payload.paymentMethod === 'Split' &&
         (payload.splitPayments || []).some(
           (s) => s.method === 'Bank Transfer' && s.amount > 0,
@@ -680,45 +679,7 @@ export function CustomerDisplayScreen({
       );
     }
 
-    // 3. Customer tapped "Place Order" — clear handoff screen while cashier sees the order
-    if (orderPlaced && payload.items.length > 0) {
-      return (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 min-h-0 overflow-y-auto gap-5">
-          <div className={cn('rounded-2xl border w-full max-w-lg mx-auto p-7 text-center shadow-sm', cardBg)}>
-            <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
-              <CheckCircle2 className="h-7 w-7" />
-            </div>
-            <h2 className="font-bricolage font-bold text-2xl tracking-tight">
-              Order Sent to Cashier
-            </h2>
-            <p className={cn('text-sm mt-1.5', mutedText)}>
-              The cashier can now see your {payload.itemCount}{' '}
-              {payload.itemCount === 1 ? 'item' : 'items'} totaling{' '}
-              <strong className={isDark ? 'text-white' : 'text-slate-900'}>
-                {formatMoney(payload.currencySymbol, payload.total)}
-              </strong>
-              . Please proceed to payment.
-            </p>
-            <button
-              type="button"
-              onClick={() => setOrderPlaced(false)}
-              className={cn(
-                'mt-5 inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-semibold cursor-pointer transition-colors',
-                isDark
-                  ? 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-[#F47125]'
-                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-[#F47125]',
-              )}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Products
-            </button>
-          </div>
-          {showBankCard && renderBankCard()}
-        </div>
-      );
-    }
-
-    // 4. Default POS-style Product Selection Grid (Always beside Cart, matching POS product cards)
+    // 3. Default POS-style 4-Column Product Grid (never leaves the page on Place Order)
     return (
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden p-5 gap-3.5">
         {/* Search Bar + Category Filter Pills (just like POS page) */}
@@ -792,15 +753,10 @@ export function CustomerDisplayScreen({
           </div>
         )}
 
-        {/* Product Grid matching POS product cards (wrapped in dedicated scroll container so grid rows never collapse) */}
+        {/* Product Grid matching POS 4-column product cards (wrapped in dedicated scroll container so grid rows never collapse) */}
         {showCatalogGrid && filteredProducts.length > 0 ? (
           <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-4">
-            <div
-              className={cn(
-                'grid gap-3',
-                isCompact ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
-              )}
-            >
+            <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4">
               {filteredProducts.map((prod) => {
                 const qtyInCart = inCartQtyByProductId.get(prod.id) || 0;
                 const isJustTapped = justTappedId === prod.id;
@@ -1281,10 +1237,10 @@ export function CustomerDisplayScreen({
       {renderHeader()}
 
       <main className="flex-1 grid grid-cols-12 min-h-0 overflow-hidden">
-        <div className={cn('flex flex-col min-h-0 overflow-hidden', isCompact ? 'col-span-7' : 'col-span-8')}>
+        <div className="col-span-8 flex flex-col min-h-0 overflow-hidden">
           {renderLeftPane()}
         </div>
-        <div className={cn('flex flex-col min-h-0 overflow-hidden', isCompact ? 'col-span-5' : 'col-span-4')}>
+        <div className="col-span-4 flex flex-col min-h-0 overflow-hidden">
           {renderCartPane(false)}
         </div>
       </main>
