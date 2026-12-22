@@ -803,7 +803,83 @@ export interface BusinessInstance {
          * receipt size (matching cash receipts) instead of wide A4 sheets.
          */
         compactThermalInvoices?: boolean;
+        /**
+         * Opt-in toggle for Restaurant & Kitchen Mode (Settings -> Personalization).
+         * Off by default so retail/pharmacy stores stay uncluttered. Unlocks the
+         * Kitchen Display System (KDS), Dining Orders, Tables, and Modifiers.
+         */
+        restaurantModeEnabled?: boolean;
+        restaurantConfig?: RestaurantConfig;
     };
+}
+
+export type RestaurantOrderType = 'dine_in' | 'takeaway' | 'delivery';
+export type RestaurantTableStatus = 'available' | 'occupied' | 'reserved';
+export type KitchenOrderStatus = 'queued' | 'preparing' | 'ready' | 'served' | 'cancelled';
+
+export interface RestaurantTable {
+    id: string;
+    name: string;
+    section?: string;
+    capacity: number;
+    status?: RestaurantTableStatus;
+}
+
+export interface RestaurantModifierOption {
+    id: string;
+    name: string;
+    priceDelta: number;
+}
+
+export interface RestaurantModifierGroup {
+    id: string;
+    name: string;
+    required?: boolean;
+    multiSelect?: boolean;
+    applicableCategories?: string[];
+    options: RestaurantModifierOption[];
+}
+
+export interface RestaurantConfig {
+    tables?: RestaurantTable[];
+    modifierGroups?: RestaurantModifierGroup[];
+    autoSendOnCheckout?: boolean;
+    kdsSoundEnabled?: boolean;
+}
+
+export interface KitchenOrderItem {
+    productId: string;
+    name: string;
+    quantity: number;
+    unit?: string | null;
+    unitPrice: number;
+    modifiers?: { groupName: string; optionName: string; priceDelta: number }[];
+    note?: string;
+    done?: boolean;
+}
+
+export interface KitchenOrder {
+    id: string;
+    businessId: string;
+    branchId?: string;
+    ticketNumber: string;
+    orderType: RestaurantOrderType;
+    tableId?: string | null;
+    tableName?: string | null;
+    serverId?: string | null;
+    serverName?: string | null;
+    customerName?: string | null;
+    notes?: string;
+    items: KitchenOrderItem[];
+    total: number;
+    status: KitchenOrderStatus;
+    paymentStatus: 'unpaid' | 'paid';
+    receiptId?: string | null;
+    createdAt: any;
+    startedAt?: any;
+    readyAt?: any;
+    servedAt?: any;
+    updatedAt?: any;
 }
 
 export type InvoiceTemplateId = 'classic' | 'modern' | 'minimal' | 'executive' | 'bold';

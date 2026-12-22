@@ -35,6 +35,7 @@ import {
     resolveUomCost,
 } from '@/lib/uom';
 import { dispatchCustomerDisplaySaleComplete } from '@/components/pos/customer-display-sync';
+import { syncCompletedSaleToKitchen } from '@/components/pos/restaurant-pos-bar';
 
 
 function ReviewPageContent() {
@@ -619,6 +620,26 @@ function ReviewPageContent() {
             customerName: selectedCustomer?.name || null,
             receiptUrl: `https://zeneva.space/receipts/details?id=${encodeURIComponent(newReceiptId)}`,
             completedAt: Date.now(),
+        });
+
+        // If Restaurant & Kitchen Mode is active, mark open tab paid or auto-queue ticket in /kitchen
+        void syncCompletedSaleToKitchen({
+            firestore,
+            business,
+            branchId: (receiptData as any).branchId || business.id,
+            receiptId: newReceiptId,
+            items: cart.map((item) => ({
+                productId: item.product.id,
+                name: formatCartItemDisplayName(item.product.name, item.unit),
+                quantity: item.quantity,
+                unit: item.unit || null,
+                unitPrice: Number(item.product.price || 0),
+                done: false,
+            })),
+            total: secureTotal,
+            customerName: selectedCustomer?.name || null,
+            cashierId: currentUserProfile?.id || null,
+            cashierName: currentUserProfile?.name || null,
         });
 
         if (autoPrint && !hasPrintedRef.current) {

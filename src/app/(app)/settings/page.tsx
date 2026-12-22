@@ -258,6 +258,7 @@ function SettingsPageContent() {
     const [allowManagerCostPriceView, setAllowManagerCostPriceView] = React.useState(false);
     const [requireAdminApprovalForVoids, setRequireAdminApprovalForVoids] = React.useState(false);
     const [allowBackorders, setAllowBackorders] = React.useState(true);
+    const [restaurantModeEnabled, setRestaurantModeEnabled] = React.useState(false);
     const [customerDisplay, setCustomerDisplay] = React.useState<CustomerDisplaySettings>(() =>
         normalizeCustomerDisplaySettings(business?.settings?.customerDisplay, business?.name)
     );
@@ -347,6 +348,7 @@ function SettingsPageContent() {
             if (!isFieldDirty('settings.allowManagerCostPriceView')) setAllowManagerCostPriceView(business.settings?.allowManagerCostPriceView || false);
             if (!isFieldDirty('settings.requireAdminApprovalForVoids')) setRequireAdminApprovalForVoids(business.settings?.requireAdminApprovalForVoids || false);
             if (!isFieldDirty('settings.allowBackorders')) setAllowBackorders(business.settings?.allowBackorders ?? true);
+            if (!isFieldDirty('settings.restaurantModeEnabled')) setRestaurantModeEnabled(business.settings?.restaurantModeEnabled === true);
             if (!isFieldDirty('settings.customerDisplay')) {
                 setCustomerDisplay(normalizeCustomerDisplaySettings(business.settings?.customerDisplay, business.name));
             }
@@ -2465,6 +2467,20 @@ function SettingsPageContent() {
                                 },
                             },
                             {
+                                id: 'restaurant-mode-switch',
+                                category: 'Hospitality',
+                                title: 'Restaurant & Kitchen Mode',
+                                description: 'Unlock Kitchen Display (KDS), dine-in table floor plan, order modifiers, and waiter-to-kitchen ticket routing.',
+                                image: '/images/personalization/restaurant-kitchen.jpg',
+                                checked: restaurantModeEnabled,
+                                onToggle: (checked: boolean) => {
+                                    setRestaurantModeEnabled(checked);
+                                    queueAutoSave({ 'settings.restaurantModeEnabled': checked }, 600);
+                                },
+                                configureHref: '/kitchen',
+                                configureLabel: 'Open Kitchen →',
+                            },
+                            {
                                 id: 'customer-display-switch',
                                 category: hasGrowthFeatures(business) ? 'Display' : 'Growth',
                                 title: 'Dual-Screen Customer Display',
@@ -2569,7 +2585,14 @@ function SettingsPageContent() {
 
                                                 {/* Compact Card Footer Control */}
                                                 <CardFooter className="px-3 py-2 border-t bg-muted/20 flex items-center justify-between gap-2 mt-auto">
-                                                    {'configureTab' in card && card.configureTab && card.checked ? (
+                                                    {'configureHref' in card && card.configureHref && card.checked ? (
+                                                        <Link
+                                                            href={card.configureHref}
+                                                            className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                                                        >
+                                                            {('configureLabel' in card && card.configureLabel) || 'Open →'}
+                                                        </Link>
+                                                    ) : 'configureTab' in card && card.configureTab && card.checked ? (
                                                         <button
                                                             type="button"
                                                             onClick={() => setActiveSettingsTab(card.configureTab!)}

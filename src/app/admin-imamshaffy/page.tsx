@@ -229,6 +229,7 @@ import {
 } from '@/components/admin/user-detail/usage-insights';
 import NotificationEngagement from '@/components/admin/usage/notification-engagement';
 import { LeadGenerationStudio } from '@/components/admin/lead-generation-studio';
+import { TopPerformersTab } from '@/components/admin/top-performers-tab';
 
 const CustomTooltipContent = ({ active, payload, label }: any) => {
     if (active && payload && payload.length) {
@@ -4868,6 +4869,10 @@ function AdminDashboardContent({
             <Tabs value={adminActiveTab} onValueChange={setAdminActiveTab} className="space-y-4">
                 <TabsList className="no-capture flex w-full justify-start overflow-x-auto overflow-y-hidden snap-x h-auto py-2 scrollbar-hide">
                     <TabsTrigger value="overview" className="snap-start shrink-0">Overview</TabsTrigger>
+                    <TabsTrigger value="top-performers" className="gap-2 snap-start shrink-0 font-semibold text-emerald-700 dark:text-emerald-400 data-[state=active]:bg-emerald-600 data-[state=active]:text-white">
+                        <Crown className="h-4 w-4" />
+                        Top Performers
+                    </TabsTrigger>
                     <TabsTrigger value="catalog" className="gap-2 snap-start shrink-0">
                         <Package className="h-4 w-4" />
                         Platform Catalog
@@ -4919,6 +4924,18 @@ function AdminDashboardContent({
 
                 <TabsContent value="ai-leads" className="space-y-6">
                     <LeadGenerationStudio />
+                </TabsContent>
+
+                <TabsContent value="top-performers" className="space-y-6">
+                    <TopPerformersTab
+                        businesses={businesses}
+                        receipts={receipts}
+                        invoices={invoices}
+                        expenses={expenses}
+                        products={products}
+                        users={users}
+                        branches={branches}
+                    />
                 </TabsContent>
 
                 <TabsContent value="overview" className="space-y-6">

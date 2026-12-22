@@ -18,7 +18,7 @@ import { ProductTour } from '@/components/ProductTour';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import {
-  Bell, LogOut, Package, Search as SearchIcon, Home, ShoppingCart, Users, FileText, Settings, LifeBuoy, ShieldAlert, CreditCard, Bot, Calculator as CalculatorIcon, Globe, Loader, BarChart2, UserCog, FileDigit, ShieldQuestion, Truck, Building, History as HistoryIcon, Paintbrush, Award, UserRound, X, Trash, AlertTriangle, CheckCircle2, ChevronRight, Zap, ArrowLeft, ArrowRight, ShieldCheck, Bug, Wallet, Gift, Clock, Crown
+  Bell, LogOut, Package, Search as SearchIcon, Home, ShoppingCart, Users, FileText, Settings, LifeBuoy, ShieldAlert, CreditCard, Bot, Calculator as CalculatorIcon, Globe, Loader, BarChart2, UserCog, FileDigit, ShieldQuestion, Truck, Building, History as HistoryIcon, Paintbrush, Award, UserRound, X, Trash, AlertTriangle, CheckCircle2, ChevronRight, Zap, ArrowLeft, ArrowRight, ShieldCheck, Bug, Wallet, Gift, Clock, Crown, UtensilsCrossed
 } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -110,6 +110,7 @@ const navItems = [
   { href: '/dashboard', icon: Home, label: 'Dashboard', labelKey: 'nav.dashboard', roles: ['admin', 'manager', 'vendor_operator'] },
   { href: '/inventory', icon: Package, label: 'Inventory', labelKey: 'nav.inventory', roles: ['admin', 'manager', 'vendor_operator'] },
   { href: '/sales/pos/select-products', icon: ShoppingCart, label: 'POS', labelKey: 'nav.pos', roles: ['admin', 'manager', 'vendor_operator'] },
+  { href: '/kitchen', icon: UtensilsCrossed, label: 'Kitchen', labelKey: 'nav.kitchen', roles: ['admin', 'manager', 'vendor_operator', 'owner'] },
   { href: '/storefront', icon: Paintbrush, label: 'Storefront', labelKey: 'nav.storefront', roles: ['admin'] },
   { href: '/online-orders', icon: Globe, label: 'Online Orders', labelKey: 'nav.onlineOrders', roles: ['admin', 'manager'] },
   { href: '/receipts', icon: FileText, label: 'Receipts', labelKey: 'nav.receipts', roles: ['admin', 'manager', 'vendor_operator'] },
@@ -834,6 +835,7 @@ export default function AuthenticatedLayout({
 
     const ROUTE_PERMISSIONS: Record<string, string[]> = {
       '/dashboard': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
+    '/kitchen': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
       '/inventory/debts': ['admin', 'manager', 'owner', 'super-admin'],
       '/inventory/troubleshoot': ['admin', 'manager', 'owner', 'super-admin'],
       '/inventory/add': ['admin', 'manager', 'owner', 'super-admin'],
@@ -1473,9 +1475,12 @@ export default function AuthenticatedLayout({
         if (isForeign) return false;
       }
 
-      // 5. RBAC settings
+      // 5. RBAC & Personalization Opt-In Gates
       if (item.href === '/expenses' && userRole === 'vendor_operator') {
           if (businessInstance?.settings?.allowCashierExpenseLogging !== true) return false;
+      }
+      if (item.href === '/kitchen') {
+          if (businessInstance?.settings?.restaurantModeEnabled !== true) return false;
       }
 
       return true;
@@ -1500,6 +1505,7 @@ export default function AuthenticatedLayout({
 
   const ROUTE_PERMISSIONS: Record<string, string[]> = {
     '/dashboard': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
+    '/kitchen': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
     '/inventory/debts': ['admin', 'manager', 'owner', 'super-admin'],
     '/inventory/troubleshoot': ['admin', 'manager', 'owner', 'super-admin'],
     '/inventory/add': ['admin', 'manager', 'owner', 'super-admin'],
@@ -1665,13 +1671,13 @@ export default function AuthenticatedLayout({
                         <SidebarMenuItem key={link.href} id={`tour-nav-${link.label.toLowerCase().replace(/\s+/g, '-')}`}>
                           <SidebarMenuButton
                             asChild
-                            tooltip={{ children: t(link.labelKey), side: 'right', sideOffset: 10 }}
+                            tooltip={{ children: link.labelKey === 'nav.kitchen' ? 'Kitchen' : t(link.labelKey), side: 'right', sideOffset: 10 }}
                             isActive={isLinkActive(link.href, pathname)}
                           >
                             <Link href={link.href} className="flex items-center w-full">
                               <link.icon className="h-4 w-4 shrink-0 [@media(min-height:900px)]:h-5 [@media(min-height:900px)]:w-5" />
                               <span className="group-data-[state=collapsed]:hidden flex items-center justify-between flex-1 min-w-0">
-                                <span className="truncate">{t(link.labelKey)}</span>
+                                <span className="truncate">{link.labelKey === 'nav.kitchen' ? 'Kitchen' : t(link.labelKey)}</span>
                                 {(link as any).isNew && (
                                   <Badge className="ms-2 h-[18px] px-1.5 bg-orange-500 hover:bg-orange-600 text-[9px] font-bold text-white border-0 shadow-none leading-none rounded">{t('nav.newBadge')}</Badge>
                                 )}

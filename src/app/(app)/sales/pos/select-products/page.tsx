@@ -46,6 +46,7 @@ import { ImageDialog } from "@/components/shared/image-dialog";
 import { CatalogUnavailable } from "@/components/shared/catalog-unavailable";
 import HeldSalesDrawer from "@/components/pos/held-sales-drawer";
 import { PosCategoryBar } from "@/components/pos/pos-category-bar";
+import { RestaurantPosDiningBar } from "@/components/pos/restaurant-pos-bar";
 import { useI18n } from "@/context/i18n-context";
 import { Label } from "@/components/ui/label";
 import { useUser } from "@/firebase";
@@ -1577,6 +1578,7 @@ export default function SelectProductsPage() {
                         )}
                     </CardHeader>
                     <CardContent className="flex-1 min-h-0 pb-3">
+                        <RestaurantPosDiningBar disabled={isReadOnly} />
                         <ScrollArea className="h-[min(26rem,calc(100vh-19rem))] pe-3">
                             <CartContents />
                         </ScrollArea>

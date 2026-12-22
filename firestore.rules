@@ -362,6 +362,12 @@ service cloud.firestore {
         allow create, update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() && isRequestingUserMemberOf(businessId));
         allow delete: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserMemberOf(businessId));
       }
+
+      match /kitchenOrders/{orderId} {
+        allow read, list: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserMemberOf(businessId));
+        allow create, update: if isSuperAdmin() || (isUserAuthenticated() && isNotSuspended() && isRequestingUserMemberOf(businessId));
+        allow delete: if isSuperAdmin() || (isUserAuthenticated() && isRequestingUserAdmin() && isRequestingUserMemberOf(businessId));
+      }
     }
 
     match /users/{userId} {
