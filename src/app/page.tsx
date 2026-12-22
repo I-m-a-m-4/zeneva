@@ -46,7 +46,11 @@ import {
     Tag,
     Wallet,
     PieChart,
-    Camera
+    Camera,
+    UtensilsCrossed,
+    Boxes,
+    Receipt,
+    Pill
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -71,6 +75,7 @@ import { PricingPlans } from '@/components/home/pricing-plans';
 import { SecurityBadges } from '@/components/home/security-badges';
 import { PlatformTraction } from '@/components/home/platform-traction';
 import { NativeRedirectHandler } from '@/components/home/native-redirect-handler';
+import { NewCapabilitiesShowcase } from '@/components/home/new-capabilities-showcase';
 
 // `question`/`answer` stay English on purpose: they are what the FAQPage
 // JSON-LD below publishes to crawlers, and the static export is prerendered in
@@ -129,6 +134,14 @@ const faqItems = [
         aKey: "landing.faq9a",
         question: "How long does setup take?",
         answer: "Most businesses are live within hours — products can be imported, staff invited, and selling started the same day."
+    },
+    {
+        question: "Does Zeneva support Dual-Screen POS displays and Restaurant Kitchens?",
+        answer: "Yes. You can enable Dual-Screen Customer Display for rear counter monitors with interactive cart sync and Place Order alerts, and toggle on Restaurant & Kitchen Mode in Personalization for a live Kitchen Display (KDS), dining table floor plan, open tabs, and menu modifiers."
+    },
+    {
+        question: "Can I sell in wholesale packs/cartons and track customer debts with previous balances?",
+        answer: "Yes. Zeneva supports one-tap Retail & Wholesale pricing, multi-unit Sachet/Pack/Carton selling from one stock pool, opening customer debts, part-payments, Previous Balance (B/F) on receipts, 5 invoice templates, and paper-saving 80mm thermal invoices."
     }
 ];
 
@@ -282,6 +295,25 @@ export default function Home() {
                                         </svg>
                                     </a>
                                 </div>
+
+                                <div className="mt-6 flex flex-wrap items-center justify-center lg:justify-start gap-2 text-[11px] font-medium text-slate-600 font-dm-sans">
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200/90 px-2.5 py-1 shadow-2xs">
+                                        <Monitor className="w-3 h-3 text-primary" />
+                                        Dual-Screen POS
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200/90 px-2.5 py-1 shadow-2xs">
+                                        <UtensilsCrossed className="w-3 h-3 text-primary" />
+                                        Kitchen KDS &amp; Tables
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200/90 px-2.5 py-1 shadow-2xs">
+                                        <Boxes className="w-3 h-3 text-primary" />
+                                        Wholesale &amp; Cartons
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-slate-200/90 px-2.5 py-1 shadow-2xs">
+                                        <WifiOff className="w-3 h-3 text-primary" />
+                                        Offline-First Desktop
+                                    </span>
+                                </div>
                             </div>
 
                             {/* Right Column: UI Mockups */}
@@ -314,7 +346,19 @@ export default function Home() {
                                 <T k="landing.socialTitle" />
                             </p>
 
-                            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 border-t border-s border-stone-700">
+                            <div className="grid grid-cols-2 md:grid-cols-4 border-t border-s border-stone-700">
+                                <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
+                                    <Pill className="w-8 h-8 text-stone-400" />
+                                    <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center">Pharmacies &amp; Clinics</span>
+                                </div>
+                                <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
+                                    <UtensilsCrossed className="w-8 h-8 text-stone-400" />
+                                    <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center">Restaurants &amp; Kitchens</span>
+                                </div>
+                                <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
+                                    <Boxes className="w-8 h-8 text-stone-400" />
+                                    <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center">Wholesale &amp; Supermarkets</span>
+                                </div>
                                 <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
                                     <ShoppingCart className="w-8 h-8 text-stone-400" />
                                     <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center"><T k="landing.segOnline" /></span>
@@ -324,16 +368,12 @@ export default function Home() {
                                     <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center"><T k="landing.segFashion" /></span>
                                 </div>
                                 <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
-                                    <Coffee className="w-8 h-8 text-stone-400" />
-                                    <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center"><T k="landing.segCoffee" /></span>
-                                </div>
-                                <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
                                     <Sparkles className="w-8 h-8 text-stone-400" />
                                     <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center"><T k="landing.segSkincare" /></span>
                                 </div>
                                 <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
-                                    <BookOpen className="w-8 h-8 text-stone-400" />
-                                    <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center"><T k="landing.segBooks" /></span>
+                                    <Coffee className="w-8 h-8 text-stone-400" />
+                                    <span className="tracking-tight font-dm-sans text-sm text-stone-300 text-center"><T k="landing.segCoffee" /></span>
                                 </div>
                                 <div className="flex flex-col gap-2 hover:opacity-100 hover:grayscale-0 transition-all cursor-pointer opacity-60 h-28 border-e border-b pt-6 pr-6 pb-6 pl-6 grayscale items-center justify-center border-stone-700">
                                     <Smartphone className="w-8 h-8 text-stone-400" />
@@ -521,6 +561,42 @@ export default function Home() {
                                         iconColor: "text-emerald-600",
                                         hoverBg: "bg-[#ECFDF5]", // Light Emerald
                                         badgeKey: "landing.badgeNew"
+                                    },
+                                    {
+                                        icon: Monitor,
+                                        title: "Dual-Screen Customer Display",
+                                        description: "Run an interactive 4-column self-order & checkout display on your rear counter screen with real-time cart sync and instant Place Order alerts to the cashier.",
+                                        bgColor: "bg-orange-100",
+                                        iconColor: "text-orange-600",
+                                        hoverBg: "bg-[#FFF7ED]",
+                                        badgeKey: "landing.badgeNew"
+                                    },
+                                    {
+                                        icon: UtensilsCrossed,
+                                        title: "Restaurant & Kitchen Display (KDS)",
+                                        description: "Opt-in hospitality mode with a live Kitchen Cook Queue, elapsed prep timers, dining table floor plan, open tabs, and customizable food modifiers.",
+                                        bgColor: "bg-amber-100",
+                                        iconColor: "text-amber-600",
+                                        hoverBg: "bg-[#FFFBEB]",
+                                        badgeKey: "landing.badgeNew"
+                                    },
+                                    {
+                                        icon: Boxes,
+                                        title: "Wholesale & Pack / Carton Units",
+                                        description: "Switch between Retail and Wholesale prices in one tap and sell in Sachets, Packs, or Cartons from one shared inventory pool with automatic unit math.",
+                                        bgColor: "bg-indigo-100",
+                                        iconColor: "text-indigo-600",
+                                        hoverBg: "bg-[#EEF2FF]",
+                                        badgeKey: "landing.badgeNew"
+                                    },
+                                    {
+                                        icon: Receipt,
+                                        title: "Debt Ledger, B/F & 80mm Invoices",
+                                        description: "Record old opening debts and part-payments, print Previous Balance (B/F) on every receipt, choose from 5 invoice templates, or print compact 80mm thermal invoices.",
+                                        bgColor: "bg-rose-100",
+                                        iconColor: "text-rose-600",
+                                        hoverBg: "bg-[#FFF1F2]",
+                                        badgeKey: "landing.badgeNew"
                                     }
                                 ].map((feature, index) => (
                                     <div key={index} className="group relative p-8 bg-white border-2 border-dashed border-slate-200 rounded-lg overflow-hidden transition-all duration-300 isolate cursor-pointer shadow-sm">
@@ -536,8 +612,12 @@ export default function Home() {
                                         <div className={`w-12 h-12 ${feature.bgColor} ${feature.iconColor} rounded-xl flex items-center justify-center mb-6 relative z-10 transition-colors duration-300 group-hover:bg-white/80`}>
                                             <feature.icon width="24" height="24" />
                                         </div>
-                                        <h3 className="text-xl font-semibold text-slate-900 mb-2 relative z-10"><T k={feature.titleKey} /></h3>
-                                        <p className="text-slate-600 text-sm leading-relaxed relative z-10 group-hover:text-slate-700 transition-colors"><T k={feature.descKey} /></p>
+                                        <h3 className="text-xl font-semibold text-slate-900 mb-2 relative z-10">
+                                            {'titleKey' in feature && feature.titleKey ? <T k={feature.titleKey} /> : feature.title}
+                                        </h3>
+                                        <p className="text-slate-600 text-sm leading-relaxed relative z-10 group-hover:text-slate-700 transition-colors">
+                                            {'descKey' in feature && feature.descKey ? <T k={feature.descKey} /> : feature.description}
+                                        </p>
 
                                         {/* Always visible corner accents */}
                                         <div className="absolute top-4 end-4 h-3 w-3 border-t-2 border-e-2 border-slate-300 z-10"></div>
@@ -545,6 +625,9 @@ export default function Home() {
                                     </div>
                                 ))}
                             </div>
+
+                            {/* New Capabilities Visual Showcase (Dual-Screen, Kitchen KDS, Multi-Branch, FEFO, Forensics, 7-Source Importer) */}
+                            <NewCapabilitiesShowcase />
 
                             {/* Spotlight Banner: AI Visual Stock Take */}
                             <div className="mt-14 relative overflow-hidden rounded-2xl border-2 border-dashed border-emerald-500/30 bg-gradient-to-br from-emerald-50/60 via-white to-teal-50/30 p-8 sm:p-12 shadow-sm">
@@ -960,9 +1043,11 @@ export default function Home() {
                             <Accordion type="multiple" className="w-full">
                                 {faqItems.map((item, index) => (
                                     <AccordionItem key={index} value={`item-${index}`}>
-                                        <AccordionTrigger className="text-lg text-start"><T k={item.qKey} /></AccordionTrigger>
+                                        <AccordionTrigger className="text-lg text-start">
+                                            {'qKey' in item && item.qKey ? <T k={item.qKey} /> : item.question}
+                                        </AccordionTrigger>
                                         <AccordionContent className="text-base text-muted-foreground leading-relaxed">
-                                            <T k={item.aKey} />
+                                            {'aKey' in item && item.aKey ? <T k={item.aKey} /> : item.answer}
                                         </AccordionContent>
                                     </AccordionItem>
                                 ))}
