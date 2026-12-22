@@ -2,56 +2,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import {
   ArrowRight,
-  Building2,
-  CalendarClock,
   Check,
   ChefHat,
-  FileSpreadsheet,
   Monitor,
-  ShieldAlert,
   Sparkles,
   UtensilsCrossed,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-
-const operationalPillars = [
-  {
-    icon: Building2,
-    tag: 'Multi-Store',
-    title: 'Multi-Branch & Staff Locking',
-    description:
-      'Run up to 3 stores on Growth or unlimited branches on Business with 1-click catalog cloning, branch-locked cashiers, and per-branch P&L.',
-    iconBg: 'bg-sky-100 text-sky-600',
-    hoverBg: 'bg-[#F0F9FF]',
-  },
-  {
-    icon: CalendarClock,
-    tag: 'Pharmacy & FMCG',
-    title: 'Batch Expiry (FEFO) & Stock History',
-    description:
-      'Track batch expiry dates with early warnings, view full per-product stock inflow/outflow timelines, and create new products directly inside Purchase Bills.',
-    iconBg: 'bg-emerald-100 text-emerald-600',
-    hoverBg: 'bg-[#ECFDF5]',
-  },
-  {
-    icon: ShieldAlert,
-    tag: 'Pure Arithmetic',
-    title: 'Loss Prevention Forensics',
-    description:
-      'Compare every cashier against peer medians to spot abnormal voids, steep discounts, and margin leaks — backed by our 4-pillar Business Health Score.',
-    iconBg: 'bg-rose-100 text-rose-600',
-    hoverBg: 'bg-[#FFF1F2]',
-  },
-  {
-    icon: FileSpreadsheet,
-    tag: '7-Source Import',
-    title: 'Smart Catalog, Sales & Customer Importer',
-    description:
-      'Migrate from Excel, CSV, supplier invoice photos (OCR), clipboard tables, or legacy POS screens in minutes with automatic column mapping and deduplication.',
-    iconBg: 'bg-amber-100 text-amber-600',
-    hoverBg: 'bg-[#FFFBEB]',
-  },
-];
 
 export function NewCapabilitiesShowcase() {
   return (
@@ -191,43 +148,6 @@ export function NewCapabilitiesShowcase() {
             </div>
           </div>
         </div>
-      </div>
-
-      {/* 4 Operational Pillars Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {operationalPillars.map((pillar) => {
-          const Icon = pillar.icon;
-          return (
-            <div
-              key={pillar.title}
-              className="group relative p-6 bg-white border-2 border-dashed border-slate-200 rounded-xl overflow-hidden transition-all duration-300 isolate shadow-sm hover:shadow-md text-start"
-            >
-              <div
-                className={`absolute inset-0 w-0 group-hover:w-full transition-all duration-500 ease-out ${pillar.hoverBg} -z-10`}
-              />
-              <div className="absolute top-3.5 end-3.5 h-2.5 w-2.5 border-t-2 border-e-2 border-slate-300 z-10 pointer-events-none" />
-              <div className="absolute bottom-3.5 start-3.5 h-2.5 w-2.5 border-b-2 border-s-2 border-slate-300 z-10 pointer-events-none" />
-
-              <div className="flex items-center justify-between gap-2 mb-4">
-                <div
-                  className={`w-10 h-10 ${pillar.iconBg} rounded-xl flex items-center justify-center relative z-10 transition-colors group-hover:bg-white/90`}
-                >
-                  <Icon className="w-5 h-5" />
-                </div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                  {pillar.tag}
-                </span>
-              </div>
-
-              <h4 className="text-base font-semibold text-slate-900 mb-1.5 relative z-10 leading-snug">
-                {pillar.title}
-              </h4>
-              <p className="text-slate-600 text-xs leading-relaxed relative z-10">
-                {pillar.description}
-              </p>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
