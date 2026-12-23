@@ -93,7 +93,7 @@ export default function YearWrapPage() {
     return (
       <div className="max-w-md mx-auto py-20 text-center space-y-4">
         <ShieldAlert className="h-10 w-10 text-destructive mx-auto" />
-        <h1 className="font-bricolage text-xl font-bold">Owner / Admin Access Required</h1>
+        <h1 className="font-sans text-xl font-bold tracking-tight">Owner / Admin Access Required</h1>
         <p className="text-sm text-muted-foreground">
           Year Wrapped contains annual store revenue and profit totals and is restricted to store owners and admins.
         </p>

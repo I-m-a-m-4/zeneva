@@ -1553,7 +1553,7 @@ export default function ReportsDashboard() {
                     <Button
                         asChild
                         size="sm"
-                        className="no-capture rounded-full bg-gradient-to-r from-[#F47125] to-amber-500 hover:from-[#E05E14] hover:to-amber-600 text-white font-semibold shadow-sm gap-1.5"
+                        className="no-capture rounded-md bg-[#F47125] hover:bg-[#DC5F19] text-white font-semibold shadow-sm gap-1.5"
                     >
                         <Link href="/year-wrap">
                             <Sparkles className="h-3.5 w-3.5" />

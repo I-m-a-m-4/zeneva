@@ -15,21 +15,24 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Gem,
+  Link2,
   Loader2,
-  Package,
+  Moon,
   Pause,
   Play,
   Rocket,
   Share2,
   Sparkles,
+  Sun,
   Target,
   TrendingUp,
   Trophy,
   Users,
   Volume2,
   VolumeX,
-  Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -39,6 +42,7 @@ import {
   formatWrapMoney,
   type YearWrapData,
 } from '@/lib/year-wrap';
+import { wrapAudio } from '@/lib/wrap-audio';
 
 interface YearWrapExperienceProps {
   data: YearWrapData;
@@ -48,48 +52,20 @@ interface YearWrapExperienceProps {
   onClose?: () => void;
 }
 
-const SLIDE_COUNT = 7;
-const AUTO_ADVANCE_MS = 7800;
+const SLIDE_COUNT = 8;
+const AUTO_ADVANCE_MS = 8500;
 
-const SLIDE_BACKGROUNDS: string[] = [
-  // 0: Cover — Obsidian + Tangerine Aurora
-  'from-[#09090D] via-[#171110] to-[#0B0B10]',
-  // 1: Big Money Reveal — Deep Ember & Copper
-  'from-[#120A07] via-[#1C0F0A] to-[#09090D]',
-  // 2: Monthly Surge Chart — Warm Charcoal + Orange
-  'from-[#0C0B0E] via-[#1A1310] to-[#0B0D12]',
-  // 3: MVP Products — Velvet Plum & Gold
-  'from-[#110B18] via-[#1A1024] to-[#09090F]',
-  // 4: VIPs & Team — Midnight Indigo
-  'from-[#090E1A] via-[#0F172A] to-[#080B12]',
-  // 5: 2027 Billion Blueprint — Deep Executive Emerald
-  'from-[#051410] via-[#0A221B] to-[#070D0C]',
-  // 6: Shareable Poster Finale — Studio Obsidian
-  'from-[#0A0A0E] via-[#161210] to-[#09090C]',
-];
+// Authentic Zeneva Brand Alternation: Warm Linen (#F9F8F6) & Midnight Slate (#0F172A)
+const DARK_SLIDES = new Set([1, 4, 6]);
 
-function playSoftTransitionTone(stepIndex: number) {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const t = ctx.currentTime;
-    const notes = [392.0, 440.0, 493.88, 523.25, 587.33, 659.25, 783.99];
-    const freq = notes[stepIndex % notes.length];
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, t);
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.055, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.26);
-    setTimeout(() => ctx.close().catch(() => {}), 400);
-  } catch {}
+function CornerBrackets({ dark }: { dark?: boolean }) {
+  const border = dark ? 'border-slate-600/80' : 'border-slate-300';
+  return (
+    <>
+      <div className={cn('absolute top-3 right-3 h-2.5 w-2.5 border-t-2 border-r-2 pointer-events-none', border)} />
+      <div className={cn('absolute bottom-3 left-3 h-2.5 w-2.5 border-b-2 border-l-2 pointer-events-none', border)} />
+    </>
+  );
 }
 
 function CountUpMoney({
@@ -97,7 +73,7 @@ function CountUpMoney({
   target,
   compact = false,
   hidden = false,
-  durationMs = 1350,
+  durationMs = 1250,
 }: {
   symbol: string;
   target: number;
@@ -115,38 +91,15 @@ function CountUpMoney({
       const p = Math.min(1, (now - start) / durationMs);
       const eased = 1 - Math.pow(1 - p, 4);
       setVal(target * eased);
-      if (p < 1) {
-        raf = requestAnimationFrame(tick);
-      } else {
-        setVal(target);
-      }
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, durationMs, hidden]);
-
-  if (hidden) {
-    return <span className="tracking-widest opacity-85">{symbol}••••••</span>;
-  }
-  return <span className="tabular-nums">{formatWrapMoney(symbol, val, compact)}</span>;
-}
-
-function CountUpInt({ target, durationMs = 1100 }: { target: number; durationMs?: number }) {
-  const [val, setVal] = React.useState(0);
-  React.useEffect(() => {
-    let raf = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / durationMs);
-      const eased = 1 - Math.pow(1 - p, 4);
-      setVal(Math.round(target * eased));
       if (p < 1) raf = requestAnimationFrame(tick);
       else setVal(target);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [target, durationMs]);
-  return <span className="tabular-nums">{val.toLocaleString()}</span>;
+  }, [target, durationMs, hidden]);
+
+  if (hidden) return <span className="tracking-widest opacity-80">{symbol}••••••</span>;
+  return <span className="tabular-nums">{formatWrapMoney(symbol, val, compact)}</span>;
 }
 
 export function YearWrapExperience({
@@ -159,8 +112,9 @@ export function YearWrapExperience({
   const { toast } = useToast();
   const [slide, setSlide] = React.useState(0);
   const [direction, setDirection] = React.useState(1);
-  const [isPaused, setIsPaused] = React.useState(false);
-  const [soundEnabled, setSoundEnabled] = React.useState(false);
+  const [isPaused, setIsPaused] = React.useState(true); // Starts paused on Cover until user clicks Unwrap (unlocks audio!)
+  const [soundEnabled, setSoundEnabled] = React.useState(true);
+  const [audioStarted, setAudioStarted] = React.useState(false);
   const [hideMoney, setHideMoney] = React.useState(false);
   const [selectedTarget, setSelectedTarget] = React.useState<number>(data.defaultTargetRevenue);
   const [isExportingPoster, setIsExportingPoster] = React.useState(false);
@@ -168,11 +122,47 @@ export function YearWrapExperience({
   const posterRef = React.useRef<HTMLDivElement | null>(null);
   const touchStartXRef = React.useRef<number | null>(null);
 
+  const isDark = DARK_SLIDES.has(slide);
+
+  // Stop Web Audio cleanly when leaving Year Wrapped
+  React.useEffect(() => {
+    return () => {
+      wrapAudio.dispose();
+    };
+  }, []);
+
   React.useEffect(() => {
     setSelectedTarget(data.defaultTargetRevenue);
     setSlide(0);
+    setIsPaused(true);
     setProgressKey((k) => k + 1);
   }, [data.year, data.defaultTargetRevenue]);
+
+  const unlockAndStartAudio = React.useCallback(
+    (slideIndexForChime?: number) => {
+      if (!soundEnabled) return;
+      wrapAudio.setMuted(false);
+      if (!audioStarted) {
+        wrapAudio.startMusic();
+        setAudioStarted(true);
+      }
+      if (typeof slideIndexForChime === 'number') {
+        wrapAudio.playSlideChime(slideIndexForChime);
+      }
+    },
+    [soundEnabled, audioStarted],
+  );
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    wrapAudio.setMuted(!next);
+    if (next) {
+      wrapAudio.startMusic();
+      setAudioStarted(true);
+      wrapAudio.playSlideChime(slide);
+    }
+  };
 
   const blueprint = React.useMemo(
     () => computeNextYearBlueprint(data, selectedTarget),
@@ -180,35 +170,35 @@ export function YearWrapExperience({
   );
 
   const goToSlide = React.useCallback(
-    (next: number) => {
+    (next: number, unpause = false) => {
       const clamped = Math.max(0, Math.min(SLIDE_COUNT - 1, next));
       if (clamped === slide) return;
       setDirection(clamped > slide ? 1 : -1);
       setSlide(clamped);
+      if (unpause) setIsPaused(false);
       setProgressKey((k) => k + 1);
-      if (soundEnabled) playSoftTransitionTone(clamped);
+      unlockAndStartAudio(clamped);
     },
-    [slide, soundEnabled],
+    [slide, unlockAndStartAudio],
   );
 
   const nextSlide = React.useCallback(() => {
-    if (slide < SLIDE_COUNT - 1) goToSlide(slide + 1);
+    if (slide < SLIDE_COUNT - 1) goToSlide(slide + 1, slide === 0);
   }, [slide, goToSlide]);
 
   const prevSlide = React.useCallback(() => {
     if (slide > 0) goToSlide(slide - 1);
   }, [slide, goToSlide]);
 
-  // Auto-advance slides 0..4 (YouTube Recap rhythm); stop on Blueprint (5) & Poster (6) so user explores freely
+  // Auto-advance slides 1..5; stop on Blueprint (6) & Poster (7) so owner explores freely
   React.useEffect(() => {
-    if (isPaused || isLoadingYear || !data.hasData || slide >= 5) return;
+    if (isPaused || isLoadingYear || !data.hasData || slide === 0 || slide >= 6) return;
     const id = setTimeout(() => {
-      nextSlide();
+      goToSlide(slide + 1);
     }, AUTO_ADVANCE_MS);
     return () => clearTimeout(id);
-  }, [slide, isPaused, isLoadingYear, data.hasData, nextSlide, progressKey]);
+  }, [slide, isPaused, isLoadingYear, data.hasData, goToSlide, progressKey]);
 
-  // Keyboard shortcuts
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight') nextSlide();
@@ -217,6 +207,7 @@ export function YearWrapExperience({
         e.preventDefault();
         setIsPaused((p) => !p);
       } else if (e.key === 'Escape' && onClose) {
+        wrapAudio.dispose();
         onClose();
       }
     };
@@ -233,7 +224,7 @@ export function YearWrapExperience({
     try {
       const canvas = await html2canvas(posterRef.current, {
         scale: 3,
-        backgroundColor: '#0A0A0E',
+        backgroundColor: '#F9F8F6',
         useCORS: true,
         logging: false,
       });
@@ -245,7 +236,7 @@ export function YearWrapExperience({
       toast({
         variant: 'success',
         title: 'Story Poster Downloaded',
-        description: 'Ready to post on WhatsApp Status, Instagram Stories, or LinkedIn!',
+        description: 'Ready to post on WhatsApp Status, Instagram, or LinkedIn.',
       });
     } catch {
       toast({
@@ -261,49 +252,57 @@ export function YearWrapExperience({
   const handleShareWhatsApp = () => {
     const revLine = hideMoney
       ? ''
-      : `💰 Revenue: ${formatWrapMoney(data.currencySymbol, data.totalRevenue, true)}\n`;
+      : `Revenue: ${formatWrapMoney(data.currencySymbol, data.totalRevenue, true)}\n`;
     const growthLine = data.growthMultiplier
-      ? `🚀 Peak Growth: ${data.growthMultiplier.toFixed(1)}× surge (${data.firstActiveMonth?.label} → ${data.peakMonth?.label})\n`
+      ? `Growth Surge: ${data.growthMultiplier.toFixed(1)}× (${data.firstActiveMonth?.label} → ${data.peakMonth?.label})\n`
+      : '';
+    const duoLine = data.uniqueInsights.powerDuo
+      ? `Top Combo: ${data.uniqueInsights.powerDuo.productA} + ${data.uniqueInsights.powerDuo.productB} (${data.uniqueInsights.powerDuo.pairCount}×)\n`
       : '';
     const msg =
-      `✨ *${data.businessName} — ${data.year} Year Wrapped on Zeneva*\n\n` +
-      `🏆 Persona: *${data.persona.title}*\n` +
+      `*${data.businessName} — ${data.year} Year Wrapped on Zeneva*\n\n` +
+      `Persona: *${data.persona.title}*\n` +
       revLine +
       growthLine +
-      `🛒 ${data.totalOrders.toLocaleString()} orders · ${data.totalUnitsSold.toLocaleString()} units sold\n` +
-      (data.peakMonth ? `🔥 Biggest Month: ${data.peakMonth.fullLabel}\n` : '') +
-      (data.topProductsByRevenue[0] ? `⭐ #1 Best Seller: ${data.topProductsByRevenue[0].name}\n` : '') +
-      `\n🎯 Next goal (${data.year + 1}): ${blueprint.targetLabel}!\nPowered by Zeneva POS — https://zeneva.space`;
+      `Orders: ${data.totalOrders.toLocaleString()} · Units: ${data.totalUnitsSold.toLocaleString()}\n` +
+      (data.peakMonth ? `Peak Month: ${data.peakMonth.fullLabel}\n` : '') +
+      duoLine +
+      `\n${blueprint.targetYear} Target: ${blueprint.targetLabel}\nPowered by Zeneva POS — https://zeneva.space`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
   };
 
   const maxMonthRev = Math.max(...data.months.map((m) => m.revenue), 1);
+  const ui = data.uniqueInsights;
 
   const slideVariants = {
     enter: (dir: number) => ({
       opacity: 0,
-      x: dir > 0 ? 48 : -48,
-      scale: 0.985,
+      x: dir > 0 ? 36 : -36,
     }),
     center: {
       opacity: 1,
       x: 0,
-      scale: 1,
-      transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] as const },
+      transition: { duration: 0.36, ease: [0.22, 1, 0.36, 1] as const },
     },
     exit: (dir: number) => ({
       opacity: 0,
-      x: dir > 0 ? -48 : 48,
-      scale: 0.985,
-      transition: { duration: 0.28, ease: [0.4, 0, 1, 1] as const },
+      x: dir > 0 ? -36 : 36,
+      transition: { duration: 0.22, ease: [0.4, 0, 1, 1] as const },
     }),
   };
 
+  const cardSurface = isDark
+    ? 'bg-slate-900/90 border-2 border-dashed border-slate-700 text-white'
+    : 'bg-white border-2 border-dashed border-slate-200 text-slate-900 shadow-sm';
+
+  const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
+
   return (
     <div
+      style={{ fontFamily: 'var(--font-inter), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}
       className={cn(
-        'fixed inset-0 z-[80] flex flex-col text-white overflow-hidden select-none bg-gradient-to-br transition-colors duration-700 font-dm-sans',
-        SLIDE_BACKGROUNDS[slide] || SLIDE_BACKGROUNDS[0],
+        'fixed inset-0 z-[80] flex flex-col overflow-hidden select-none transition-colors duration-500 antialiased',
+        isDark ? 'bg-[#0F172A] text-white' : 'bg-[#F9F8F6] text-slate-900',
       )}
       onTouchStart={(e) => {
         touchStartXRef.current = e.touches[0]?.clientX ?? null;
@@ -316,63 +315,35 @@ export function YearWrapExperience({
         else if (dx > 55) prevSlide();
       }}
     >
-      {/* Animated Cinematic Ambient Orbs + Subtle Film Grain Grid */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <motion.div
-          animate={{
-            x: [0, 40, -25, 0],
-            y: [0, -30, 25, 0],
-            scale: [1, 1.15, 0.95, 1],
-          }}
-          transition={{ duration: 16, repeat: Infinity, ease: 'easeInOut' }}
-          className={cn(
-            'absolute -top-32 -left-24 h-[460px] w-[460px] rounded-full blur-[130px] opacity-35',
-            slide === 5
-              ? 'bg-emerald-500'
-              : slide === 3
-                ? 'bg-purple-500'
-                : slide === 4
-                  ? 'bg-sky-500'
-                  : 'bg-[#F47125]',
-          )}
-        />
-        <motion.div
-          animate={{
-            x: [0, -35, 30, 0],
-            y: [0, 35, -20, 0],
-          }}
-          transition={{ duration: 19, repeat: Infinity, ease: 'easeInOut' }}
-          className={cn(
-            'absolute -bottom-40 -right-24 h-[520px] w-[520px] rounded-full blur-[140px] opacity-25',
-            slide === 5 ? 'bg-amber-400' : 'bg-amber-500',
-          )}
-        />
-        <div
-          className="absolute inset-0 opacity-[0.06]"
-          style={{
-            backgroundImage:
-              'radial-gradient(rgba(255,255,255,0.6) 1px, transparent 1px)',
-            backgroundSize: '28px 28px',
-          }}
-        />
-      </div>
+      {/* Signature Zeneva Architectural Grid Background */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage: isDark
+            ? 'radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)'
+            : 'radial-gradient(rgba(15,23,42,0.08) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+        }}
+      />
 
-      {/* Top Story Progress Bars & Controls */}
-      <header className="relative z-20 px-4 sm:px-8 pt-4 pb-2 shrink-0 max-w-5xl w-full mx-auto">
-        {/* Segmented Progress Track */}
-        <div className="grid grid-cols-7 gap-1.5 mb-3.5">
+      {/* Top Story Progress Track & Controls */}
+      <header className="relative z-20 px-4 sm:px-8 pt-4 pb-3 shrink-0 max-w-5xl w-full mx-auto">
+        <div className="grid grid-cols-8 gap-1.5 mb-3.5">
           {Array.from({ length: SLIDE_COUNT }).map((_, i) => (
             <button
               key={i}
               type="button"
               onClick={() => goToSlide(i)}
-              aria-label={`Go to slide ${i + 1}`}
-              className="h-1.5 rounded-full bg-white/15 overflow-hidden cursor-pointer group"
+              aria-label={`Slide ${i + 1}`}
+              className={cn(
+                'h-1.5 rounded-sm overflow-hidden cursor-pointer',
+                isDark ? 'bg-slate-800' : 'bg-slate-200',
+              )}
             >
               {i < slide ? (
                 <div className="h-full w-full bg-[#F47125]" />
               ) : i === slide ? (
-                slide >= 5 || isPaused || isLoadingYear || !data.hasData ? (
+                slide === 0 || slide >= 6 || isPaused || isLoadingYear || !data.hasData ? (
                   <div className="h-full w-full bg-[#F47125]" />
                 ) : (
                   <motion.div
@@ -383,40 +354,42 @@ export function YearWrapExperience({
                     className="h-full bg-[#F47125]"
                   />
                 )
-              ) : (
-                <div className="h-full w-0 group-hover:w-full bg-white/30 transition-all" />
-              )}
+              ) : null}
             </button>
           ))}
         </div>
 
-        {/* Brand + Controls Bar */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="h-8 w-8 rounded-xl bg-[#F47125] text-white font-bricolage font-bold text-sm flex items-center justify-center shadow-lg shadow-orange-500/25 shrink-0">
+            <div className="h-8 w-8 rounded-md bg-[#F47125] text-white font-bold text-sm flex items-center justify-center shrink-0">
               Z
-            </span>
+            </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold tracking-tight truncate">
-                {data.businessName}
-              </p>
-              <p className="text-[10px] uppercase tracking-widest text-white/55 font-semibold">
-                Zeneva Wrapped · {data.year}
+              <p className="text-xs font-semibold tracking-tight truncate">{data.businessName}</p>
+              <p className={cn('text-[10px] uppercase tracking-widest font-semibold', mutedText)}>
+                Zeneva Year Wrapped · {data.year}
               </p>
             </div>
 
             {availableYears.length > 1 && onYearChange && (
-              <div className="hidden sm:inline-flex items-center gap-1 ml-2 rounded-full bg-white/10 p-0.5 border border-white/10">
+              <div
+                className={cn(
+                  'hidden sm:inline-flex items-center gap-0.5 ml-2 rounded-md border p-0.5',
+                  isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200',
+                )}
+              >
                 {availableYears.map((yr) => (
                   <button
                     key={yr}
                     type="button"
                     onClick={() => onYearChange(yr)}
                     className={cn(
-                      'px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer',
+                      'px-2.5 py-0.5 rounded text-[11px] font-semibold cursor-pointer transition-colors',
                       yr === data.year
                         ? 'bg-[#F47125] text-white'
-                        : 'text-white/65 hover:text-white',
+                        : isDark
+                          ? 'text-slate-400 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-900',
                     )}
                   >
                     {yr}
@@ -430,42 +403,67 @@ export function YearWrapExperience({
             <button
               type="button"
               onClick={() => setHideMoney((h) => !h)}
-              title={hideMoney ? 'Show exact amounts' : 'Hide exact amounts for public sharing'}
               className={cn(
-                'h-8 px-2.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                'h-8 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
                 hideMoney
                   ? 'bg-[#F47125] border-[#F47125] text-white'
-                  : 'bg-white/10 border-white/15 text-white/80 hover:bg-white/15',
+                  : isDark
+                    ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400',
               )}
             >
               {hideMoney ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{hideMoney ? 'Amounts Hidden' : 'Privacy Mode'}</span>
+              <span className="hidden sm:inline">{hideMoney ? 'Hidden' : 'Hide ₦'}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setIsPaused((p) => !p)}
-              title={isPaused ? 'Resume auto-play' : 'Pause'}
-              className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer"
-            >
-              {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((s) => !s)}
-              title={soundEnabled ? 'Mute sound' : 'Enable sound'}
-              className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer"
+              onClick={handleToggleSound}
+              title={soundEnabled ? 'Mute music & chimes' : 'Unmute music & chimes'}
+              className={cn(
+                'h-8 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                soundEnabled && audioStarted
+                  ? 'border-[#F47125]/50 bg-[#F47125]/10 text-[#F47125]'
+                  : isDark
+                    ? 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400',
+              )}
             >
               {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsPaused((p) => !p);
+                unlockAndStartAudio();
+              }}
+              title={isPaused ? 'Auto-play slides' : 'Pause'}
+              className={cn(
+                'h-8 w-8 rounded-md border inline-flex items-center justify-center cursor-pointer',
+                isDark
+                  ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
+                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400',
+              )}
+            >
+              {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
             </button>
 
             {onClose && (
               <button
                 type="button"
-                onClick={onClose}
-                title="Close Year Wrapped"
-                className="h-8 w-8 rounded-full bg-white/10 hover:bg-rose-500/80 border border-white/15 inline-flex items-center justify-center cursor-pointer transition-colors"
+                onClick={() => {
+                  wrapAudio.dispose();
+                  onClose();
+                }}
+                title="Close"
+                className={cn(
+                  'h-8 w-8 rounded-md border inline-flex items-center justify-center cursor-pointer transition-colors',
+                  isDark
+                    ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-rose-600 hover:border-rose-600 hover:text-white'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-rose-600 hover:border-rose-600 hover:text-white',
+                )}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -474,39 +472,31 @@ export function YearWrapExperience({
         </div>
       </header>
 
-      {/* Main Story Stage */}
-      <main className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-4 sm:px-10 py-4 overflow-y-auto">
+      {/* Main Story Canvas */}
+      <main className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-4 sm:px-8 py-3 overflow-y-auto">
         {isLoadingYear ? (
-          <div className="flex flex-col items-center justify-center gap-4 text-center">
-            <div className="h-14 w-14 rounded-2xl bg-[#F47125]/20 border border-[#F47125]/40 flex items-center justify-center">
-              <Loader2 className="h-7 w-7 text-[#F47125] animate-spin" />
-            </div>
-            <div>
-              <p className="font-bricolage text-xl font-bold">Building your {data.year} Story…</p>
-              <p className="text-xs text-white/60 mt-1">
-                Crunching all 12 months of sales, best sellers, and growth patterns
-              </p>
-            </div>
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Loader2 className="h-7 w-7 text-[#F47125] animate-spin" />
+            <p className="text-base font-semibold">Mining your {data.year} patterns…</p>
           </div>
         ) : !data.hasData ? (
-          <div className="max-w-md text-center space-y-4 bg-white/5 border border-white/15 rounded-3xl p-8 backdrop-blur-xl">
-            <Sparkles className="h-10 w-10 text-[#F47125] mx-auto" />
-            <h2 className="font-bricolage text-2xl font-bold">
-              No sales recorded in {data.year} yet
-            </h2>
-            <p className="text-sm text-white/65">
-              Once your counter logs sales for {data.year}, your full cinematic Year Wrapped and next-year growth blueprint will unlock automatically.
+          <div className={cn('relative max-w-md w-full rounded-xl p-8 text-center space-y-4', cardSurface)}>
+            <CornerBrackets dark={isDark} />
+            <Sparkles className="h-8 w-8 text-[#F47125] mx-auto" />
+            <h2 className="text-xl font-bold tracking-tight">No sales recorded in {data.year} yet</h2>
+            <p className={cn('text-sm', mutedText)}>
+              Record sales in POS to unlock your full Year Wrapped story and next-year growth blueprint.
             </p>
             {onClose && (
-              <Button onClick={onClose} className="bg-[#F47125] hover:bg-[#E05E14] text-white">
-                Back to Zeneva
+              <Button onClick={onClose} className="rounded-md bg-[#F47125] hover:bg-[#E05E14] text-white">
+                Back to Dashboard
               </Button>
             )}
           </div>
         ) : (
           <div className="w-full max-w-4xl mx-auto">
             <AnimatePresence mode="wait" custom={direction}>
-              {/* ════════════ SLIDE 0: COVER INTRO ════════════ */}
+              {/* ════════════ SLIDE 0: COVER (WARM LINEN EDITORIAL) ════════════ */}
               {slide === 0 && (
                 <motion.div
                   key="slide-0"
@@ -515,64 +505,50 @@ export function YearWrapExperience({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  className="text-center flex flex-col items-center justify-center py-6 space-y-6"
+                  className="py-4"
                 >
-                  <motion.div
-                    initial={{ scale: 0.7, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={{ delay: 0.1, type: 'spring', stiffness: 200 }}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#F47125]/15 border border-[#F47125]/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-[#FF9B62]"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>{data.year} Business Recap</span>
-                  </motion.div>
+                  <div className={cn('relative rounded-xl p-8 sm:p-12 text-center space-y-6', cardSurface)}>
+                    <CornerBrackets />
+                    <div className="inline-flex items-center gap-2 rounded-md bg-orange-50 border border-orange-200 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#F47125]">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{data.year} Year in Review</span>
+                    </div>
 
-                  <motion.h1
-                    initial={{ y: 24, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={{ delay: 0.18, duration: 0.55 }}
-                    className="font-bricolage text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight leading-[0.98] max-w-3xl"
-                  >
-                    {data.businessName},{' '}
-                    <span className="bg-gradient-to-r from-[#F47125] via-amber-300 to-orange-400 bg-clip-text text-transparent">
-                      what a year.
-                    </span>
-                  </motion.h1>
+                    <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] text-slate-900 leading-[1.05] max-w-3xl mx-auto">
+                      {data.businessName},{' '}
+                      <span className="text-[#F47125]">here&apos;s what your numbers really said.</span>
+                    </h1>
 
-                  <motion.p
-                    initial={{ y: 18, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={{ delay: 0.3, duration: 0.5 }}
-                    className="text-base sm:text-lg text-white/70 max-w-xl leading-relaxed"
-                  >
-                    You showed up for <strong className="text-white">{data.activeDays} days</strong>, served{' '}
-                    <strong className="text-white">{data.totalOrders.toLocaleString()} orders</strong>, and moved{' '}
-                    <strong className="text-white">{data.totalUnitsSold.toLocaleString()} units</strong>. Let&apos;s replay your highlights — and map out your biggest year yet.
-                  </motion.p>
+                    {ui.firstSale && (
+                      <div className="max-w-xl mx-auto rounded-lg bg-[#F9F8F6] border border-slate-200 px-4 py-3 text-sm text-slate-700">
+                        Your {data.year} kicked off on{' '}
+                        <strong className="text-slate-900">{ui.firstSale.dateLabel}</strong> at{' '}
+                        <strong className="text-slate-900">{ui.firstSale.timeLabel}</strong> with{' '}
+                        <strong className="text-[#F47125]">{ui.firstSale.firstItemName}</strong>{' '}
+                        ({displayMoney(ui.firstSale.amount)}). Here&apos;s everything that happened next.
+                      </div>
+                    )}
 
-                  <motion.div
-                    initial={{ y: 20, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={{ delay: 0.42 }}
-                    className="pt-2 flex flex-col sm:flex-row items-center gap-3"
-                  >
-                    <Button
-                      size="lg"
-                      onClick={nextSlide}
-                      className="rounded-full px-8 h-12 bg-[#F47125] hover:bg-[#E05E14] text-white font-bold text-sm shadow-xl shadow-orange-500/30 gap-2"
-                    >
-                      <span>Unwrap {data.year}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3.5 py-2 text-xs text-white/75">
-                      <Crown className="h-3.5 w-3.5 text-amber-400" />
-                      Persona: <strong className="text-white">{data.persona.title}</strong>
-                    </span>
-                  </motion.div>
+                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+                      <Button
+                        size="lg"
+                        onClick={() => goToSlide(1, true)}
+                        className="rounded-lg px-7 h-12 bg-[#F47125] hover:bg-[#E05E14] text-white font-semibold text-sm gap-2 shadow-sm"
+                      >
+                        <Volume2 className="h-4 w-4" />
+                        <span>Unwrap {data.year} (With Sound)</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </Button>
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700">
+                        <Crown className="h-3.5 w-3.5 text-[#F47125]" />
+                        Earned Persona: <strong className="text-slate-900">{data.persona.title}</strong>
+                      </span>
+                    </div>
+                  </div>
                 </motion.div>
               )}
 
-              {/* ════════════ SLIDE 1: THE MONEY REVEAL ════════════ */}
+              {/* ════════════ SLIDE 1: THE BREAKOUT & WHALE RECEIPT (DARK SLATE) ════════════ */}
               {slide === 1 && (
                 <motion.div
                   key="slide-1"
@@ -581,89 +557,84 @@ export function YearWrapExperience({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  className="text-center flex flex-col items-center space-y-6 py-4"
+                  className="space-y-5 py-2"
                 >
-                  <p className="text-xs uppercase tracking-[0.22em] font-bold text-[#FF9B62]">
-                    Total Revenue Generated in {data.year}
-                  </p>
+                  <div className="text-center space-y-2">
+                    <p className="text-xs uppercase tracking-[0.18em] font-semibold text-[#F47125]">
+                      Total {data.year} Revenue
+                    </p>
+                    <div className="text-5xl sm:text-7xl font-extrabold tracking-[-0.04em] text-white">
+                      <CountUpMoney
+                        symbol={data.currencySymbol}
+                        target={data.totalRevenue}
+                        hidden={hideMoney}
+                      />
+                    </div>
+                    {data.growthMultiplier && data.firstActiveMonth && data.peakMonth && (
+                      <p className="text-sm text-emerald-400 font-semibold inline-flex items-center gap-1.5">
+                        <TrendingUp className="h-4 w-4" />
+                        {data.growthMultiplier.toFixed(1)}× growth surge from {data.firstActiveMonth.fullLabel} to {data.peakMonth.fullLabel}
+                      </p>
+                    )}
+                  </div>
 
-                  <motion.div
-                    initial={{ scale: 0.85, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={{ type: 'spring', stiffness: 160, damping: 16 }}
-                    className="font-bricolage text-5xl sm:text-7xl lg:text-8xl font-extrabold tracking-tight bg-gradient-to-b from-white via-orange-50 to-orange-200 bg-clip-text text-transparent"
-                  >
-                    <CountUpMoney
-                      symbol={data.currencySymbol}
-                      target={data.totalRevenue}
-                      hidden={hideMoney}
-                    />
-                  </motion.div>
-
-                  {data.growthMultiplier && data.firstActiveMonth && data.peakMonth && (
-                    <motion.div
-                      initial={{ y: 12, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      transition={{ delay: 0.35 }}
-                      className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-4 py-1.5 text-xs sm:text-sm font-semibold text-emerald-300"
-                    >
-                      <TrendingUp className="h-4 w-4" />
-                      <span>
-                        You surged <strong>{data.growthMultiplier.toFixed(1)}×</strong> from{' '}
-                        {data.firstActiveMonth.fullLabel} to {data.peakMonth.fullLabel}
+                  {/* Unique Stories: Biggest 30-Day Leap + The Whale Receipt */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className={cn('relative rounded-xl p-6 space-y-2.5', cardSurface)}>
+                      <CornerBrackets dark />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-bold text-[#F47125]">
+                        <Trophy className="h-3.5 w-3.5" />
+                        Your Wildest Single Checkout
                       </span>
-                    </motion.div>
-                  )}
+                      {ui.whaleReceipt ? (
+                        <>
+                          <p className="text-3xl font-bold tracking-tight tabular-nums text-white">
+                            {displayMoney(ui.whaleReceipt.amount)}
+                          </p>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            On <strong className="text-white">{ui.whaleReceipt.dateLabel}</strong>
+                            {ui.whaleReceipt.customerName ? ` (${ui.whaleReceipt.customerName})` : ''}, one receipt cleared{' '}
+                            <strong className="text-white">{ui.whaleReceipt.itemCount} units</strong> — that&apos;s{' '}
+                            <strong className="text-[#F47125]">{ui.whaleReceipt.multipleOfAvg.toFixed(1)}×</strong> larger than your average basket.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-slate-400">Complete more checkouts to unlock your record receipt.</p>
+                      )}
+                    </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-3xl pt-2">
-                    {[
-                      {
-                        label: 'Gross Profit',
-                        value: displayMoney(data.grossProfit, true),
-                        sub: `${data.grossMarginPct.toFixed(1)}% margin`,
-                        icon: Wallet,
-                      },
-                      {
-                        label: 'Total Orders',
-                        value: <CountUpInt target={data.totalOrders} />,
-                        sub: `Avg ${displayMoney(data.avgOrderValue, true)}`,
-                        icon: Trophy,
-                      },
-                      {
-                        label: 'Units Moved',
-                        value: <CountUpInt target={data.totalUnitsSold} />,
-                        sub: 'Items sold',
-                        icon: Package,
-                      },
-                      {
-                        label: 'Longest Streak',
-                        value: `${data.longestStreakDays} days`,
-                        sub: `${data.activeDays} active days`,
-                        icon: Flame,
-                      },
-                    ].map((card, i) => (
-                      <motion.div
-                        key={card.label}
-                        initial={{ y: 20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        transition={{ delay: 0.25 + i * 0.08 }}
-                        className="rounded-2xl bg-white/[0.07] border border-white/10 p-4 backdrop-blur-md text-left"
-                      >
-                        <card.icon className="h-4 w-4 text-[#F47125] mb-2" />
-                        <p className="text-[11px] uppercase tracking-wider text-white/55 font-semibold">
-                          {card.label}
-                        </p>
-                        <p className="font-bricolage text-xl sm:text-2xl font-bold mt-0.5">
-                          {card.value}
-                        </p>
-                        <p className="text-[11px] text-white/55 mt-0.5">{card.sub}</p>
-                      </motion.div>
-                    ))}
+                    <div className={cn('relative rounded-xl p-6 space-y-2.5', cardSurface)}>
+                      <CornerBrackets dark />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-bold text-emerald-400">
+                        <Zap className="h-3.5 w-3.5" />
+                        Biggest 30-Day Leap
+                      </span>
+                      {ui.biggestMonthlyJump ? (
+                        <>
+                          <p className="text-3xl font-bold tracking-tight tabular-nums text-emerald-400">
+                            +{ui.biggestMonthlyJump.jumpPct.toFixed(0)}%
+                          </p>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            Between <strong className="text-white">{ui.biggestMonthlyJump.fromMonth}</strong> ({displayMoney(ui.biggestMonthlyJump.fromRev, true)}) and{' '}
+                            <strong className="text-white">{ui.biggestMonthlyJump.toMonth}</strong> ({displayMoney(ui.biggestMonthlyJump.toRev, true)}) was your sharpest single-month acceleration of the entire year.
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-3xl font-bold tracking-tight tabular-nums text-white">
+                            {data.grossMarginPct.toFixed(1)}%
+                          </p>
+                          <p className="text-xs text-slate-300">
+                            Blended gross margin across {data.totalOrders.toLocaleString()} orders ({displayMoney(data.grossProfit, true)} gross profit).
+                          </p>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </motion.div>
               )}
 
-              {/* ════════════ SLIDE 2: MONTHLY MOMENTUM CHART (YOUTUBE RECAP STYLE) ════════════ */}
+              {/* ════════════ SLIDE 2: MONTHLY CURVE + PAYDAY EFFECT (WARM LINEN) ════════════ */}
               {slide === 2 && (
                 <motion.div
                   key="slide-2"
@@ -672,73 +643,58 @@ export function YearWrapExperience({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  className="space-y-6 py-2"
+                  className="space-y-5 py-2"
                 >
-                  <div className="text-center space-y-2">
-                    <p className="text-xs uppercase tracking-[0.2em] font-bold text-[#FF9B62]">
-                      Your {data.year} Momentum Curve
-                    </p>
-                    <h2 className="font-bricolage text-3xl sm:text-5xl font-bold tracking-tight">
-                      {data.peakMonth ? (
-                        <>
-                          <span className="text-[#F47125]">{data.peakMonth.fullLabel}</span> was unstoppable.
-                        </>
-                      ) : (
-                        'Your monthly rhythm'
-                      )}
-                    </h2>
-                    {data.peakMonth && (
-                      <p className="text-sm text-white/65">
-                        Peak month: <strong className="text-white">{displayMoney(data.peakMonth.revenue, true)}</strong> across{' '}
-                        <strong className="text-white">{data.peakMonth.orders.toLocaleString()} orders</strong>
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                    <div>
+                      <p className="text-xs uppercase tracking-widest font-bold text-[#F47125]">
+                        Monthly Pattern &amp; Payday Pulse
                       </p>
+                      <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-slate-900 mt-1">
+                        {data.peakMonth
+                          ? `${data.peakMonth.fullLabel} was your #1 month (${displayMoney(data.peakMonth.revenue, true)})`
+                          : 'Your monthly cadence'}
+                      </h2>
+                    </div>
+                    {data.postPeakDipPct && data.postPeakDipPct >= 8 && data.peakMonth && (
+                      <span className="inline-flex items-center rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800 shrink-0">
+                        Post-{data.peakMonth.label} dip: -{data.postPeakDipPct.toFixed(0)}%
+                      </span>
                     )}
                   </div>
 
-                  {/* Animated 12-Month Vertical Bar Stage */}
-                  <div className="rounded-3xl bg-white/[0.06] border border-white/10 p-5 sm:p-7 backdrop-blur-md">
-                    <div className="grid grid-cols-12 gap-1.5 sm:gap-2.5 items-end h-52 sm:h-60 pt-8">
+                  {/* Clean Zeneva Monthly Bar Chart */}
+                  <div className={cn('relative rounded-xl p-5 sm:p-6', cardSurface)}>
+                    <CornerBrackets />
+                    <div className="grid grid-cols-12 gap-1.5 sm:gap-2.5 items-end h-48 sm:h-56 pt-7">
                       {data.months.map((m, idx) => {
                         const isPeak = data.peakMonth?.monthIndex === m.monthIndex;
                         const heightPct = m.revenue > 0 ? Math.max(8, (m.revenue / maxMonthRev) * 100) : 3;
                         return (
-                          <div
-                            key={m.label}
-                            className="flex flex-col items-center justify-end h-full gap-1.5 relative"
-                          >
+                          <div key={m.label} className="flex flex-col items-center justify-end h-full gap-1.5 relative">
                             {isPeak && (
-                              <motion.div
-                                initial={{ opacity: 0, y: 8 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.6 }}
-                                className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#F47125] px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white shadow-lg shadow-orange-500/40"
-                              >
+                              <span className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-[#0F172A] px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
                                 Peak
-                              </motion.div>
+                              </span>
                             )}
                             <motion.div
-                              initial={{ height: 0, opacity: 0 }}
-                              animate={{ height: `${heightPct}%`, opacity: 1 }}
-                              transition={{
-                                delay: 0.1 + idx * 0.045,
-                                type: 'spring',
-                                stiffness: 150,
-                                damping: 16,
-                              }}
-                              title={`${m.fullLabel}: ${displayMoney(m.revenue)} (${m.orders} orders)`}
+                              initial={{ height: 0 }}
+                              animate={{ height: `${heightPct}%` }}
+                              transition={{ delay: 0.08 + idx * 0.04, type: 'spring', stiffness: 160, damping: 18 }}
+                              title={`${m.fullLabel}: ${displayMoney(m.revenue)}`}
                               className={cn(
-                                'w-full rounded-t-lg sm:rounded-t-xl transition-all',
+                                'w-full rounded-t-md',
                                 isPeak
-                                  ? 'bg-gradient-to-t from-[#F47125] to-amber-300 shadow-[0_0_24px_rgba(244,113,37,0.55)]'
+                                  ? 'bg-[#F47125]'
                                   : m.revenue > 0
-                                    ? 'bg-gradient-to-t from-[#F47125]/70 to-[#F47125]/95 hover:brightness-110'
-                                    : 'bg-white/10',
+                                    ? 'bg-[#F47125]/70 hover:bg-[#F47125]'
+                                    : 'bg-slate-200',
                               )}
                             />
                             <span
                               className={cn(
-                                'text-[10px] sm:text-xs font-semibold',
-                                isPeak ? 'text-[#FF9B62] font-bold' : 'text-white/55',
+                                'text-[10px] sm:text-xs font-medium',
+                                isPeak ? 'text-[#F47125] font-bold' : 'text-slate-500',
                               )}
                             >
                               {m.label}
@@ -749,69 +705,61 @@ export function YearWrapExperience({
                     </div>
                   </div>
 
-                  {/* Time Rhythm Callouts */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4 flex items-center gap-3.5">
-                      <div className="h-10 w-10 rounded-xl bg-[#F47125]/20 text-[#FF9B62] flex items-center justify-center shrink-0">
-                        <Calendar className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-wider text-white/50 font-semibold">
-                          Power Day of Week
-                        </p>
-                        <p className="font-bricolage font-bold text-base truncate">
-                          {data.busiestDayOfWeek?.name || '—'}
-                        </p>
-                        {data.busiestDayOfWeek && (
-                          <p className="text-[11px] text-white/55">
-                            {data.busiestDayOfWeek.sharePct.toFixed(0)}% of yearly sales
+                  {/* Unique Payday Effect + Weekend vs Weekday */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className={cn('relative rounded-xl p-5 space-y-1.5', cardSurface)}>
+                      <CornerBrackets />
+                      <p className="text-[11px] uppercase tracking-wider font-bold text-[#F47125] flex items-center gap-1.5">
+                        <Calendar className="h-3.5 w-3.5" />
+                        The Payday Effect (25th – 5th)
+                      </p>
+                      {ui.paydayEffect ? (
+                        <>
+                          <p className="text-xl font-bold text-slate-900">
+                            {ui.paydayEffect.liftPct >= 0
+                              ? `+${ui.paydayEffect.liftPct.toFixed(0)}% higher daily sales`
+                              : `${Math.abs(ui.paydayEffect.liftPct).toFixed(0)}% stronger mid-month`}
                           </p>
-                        )}
-                      </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            Payday window avg: <strong>{displayMoney(ui.paydayEffect.paydayDailyAvg, true)}/day</strong> vs mid-month{' '}
+                            <strong>{displayMoney(ui.paydayEffect.midMonthDailyAvg, true)}/day</strong>.{' '}
+                            {ui.paydayEffect.liftPct >= 10
+                              ? 'Always restock fast movers by the 23rd.'
+                              : 'Your demand stays steady across the entire month.'}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-slate-600">
+                          Your strongest day of the week is <strong>{data.busiestDayOfWeek?.name || '—'}</strong> (
+                          {data.busiestDayOfWeek?.sharePct.toFixed(0) || 0}% of sales).
+                        </p>
+                      )}
                     </div>
 
-                    <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4 flex items-center gap-3.5">
-                      <div className="h-10 w-10 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
-                        <Clock className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-wider text-white/50 font-semibold">
-                          Peak Rush Window
-                        </p>
-                        <p className="font-bricolage font-bold text-base truncate">
-                          {data.peakHourWindow?.label || '—'}
-                        </p>
-                        {data.peakHourWindow && (
-                          <p className="text-[11px] text-white/55">
-                            {data.peakHourWindow.orders.toLocaleString()} orders in this window
+                    <div className={cn('relative rounded-xl p-5 space-y-1.5', cardSurface)}>
+                      <CornerBrackets />
+                      <p className="text-[11px] uppercase tracking-wider font-bold text-slate-700 flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 text-[#F47125]" />
+                        Weekday vs. Weekend Rhythm
+                      </p>
+                      {ui.weekendVsWeekday ? (
+                        <>
+                          <p className="text-xl font-bold text-slate-900">
+                            {ui.weekendVsWeekday.weekdaySharePct.toFixed(0)}% Weekdays ·{' '}
+                            {ui.weekendVsWeekday.weekendSharePct.toFixed(0)}% Weekends
                           </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4 flex items-center gap-3.5">
-                      <div className="h-10 w-10 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
-                        <Flame className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-wider text-white/50 font-semibold">
-                          Biggest Single Day
-                        </p>
-                        <p className="font-bricolage font-bold text-base truncate">
-                          {data.biggestSingleDay ? displayMoney(data.biggestSingleDay.revenue, true) : '—'}
-                        </p>
-                        {data.biggestSingleDay && (
-                          <p className="text-[11px] text-white/55">
-                            {data.biggestSingleDay.dateLabel} · {data.biggestSingleDay.orders} orders
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            Power day: <strong>{data.busiestDayOfWeek?.name || '—'}</strong> · Peak rush hour:{' '}
+                            <strong>{data.peakHourWindow?.label || '—'}</strong>.
                           </p>
-                        )}
-                      </div>
+                        </>
+                      ) : null}
                     </div>
                   </div>
                 </motion.div>
               )}
 
-              {/* ════════════ SLIDE 3: TOP PRODUCTS / MVP CHAMPIONS ════════════ */}
+              {/* ════════════ SLIDE 3: YOUR STORE'S HIDDEN CLOCK (WARM LINEN) ════════════ */}
               {slide === 3 && (
                 <motion.div
                   key="slide-3"
@@ -820,118 +768,103 @@ export function YearWrapExperience({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  className="space-y-6 py-2"
+                  className="space-y-5 py-2"
                 >
-                  <div className="text-center space-y-2">
-                    <p className="text-xs uppercase tracking-[0.2em] font-bold text-purple-300">
-                      Your #1 Money-Makers
+                  <div>
+                    <p className="text-xs uppercase tracking-widest font-bold text-[#F47125]">
+                      Behind The Counter · Hidden Time Stats
                     </p>
-                    <h2 className="font-bricolage text-3xl sm:text-5xl font-bold tracking-tight">
-                      Your Top 5 drove{' '}
-                      <span className="text-amber-300">{data.top5RevenueSharePct.toFixed(0)}%</span> of {data.year}.
+                    <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-slate-900 mt-1">
+                      The hours nobody else noticed.
                     </h2>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                    {/* #1 Hero Product Card */}
-                    {data.topProductsByRevenue[0] && (
-                      <motion.div
-                        initial={{ scale: 0.92, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ delay: 0.15 }}
-                        className="lg:col-span-5 rounded-3xl bg-gradient-to-br from-[#F47125]/25 via-purple-500/15 to-white/[0.05] border border-[#F47125]/40 p-6 flex flex-col justify-between gap-4"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 text-slate-950 px-3 py-1 text-[11px] font-extrabold uppercase">
-                            <Crown className="h-3.5 w-3.5" />
-                            #1 Best Seller
-                          </span>
-                          <span className="text-xs font-bold text-amber-200 tabular-nums">
-                            {data.topProductsByRevenue[0].sharePct.toFixed(1)}% of sales
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-4 my-2">
-                          <div className="h-20 w-20 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center overflow-hidden p-2 shrink-0">
-                            {data.topProductsByRevenue[0].imageUrl ? (
-                              <img
-                                src={data.topProductsByRevenue[0].imageUrl}
-                                alt={data.topProductsByRevenue[0].name}
-                                className="max-h-full max-w-full object-contain"
-                              />
-                            ) : (
-                              <Package className="h-9 w-9 text-amber-300/80" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <h3 className="font-bricolage text-xl font-bold leading-snug line-clamp-2">
-                              {data.topProductsByRevenue[0].name}
-                            </h3>
-                            <p className="text-xs text-white/65 mt-1">
-                              {data.topProductsByRevenue[0].units.toLocaleString()} units sold
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="pt-3 border-t border-white/15 flex items-baseline justify-between">
-                          <span className="text-xs text-white/60">Total Generated</span>
-                          <span className="font-bricolage text-2xl font-extrabold text-amber-300 tabular-nums">
-                            {displayMoney(data.topProductsByRevenue[0].revenue, true)}
-                          </span>
-                        </div>
-                      </motion.div>
-                    )}
-
-                    {/* Top 5 Ranked Bars */}
-                    <div className="lg:col-span-7 rounded-3xl bg-white/[0.06] border border-white/10 p-5 sm:p-6 space-y-3.5">
-                      <p className="text-xs uppercase tracking-wider text-white/55 font-bold">
-                        Top 5 Products Leaderboard
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* Earliest Open */}
+                    <div className={cn('relative rounded-xl p-6 space-y-2', cardSurface)}>
+                      <CornerBrackets />
+                      <div className="w-10 h-10 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center mb-3">
+                        <Sun className="h-5 w-5" />
+                      </div>
+                      <p className="text-[11px] uppercase tracking-wider font-bold text-slate-500">
+                        Earliest Checkout of {data.year}
                       </p>
-                      {data.topProductsByRevenue.map((prod, idx) => {
-                        const topRev = data.topProductsByRevenue[0]?.revenue || 1;
-                        const pct = Math.max(10, (prod.revenue / topRev) * 100);
-                        return (
-                          <motion.div
-                            key={`${prod.productId}-${idx}`}
-                            initial={{ x: 24, opacity: 0 }}
-                            animate={{ x: 0, opacity: 1 }}
-                            transition={{ delay: 0.15 + idx * 0.08 }}
-                            className="space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                              <span className="font-semibold truncate">
-                                <span className="text-amber-300 font-mono mr-2">0{idx + 1}</span>
-                                {prod.name}
-                              </span>
-                              <span className="font-mono font-bold text-white/90 shrink-0 tabular-nums">
-                                {displayMoney(prod.revenue, true)}{' '}
-                                <span className="text-[11px] text-white/50 font-normal">
-                                  ({prod.units.toLocaleString()})
-                                </span>
-                              </span>
-                            </div>
-                            <div className="h-2 rounded-full bg-white/10 overflow-hidden">
-                              <motion.div
-                                initial={{ width: 0 }}
-                                animate={{ width: `${pct}%` }}
-                                transition={{ delay: 0.25 + idx * 0.08, duration: 0.7 }}
-                                className={cn(
-                                  'h-full rounded-full',
-                                  idx === 0
-                                    ? 'bg-gradient-to-r from-[#F47125] to-amber-300'
-                                    : 'bg-gradient-to-r from-purple-400 to-fuchsia-400',
-                                )}
-                              />
-                            </div>
-                          </motion.div>
-                        );
-                      })}
+                      <p className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+                        {ui.earliestSale?.timeLabel || '—'}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {ui.earliestSale ? `Recorded on ${ui.earliestSale.dateLabel} — beating the morning rush.` : '—'}
+                      </p>
+                    </div>
+
+                    {/* Latest Grind */}
+                    <div className={cn('relative rounded-xl p-6 space-y-2', cardSurface)}>
+                      <CornerBrackets />
+                      <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-800 flex items-center justify-center mb-3">
+                        <Moon className="h-5 w-5" />
+                      </div>
+                      <p className="text-[11px] uppercase tracking-wider font-bold text-slate-500">
+                        Latest Checkout of {data.year}
+                      </p>
+                      <p className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+                        {ui.latestSale?.timeLabel || '—'}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {ui.latestSale ? `Still closing sales on ${ui.latestSale.dateLabel}.` : '—'}
+                      </p>
+                    </div>
+
+                    {/* Busiest Single 60 Minutes Ever */}
+                    <div className={cn('relative rounded-xl p-6 space-y-2', cardSurface)}>
+                      <CornerBrackets />
+                      <div className="w-10 h-10 rounded-lg bg-orange-100 text-[#F47125] flex items-center justify-center mb-3">
+                        <Zap className="h-5 w-5" />
+                      </div>
+                      <p className="text-[11px] uppercase tracking-wider font-bold text-[#F47125]">
+                        Your Fastest 60 Minutes Ever
+                      </p>
+                      {ui.busiestSingleHour ? (
+                        <>
+                          <p className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+                            {ui.busiestSingleHour.orders} checkouts in 1 hour
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            On <strong>{ui.busiestSingleHour.dateLabel}</strong> ({ui.busiestSingleHour.hourLabel}), bringing in{' '}
+                            <strong>{displayMoney(ui.busiestSingleHour.revenue, true)}</strong> — roughly 1 checkout every{' '}
+                            <strong>{Math.max(1, Math.round(60 / ui.busiestSingleHour.orders))} mins</strong>.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-sm text-slate-600">
+                          Peak rush window: <strong>{data.peakHourWindow?.label || '—'}</strong>
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Longest Unbroken Streak */}
+                    <div className={cn('relative rounded-xl p-6 space-y-2', cardSurface)}>
+                      <CornerBrackets />
+                      <div className="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center mb-3">
+                        <Flame className="h-5 w-5" />
+                      </div>
+                      <p className="text-[11px] uppercase tracking-wider font-bold text-emerald-700">
+                        Longest Unbroken Selling Streak
+                      </p>
+                      <p className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+                        {data.longestStreakDays} days straight
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        Total active trading days: <strong>{data.activeDays} days</strong> · Biggest single day:{' '}
+                        <strong>
+                          {data.biggestSingleDay ? `${displayMoney(data.biggestSingleDay.revenue, true)} (${data.biggestSingleDay.dateLabel})` : '—'}
+                        </strong>
+                      </p>
                     </div>
                   </div>
                 </motion.div>
               )}
 
-              {/* ════════════ SLIDE 4: VIPS, TEAM & PAYMENT STYLE ════════════ */}
+              {/* ════════════ SLIDE 4: SECRET PRODUCT PATTERNS (DARK SLATE) ════════════ */}
               {slide === 4 && (
                 <motion.div
                   key="slide-4"
@@ -940,123 +873,191 @@ export function YearWrapExperience({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  className="space-y-6 py-2"
+                  className="space-y-5 py-2"
                 >
-                  <div className="text-center space-y-2">
-                    <p className="text-xs uppercase tracking-[0.2em] font-bold text-sky-300">
-                      Your Community &amp; Counter
+                  <div>
+                    <p className="text-xs uppercase tracking-widest font-bold text-[#F47125]">
+                      Hidden Product Intelligence
                     </p>
-                    <h2 className="font-bricolage text-3xl sm:text-5xl font-bold tracking-tight">
-                      The people behind every receipt.
+                    <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-white mt-1">
+                      Combos &amp; quiet profit makers you won&apos;t see on a normal report.
                     </h2>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* #1 VIP Customer */}
-                    <motion.div
-                      initial={{ y: 20, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      transition={{ delay: 0.15 }}
-                      className="rounded-3xl bg-white/[0.06] border border-white/10 p-6 space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs uppercase tracking-wider font-bold text-sky-300 flex items-center gap-1.5">
-                          <Users className="h-4 w-4" />
-                          #1 Most Loyal Customer
-                        </span>
-                        <span className="text-xs text-white/55">
-                          {data.repeatCustomerRatePct.toFixed(0)}% repeat rate
-                        </span>
-                      </div>
-                      <h3 className="font-bricolage text-2xl sm:text-3xl font-bold truncate">
-                        {data.topCustomer?.name || 'Walk-in Community'}
-                      </h3>
-                      <p className="text-sm text-white/70">
-                        {data.topCustomer ? (
-                          <>
-                            Came back <strong className="text-white">{data.topCustomer.orders} times</strong> and spent{' '}
-                            <strong className="text-sky-300">{displayMoney(data.topCustomer.spent, true)}</strong> in {data.year}.
-                          </>
-                        ) : (
-                          <>Attach customer names at checkout next year to unlock automatic VIP retention &amp; loyalty alerts.</>
-                        )}
-                      </p>
-                    </motion.div>
-
-                    {/* Top Cashier / Staff */}
-                    <motion.div
-                      initial={{ y: 20, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      transition={{ delay: 0.25 }}
-                      className="rounded-3xl bg-white/[0.06] border border-white/10 p-6 space-y-3"
-                    >
-                      <span className="text-xs uppercase tracking-wider font-bold text-amber-300 flex items-center gap-1.5">
-                        <Award className="h-4 w-4" />
-                        Counter MVP
+                    {/* The Unstoppable Duo */}
+                    <div className={cn('relative rounded-xl p-6 space-y-3', cardSurface)}>
+                      <CornerBrackets dark />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-bold text-[#F47125]">
+                        <Link2 className="h-3.5 w-3.5" />
+                        The Unstoppable Duo (Basket Pair)
                       </span>
-                      <h3 className="font-bricolage text-2xl sm:text-3xl font-bold truncate">
-                        {data.topCashier?.name || data.businessName}
-                      </h3>
-                      <p className="text-sm text-white/70">
-                        {data.topCashier ? (
-                          <>
-                            Processed <strong className="text-white">{data.topCashier.orders.toLocaleString()} checkouts</strong> totaling{' '}
-                            <strong className="text-amber-300">{displayMoney(data.topCashier.revenue, true)}</strong>.
-                          </>
-                        ) : (
-                          <>Every single transaction tracked cleanly with zero lost offline sales.</>
-                        )}
-                      </p>
-                    </motion.div>
+                      {ui.powerDuo ? (
+                        <>
+                          <div className="space-y-1">
+                            <p className="text-lg font-bold text-white leading-snug">
+                              {ui.powerDuo.productA}
+                            </p>
+                            <p className="text-xs font-bold text-[#F47125]">+ paired together with</p>
+                            <p className="text-lg font-bold text-white leading-snug">
+                              {ui.powerDuo.productB}
+                            </p>
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed pt-1">
+                            Bought together on <strong className="text-white">{ui.powerDuo.pairCount} receipts</strong> in {data.year}. Place them side-by-side or bundle them in {data.year + 1}!
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-slate-400">
+                          Your #1 volume item was <strong className="text-white">{data.topProductByUnits?.name || '—'}</strong> ({data.topProductByUnits?.units.toLocaleString() || 0} units).
+                        </p>
+                      )}
+                    </div>
+
+                    {/* The Hidden Margin Gem */}
+                    <div className={cn('relative rounded-xl p-6 space-y-3', cardSurface)}>
+                      <CornerBrackets dark />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-bold text-emerald-400">
+                        <Gem className="h-3.5 w-3.5" />
+                        Your Quietest High-Margin Gem
+                      </span>
+                      {ui.hiddenMarginGem ? (
+                        <>
+                          <p className="text-xl font-bold text-white leading-snug">
+                            {ui.hiddenMarginGem.name}
+                          </p>
+                          <div className="flex items-baseline gap-3">
+                            <span className="text-3xl font-extrabold text-emerald-400 tabular-nums">
+                              {ui.hiddenMarginGem.marginPct.toFixed(0)}% margin
+                            </span>
+                            <span className="text-xs text-slate-300 tabular-nums">
+                              {displayMoney(ui.hiddenMarginGem.profit, true)} profit
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            Not in your Top 2 by volume, yet quietly earned one of the highest profit margins in your entire store across {ui.hiddenMarginGem.units.toLocaleString()} units. Put it front and center!
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-slate-400">
+                          Add cost prices to your catalog items so Zeneva can uncover your hidden high-margin profit gems.
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Payment Method Breakdown */}
-                  <div className="rounded-3xl bg-white/[0.06] border border-white/10 p-6 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs uppercase tracking-wider text-white/60 font-bold">
-                        How Your Customers Paid
+                  {/* Compact Top 5 Concentration Strip */}
+                  <div className={cn('relative rounded-xl p-5', cardSurface)}>
+                    <CornerBrackets dark />
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Top 5 Revenue Concentration
+                      </span>
+                      <span className="text-xs font-bold text-[#F47125]">
+                        {data.top5RevenueSharePct.toFixed(0)}% of your entire year
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                      {data.topProductsByRevenue.map((p, idx) => (
+                        <div key={`${p.productId}-${idx}`} className="rounded-md bg-slate-800/80 border border-slate-700 p-2.5">
+                          <span className="text-[10px] font-mono font-bold text-[#F47125]">#0{idx + 1}</span>
+                          <p className="text-xs font-semibold text-white truncate mt-0.5">{p.name}</p>
+                          <p className="text-[11px] text-slate-400 tabular-nums mt-1">
+                            {displayMoney(p.revenue, true)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {/* ════════════ SLIDE 5: PEOPLE & PAYMENT HABITS (WARM LINEN) ════════════ */}
+              {slide === 5 && (
+                <motion.div
+                  key="slide-5"
+                  custom={direction}
+                  variants={slideVariants}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  className="space-y-5 py-2"
+                >
+                  <div>
+                    <p className="text-xs uppercase tracking-widest font-bold text-[#F47125]">
+                      Customers, Team &amp; Payments
+                    </p>
+                    <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-slate-900 mt-1">
+                      Who powered your {data.year}.
+                    </h2>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className={cn('relative rounded-xl p-6 space-y-2', cardSurface)}>
+                      <CornerBrackets />
+                      <span className="text-[11px] uppercase tracking-wider font-bold text-[#F47125] flex items-center gap-1.5">
+                        <Users className="h-3.5 w-3.5" />
+                        #1 Most Loyal Customer
+                      </span>
+                      <h3 className="text-2xl font-bold text-slate-900 truncate">
+                        {data.topCustomer?.name || 'Walk-in Buyers'}
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {data.topCustomer
+                          ? `Shopped ${data.topCustomer.orders} times for ${displayMoney(data.topCustomer.spent, true)}. Overall tracked repeat rate: ${data.repeatCustomerRatePct.toFixed(0)}%.`
+                          : 'Link customer profiles at POS to unlock loyalty tracking & automated VIP alerts.'}
                       </p>
+                    </div>
+
+                    <div className={cn('relative rounded-xl p-6 space-y-2', cardSurface)}>
+                      <CornerBrackets />
+                      <span className="text-[11px] uppercase tracking-wider font-bold text-slate-600 flex items-center gap-1.5">
+                        <Award className="h-3.5 w-3.5 text-[#F47125]" />
+                        Counter MVP
+                      </span>
+                      <h3 className="text-2xl font-bold text-slate-900 truncate">
+                        {data.topCashier?.name || data.businessName}
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {data.topCashier
+                          ? `Completed ${data.topCashier.orders.toLocaleString()} orders totaling ${displayMoney(data.topCashier.revenue, true)}.`
+                          : `${data.totalOrders.toLocaleString()} orders processed smoothly across ${data.activeDays} days.`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className={cn('relative rounded-xl p-6 space-y-3', cardSurface)}>
+                    <CornerBrackets />
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                        How Customers Paid
+                      </span>
                       {data.paymentMix[0] && (
-                        <span className="text-xs font-semibold text-sky-300">
+                        <span className="text-xs font-bold text-[#F47125]">
                           #1: {data.paymentMix[0].method} ({data.paymentMix[0].sharePct.toFixed(0)}%)
                         </span>
                       )}
                     </div>
-                    <div className="h-4 rounded-full overflow-hidden flex bg-white/10">
+                    <div className="h-3.5 rounded-sm overflow-hidden flex bg-slate-100">
                       {data.paymentMix.slice(0, 5).map((pm, idx) => {
-                        const colors = [
-                          'bg-[#F47125]',
-                          'bg-sky-400',
-                          'bg-emerald-400',
-                          'bg-amber-400',
-                          'bg-purple-400',
-                        ];
+                        const colors = ['bg-[#F47125]', 'bg-slate-800', 'bg-emerald-600', 'bg-amber-500', 'bg-slate-400'];
                         return (
-                          <motion.div
+                          <div
                             key={pm.method}
-                            initial={{ width: 0 }}
-                            animate={{ width: `${pm.sharePct}%` }}
-                            transition={{ delay: 0.3 + idx * 0.08, duration: 0.7 }}
+                            style={{ width: `${pm.sharePct}%` }}
                             className={cn('h-full', colors[idx % colors.length])}
-                            title={`${pm.method}: ${pm.sharePct.toFixed(1)}%`}
                           />
                         );
                       })}
                     </div>
-                    <div className="flex flex-wrap gap-3 pt-1">
+                    <div className="flex flex-wrap gap-4 pt-1">
                       {data.paymentMix.slice(0, 5).map((pm, idx) => {
-                        const dots = [
-                          'bg-[#F47125]',
-                          'bg-sky-400',
-                          'bg-emerald-400',
-                          'bg-amber-400',
-                          'bg-purple-400',
-                        ];
+                        const dots = ['bg-[#F47125]', 'bg-slate-800', 'bg-emerald-600', 'bg-amber-500', 'bg-slate-400'];
                         return (
-                          <div key={pm.method} className="inline-flex items-center gap-2 text-xs">
-                            <span className={cn('h-2.5 w-2.5 rounded-full', dots[idx % dots.length])} />
+                          <div key={pm.method} className="inline-flex items-center gap-2 text-xs text-slate-700">
+                            <span className={cn('h-2.5 w-2.5 rounded-sm', dots[idx % dots.length])} />
                             <span className="font-semibold">{pm.method}</span>
-                            <span className="text-white/55 tabular-nums">
+                            <span className="text-slate-500 tabular-nums">
                               {pm.sharePct.toFixed(0)}% ({displayMoney(pm.amount, true)})
                             </span>
                           </div>
@@ -1067,46 +1068,41 @@ export function YearWrapExperience({
                 </motion.div>
               )}
 
-              {/* ════════════ SLIDE 5: THE 2027 BILLION BLUEPRINT (PATTERN PLAYBOOK) ════════════ */}
-              {slide === 5 && (
+              {/* ════════════ SLIDE 6: THE 2027 BILLION BLUEPRINT (DARK SLATE) ════════════ */}
+              {slide === 6 && (
                 <motion.div
-                  key="slide-5"
+                  key="slide-6"
                   custom={direction}
                   variants={slideVariants}
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  className="space-y-5 py-1"
+                  className="space-y-4 py-1"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 border border-emerald-400/35 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-emerald-300">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-emerald-400">
                         <Rocket className="h-3.5 w-3.5" />
-                        Your {blueprint.targetYear} Growth Blueprint
+                        {blueprint.targetYear} Growth Blueprint
                       </span>
-                      <h2 className="font-bricolage text-3xl sm:text-4xl font-bold tracking-tight">
-                        How to hit{' '}
-                        <span className="text-emerald-300">{blueprint.targetLabel}</span> in{' '}
-                        {blueprint.targetYear}
+                      <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-white mt-1">
+                        Your exact path to{' '}
+                        <span className="text-[#F47125]">{blueprint.targetLabel}</span>
                       </h2>
-                      <p className="text-xs sm:text-sm text-white/65">
-                        Derived directly from your {data.year} monthly pattern — pure math, zero guesswork.
-                      </p>
                     </div>
 
-                    {/* Interactive Goal Switcher (e.g. ₦500M vs ₦1 Billion) */}
                     {data.suggestedTargets.length > 1 && (
-                      <div className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/15 p-1 shrink-0 self-start sm:self-auto">
+                      <div className="inline-flex items-center gap-1 rounded-md bg-slate-900 border border-slate-700 p-1 shrink-0 self-start sm:self-auto">
                         {data.suggestedTargets.map((t) => (
                           <button
                             key={t.value}
                             type="button"
                             onClick={() => setSelectedTarget(t.value)}
                             className={cn(
-                              'px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer',
+                              'px-3 py-1 rounded text-xs font-bold cursor-pointer transition-colors',
                               selectedTarget === t.value
-                                ? 'bg-emerald-400 text-slate-950 shadow-sm'
-                                : 'text-white/70 hover:text-white',
+                                ? 'bg-[#F47125] text-white'
+                                : 'text-slate-400 hover:text-white',
                             )}
                           >
                             {t.label}
@@ -1116,64 +1112,58 @@ export function YearWrapExperience({
                     )}
                   </div>
 
-                  {/* Progress Gauge toward Next-Year Goal */}
-                  <div className="rounded-2xl bg-white/[0.06] border border-emerald-400/25 p-4 space-y-2">
+                  {/* Progress Track */}
+                  <div className="rounded-lg bg-slate-900 border border-slate-700 p-4 space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-white/70">
-                        {data.year} Actual: <strong className="text-white">{displayMoney(data.totalRevenue, true)}</strong>
+                      <span className="text-slate-400">
+                        {data.year} Actual:{' '}
+                        <strong className="text-white">{displayMoney(data.totalRevenue, true)}</strong>
                       </span>
-                      <span className="font-bold text-emerald-300">
-                        {blueprint.multipleNeeded.toFixed(1)}× to reach {blueprint.targetLabel}
+                      <span className="font-bold text-emerald-400 tabular-nums">
+                        {blueprint.multipleNeeded.toFixed(1)}× → {blueprint.targetLabel}
                       </span>
                     </div>
-                    <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-2 rounded-sm bg-slate-800 overflow-hidden">
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{
                           width: `${Math.min(100, Math.max(6, (data.totalRevenue / blueprint.targetRevenue) * 100))}%`,
                         }}
-                        transition={{ duration: 0.8 }}
-                        className="h-full rounded-full bg-gradient-to-r from-[#F47125] via-amber-400 to-emerald-400"
+                        transition={{ duration: 0.7 }}
+                        className="h-full bg-[#F47125]"
                       />
                     </div>
                   </div>
 
-                  {/* 4 Exact Math-Backed Plays */}
+                  {/* 4 Pattern-Backed Plays */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                    {blueprint.plays.map((play, idx) => (
-                      <motion.div
-                        key={play.id}
-                        initial={{ y: 18, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        transition={{ delay: 0.1 + idx * 0.08 }}
-                        className="rounded-2xl bg-white/[0.06] border border-white/10 hover:border-emerald-400/40 p-4 sm:p-5 flex flex-col justify-between gap-2 transition-colors"
-                      >
+                    {blueprint.plays.map((play) => (
+                      <div key={play.id} className={cn('relative rounded-xl p-4 sm:p-5 space-y-1.5', cardSurface)}>
+                        <CornerBrackets dark />
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] uppercase tracking-widest font-bold text-emerald-300">
+                          <span className="text-[10px] uppercase tracking-widest font-bold text-slate-400">
                             {play.eyebrow}
                           </span>
-                          <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 tabular-nums shrink-0">
+                          <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-bold text-emerald-400 tabular-nums shrink-0">
                             {hideMoney && play.id !== 'daily-target' ? 'High Impact' : play.impactLabel}
                           </span>
                         </div>
-                        <h3 className="font-bricolage font-bold text-base sm:text-lg leading-snug">
-                          {play.title}
-                        </h3>
-                        <p className="text-xs text-white/70 leading-relaxed">
+                        <h3 className="font-bold text-base text-white leading-snug">{play.title}</h3>
+                        <p className="text-xs text-slate-300 leading-relaxed">
                           {hideMoney
-                            ? 'Switch off Privacy Mode above to reveal exact currency impact numbers for this lever.'
+                            ? 'Turn off Hide ₦ above to reveal exact currency impact.'
                             : play.detail}
                         </p>
-                      </motion.div>
+                      </div>
                     ))}
                   </div>
                 </motion.div>
               )}
 
-              {/* ════════════ SLIDE 6: SHAREABLE STORY POSTER ════════════ */}
-              {slide === 6 && (
+              {/* ════════════ SLIDE 7: SHAREABLE ZENEVA EDITORIAL POSTER (WARM LINEN) ════════════ */}
+              {slide === 7 && (
                 <motion.div
-                  key="slide-6"
+                  key="slide-7"
                   custom={direction}
                   variants={slideVariants}
                   initial="enter"
@@ -1181,48 +1171,50 @@ export function YearWrapExperience({
                   exit="exit"
                   className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center py-2"
                 >
-                  {/* Exportable 9:16 Story Card */}
+                  {/* Exportable Zeneva Brand Poster */}
                   <div className="md:col-span-6 flex justify-center">
                     <div
                       ref={posterRef}
-                      className="w-full max-w-[330px] rounded-[28px] overflow-hidden border border-white/15 shadow-2xl bg-gradient-to-br from-[#111015] via-[#1B120E] to-[#09090D] p-6 text-white relative"
+                      className="relative w-full max-w-[335px] rounded-xl border-2 border-dashed border-slate-300 bg-[#F9F8F6] p-6 text-slate-900 shadow-lg"
                     >
-                      <div className="flex items-center justify-between mb-5">
+                      <CornerBrackets />
+
+                      <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-2">
-                          <span className="h-7 w-7 rounded-lg bg-[#F47125] text-white font-bricolage font-bold text-xs flex items-center justify-center">
+                          <span className="h-7 w-7 rounded-md bg-[#F47125] text-white font-bold text-xs flex items-center justify-center">
                             Z
                           </span>
-                          <span className="text-[11px] font-bold uppercase tracking-widest text-white/70">
+                          <span className="text-[11px] font-bold uppercase tracking-widest text-slate-600">
                             Zeneva Wrapped
                           </span>
                         </div>
-                        <span className="rounded-full bg-[#F47125]/20 border border-[#F47125]/40 px-2.5 py-0.5 text-[10px] font-extrabold text-[#FF9B62]">
+                        <span className="rounded bg-[#0F172A] px-2 py-0.5 text-[10px] font-bold text-white">
                           {data.year}
                         </span>
                       </div>
 
-                      <h3 className="font-bricolage text-xl font-bold leading-tight truncate">
+                      <h3 className="text-xl font-bold tracking-tight text-slate-900 truncate">
                         {data.businessName}
                       </h3>
-                      <p className="text-[11px] text-amber-300 font-semibold mt-0.5 flex items-center gap-1">
-                        <Crown className="h-3 w-3" />
+                      <p className="text-xs font-semibold text-[#F47125] mt-0.5 flex items-center gap-1">
+                        <Crown className="h-3.5 w-3.5" />
                         {data.persona.title}
                       </p>
 
-                      {/* Main Stat Box */}
-                      <div className="mt-4 rounded-2xl bg-white/[0.07] border border-white/10 p-4">
-                        <p className="text-[10px] uppercase tracking-widest text-white/55 font-semibold">
+                      {/* Obsidian Hero Metric Box */}
+                      <div className="mt-4 rounded-lg bg-[#0F172A] text-white p-4">
+                        <p className="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">
                           {hideMoney ? 'Peak Growth Velocity' : `${data.year} Total Sales`}
                         </p>
-                        <p className="font-bricolage text-3xl font-extrabold text-white mt-0.5 tabular-nums">
+                        <p className="text-3xl font-extrabold tracking-tight mt-0.5 tabular-nums">
                           {hideMoney
                             ? data.growthMultiplier
                               ? `${data.growthMultiplier.toFixed(1)}× Surge`
                               : `${data.totalOrders.toLocaleString()} Orders`
                             : formatWrapMoney(data.currencySymbol, data.totalRevenue, true)}
                         </p>
-                        {/* Mini 12-Month Sparkline */}
-                        <div className="grid grid-cols-12 gap-1 items-end h-12 mt-3">
+                        {/* 12-Month Sparkline */}
+                        <div className="grid grid-cols-12 gap-1 items-end h-11 mt-3">
                           {data.months.map((m) => {
                             const isPeak = data.peakMonth?.monthIndex === m.monthIndex;
                             const h = m.revenue > 0 ? Math.max(14, (m.revenue / maxMonthRev) * 100) : 8;
@@ -1231,8 +1223,8 @@ export function YearWrapExperience({
                                 key={m.label}
                                 style={{ height: `${h}%` }}
                                 className={cn(
-                                  'rounded-t-sm',
-                                  isPeak ? 'bg-amber-300' : m.revenue > 0 ? 'bg-[#F47125]' : 'bg-white/15',
+                                  'rounded-t-[2px]',
+                                  isPeak ? 'bg-[#F47125]' : m.revenue > 0 ? 'bg-[#F47125]/65' : 'bg-slate-700',
                                 )}
                               />
                             );
@@ -1241,48 +1233,59 @@ export function YearWrapExperience({
                       </div>
 
                       <div className="grid grid-cols-2 gap-2.5 mt-3">
-                        <div className="rounded-xl bg-white/[0.06] border border-white/10 p-3">
-                          <p className="text-[9px] uppercase tracking-wider text-white/50 font-semibold">Orders</p>
-                          <p className="font-bricolage font-bold text-base tabular-nums">
+                        <div className="rounded-lg bg-white border border-slate-200 p-3">
+                          <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">Orders</p>
+                          <p className="font-bold text-base tabular-nums text-slate-900">
                             {data.totalOrders.toLocaleString()}
                           </p>
                         </div>
-                        <div className="rounded-xl bg-white/[0.06] border border-white/10 p-3">
-                          <p className="text-[9px] uppercase tracking-wider text-white/50 font-semibold">Peak Month</p>
-                          <p className="font-bricolage font-bold text-base truncate text-[#FF9B62]">
+                        <div className="rounded-lg bg-white border border-slate-200 p-3">
+                          <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">Peak Month</p>
+                          <p className="font-bold text-base truncate text-[#F47125]">
                             {data.peakMonth?.fullLabel || '—'}
                           </p>
                         </div>
-                        <div className="rounded-xl bg-white/[0.06] border border-white/10 p-3 col-span-2">
-                          <p className="text-[9px] uppercase tracking-wider text-white/50 font-semibold">#1 Best Seller</p>
-                          <p className="font-semibold text-xs truncate mt-0.5">
-                            {data.topProductsByRevenue[0]?.name || '—'}
-                          </p>
-                        </div>
+                        {ui.powerDuo ? (
+                          <div className="rounded-lg bg-white border border-slate-200 p-3 col-span-2">
+                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">
+                              Top Combo ({ui.powerDuo.pairCount}× together)
+                            </p>
+                            <p className="font-semibold text-xs truncate text-slate-900 mt-0.5">
+                              {ui.powerDuo.productA} + {ui.powerDuo.productB}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="rounded-lg bg-white border border-slate-200 p-3 col-span-2">
+                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">#1 Best Seller</p>
+                            <p className="font-semibold text-xs truncate text-slate-900 mt-0.5">
+                              {data.topProductsByRevenue[0]?.name || '—'}
+                            </p>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-[10px] text-white/55">
-                        <span className="flex items-center gap-1 text-emerald-300 font-semibold">
+                      <div className="mt-4 pt-3 border-t border-dashed border-slate-300 flex items-center justify-between text-[10px]">
+                        <span className="flex items-center gap-1 text-emerald-700 font-bold">
                           <Target className="h-3 w-3" />
                           {blueprint.targetYear} Goal: {blueprint.targetLabel}
                         </span>
-                        <span>zeneva.space</span>
+                        <span className="text-slate-500 font-semibold">zeneva.space</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Share & Download Actions */}
+                  {/* Share & Download Controls */}
                   <div className="md:col-span-6 space-y-5 text-center md:text-left">
                     <div className="space-y-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F47125]/15 border border-[#F47125]/35 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-[#FF9B62]">
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-orange-50 border border-orange-200 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#F47125]">
                         <Sparkles className="h-3.5 w-3.5" />
-                        Celebrate Your Win
+                        Ready to Share
                       </span>
-                      <h2 className="font-bricolage text-3xl sm:text-4xl font-bold tracking-tight">
+                      <h2 className="text-3xl font-bold tracking-[-0.03em] text-slate-900">
                         Share your {data.year} Wrap
                       </h2>
-                      <p className="text-sm text-white/70 leading-relaxed">
-                        Download your high-resolution story card for WhatsApp Status, Instagram, or LinkedIn — toggle <strong>Privacy Mode</strong> anytime if you want to hide exact {data.currencySymbol} figures.
+                      <p className="text-sm text-slate-600 leading-relaxed">
+                        Export your high-resolution Zeneva card for WhatsApp Status, Instagram, or LinkedIn. Use <strong>Hide ₦</strong> in the top bar anytime to mask exact figures.
                       </p>
                     </div>
 
@@ -1291,23 +1294,23 @@ export function YearWrapExperience({
                         size="lg"
                         onClick={handleDownloadPoster}
                         disabled={isExportingPoster}
-                        className="rounded-xl bg-[#F47125] hover:bg-[#E05E14] text-white font-bold gap-2 flex-1"
+                        className="rounded-lg bg-[#F47125] hover:bg-[#E05E14] text-white font-semibold gap-2 flex-1"
                       >
                         {isExportingPoster ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
                           <Download className="h-4 w-4" />
                         )}
-                        Download Story PNG
+                        Download PNG Poster
                       </Button>
 
                       <Button
                         size="lg"
                         variant="outline"
                         onClick={handleShareWhatsApp}
-                        className="rounded-xl bg-white/10 hover:bg-white/15 border-white/20 text-white font-bold gap-2 flex-1"
+                        className="rounded-lg bg-white border-slate-300 text-slate-900 hover:border-[#F47125] font-semibold gap-2 flex-1"
                       >
-                        <Share2 className="h-4 w-4" />
+                        <Share2 className="h-4 w-4 text-[#F47125]" />
                         Share to WhatsApp
                       </Button>
                     </div>
@@ -1315,9 +1318,9 @@ export function YearWrapExperience({
                     <button
                       type="button"
                       onClick={() => goToSlide(0)}
-                      className="text-xs font-semibold text-white/60 hover:text-white underline underline-offset-4 cursor-pointer"
+                      className="text-xs font-semibold text-slate-500 hover:text-slate-900 underline underline-offset-4 cursor-pointer"
                     >
-                      Replay {data.year} Wrapped from the start
+                      Replay {data.year} Wrapped
                     </button>
                   </div>
                 </motion.div>
@@ -1327,34 +1330,40 @@ export function YearWrapExperience({
         )}
       </main>
 
-      {/* Bottom Navigation Dock */}
+      {/* Bottom Dock */}
       {data.hasData && !isLoadingYear && (
         <footer className="relative z-20 px-4 sm:px-8 pb-5 pt-2 shrink-0 max-w-4xl w-full mx-auto flex items-center justify-between">
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
             disabled={slide === 0}
             onClick={prevSlide}
-            className="text-white/75 hover:text-white hover:bg-white/10 disabled:opacity-25 gap-1 rounded-full px-4"
+            className={cn(
+              'rounded-md px-3.5 gap-1',
+              isDark
+                ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800 hover:text-white'
+                : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400',
+            )}
           >
             <ChevronLeft className="h-4 w-4" />
             <span>Back</span>
           </Button>
 
-          <span className="text-xs font-mono text-white/50 tabular-nums">
+          <span className={cn('text-xs font-mono tabular-nums', mutedText)}>
             {slide + 1} / {SLIDE_COUNT}
           </span>
 
           <Button
             type="button"
-            variant="ghost"
             size="sm"
             disabled={slide === SLIDE_COUNT - 1}
             onClick={nextSlide}
-            className="text-white hover:text-white bg-white/10 hover:bg-[#F47125] disabled:opacity-25 gap-1 rounded-full px-4 transition-colors"
+            className="rounded-md px-4 gap-1 bg-[#F47125] hover:bg-[#E05E14] text-white font-semibold"
           >
-            <span>{slide === 4 ? 'See 2027 Plan' : slide === 5 ? 'Get Poster' : 'Next'}</span>
+            <span>
+              {slide === 5 ? `See ${data.year + 1} Plan` : slide === 6 ? 'Get Poster' : 'Next'}
+            </span>
             <ChevronRight className="h-4 w-4" />
           </Button>
         </footer>

@@ -35,7 +35,7 @@ import { PostHogClientProvider, PostHogUserIdentify } from '@/components/shared/
 import { MetaPixelProvider } from '@/components/shared/meta-pixel-provider';
 
 import { ThemeProvider } from '@/components/theme-provider';
-import { DM_Sans, Plus_Jakarta_Sans } from 'next/font/google';
+import { DM_Sans, Plus_Jakarta_Sans, Inter } from 'next/font/google';
 
 const dmSans = DM_Sans({
   subsets: ['latin'],
@@ -46,6 +46,12 @@ const dmSans = DM_Sans({
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
   variable: '--font-jakarta',
+  display: 'swap',
+});
+
+const inter = Inter({
+  subsets: ['latin'],
+  variable: '--font-inter',
   display: 'swap',
 });
 
@@ -415,7 +421,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" dir="ltr" translate="no" prefix="og: http://ogp.me/ns#" className={cn('notranslate', dmSans.variable, jakarta.variable)} suppressHydrationWarning>
+    <html lang="en" dir="ltr" translate="no" prefix="og: http://ogp.me/ns#" className={cn('notranslate', dmSans.variable, jakarta.variable, inter.variable)} suppressHydrationWarning>
       <head>
         <meta name="google" content="notranslate" />
         <script dangerouslySetInnerHTML={{ __html: localeBootScript }} />
@@ -428,7 +434,7 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://code.iconify.design" />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Bricolage+Grotesque:opsz,wght@12..96,200..800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Bricolage+Grotesque:opsz,wght@12..96,200..800&display=swap"
         />
         {/* Dark status bar on Android Chrome and desktop browsers */}
         <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />

@@ -13,8 +13,7 @@ export function YearWrapBanner({ businessId }: { businessId?: string | null }) {
 
   React.useEffect(() => {
     try {
-      const wasDismissed = localStorage.getItem(storageKey) === '1';
-      setDismissed(wasDismissed);
+      setDismissed(localStorage.getItem(storageKey) === '1');
     } catch {
       setDismissed(false);
     }
@@ -30,27 +29,29 @@ export function YearWrapBanner({ businessId }: { businessId?: string | null }) {
   };
 
   return (
-    <div className="no-capture relative overflow-hidden rounded-2xl border border-orange-500/30 bg-gradient-to-r from-[#120D0B] via-[#1C120D] to-[#0D1412] text-white p-4 sm:p-5 shadow-md">
-      <div className="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full bg-[#F47125]/30 blur-3xl" />
+    <div
+      style={{ fontFamily: 'var(--font-inter), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}
+      className="no-capture relative overflow-hidden rounded-xl border-2 border-dashed border-orange-300/80 dark:border-orange-500/40 bg-[#F9F8F6] dark:bg-card p-4 sm:p-5 shadow-xs"
+    >
+      <div className="absolute top-3 right-3 h-2.5 w-2.5 border-t-2 border-r-2 border-slate-300 dark:border-slate-600 pointer-events-none" />
+      <div className="absolute bottom-3 left-3 h-2.5 w-2.5 border-b-2 border-l-2 border-slate-300 dark:border-slate-600 pointer-events-none" />
+
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-[#F47125] to-amber-400 text-white flex items-center justify-center shrink-0 shadow-lg shadow-orange-500/25">
+          <div className="h-10 w-10 rounded-lg bg-orange-100 dark:bg-orange-950/60 text-[#F47125] flex items-center justify-center shrink-0">
             <Sparkles className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FF9B62]">
-                Zeneva Wrapped · {wrapYear}
+              <span className="text-[10px] font-bold uppercase tracking-widest text-[#F47125]">
+                Zeneva Year Wrapped · {wrapYear}
               </span>
-              <span className="rounded-full bg-emerald-500/20 border border-emerald-400/35 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+              <span className="rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                 Includes {wrapYear + 1} Growth Blueprint
               </span>
             </div>
-            <p className="font-bricolage text-base sm:text-lg font-bold tracking-tight mt-0.5 truncate">
-              Your {wrapYear} Year in Business is ready to unwrap
-            </p>
-            <p className="text-xs text-white/65 truncate">
-              Replay your peak month, #1 products, growth curve &amp; exact plan to scale even bigger in {wrapYear + 1}.
+            <p className="text-sm sm:text-base font-bold tracking-tight text-foreground mt-0.5 truncate">
+              Uncover your hidden {wrapYear} patterns, wildest checkout &amp; {wrapYear + 1} playbook
             </p>
           </div>
         </div>
@@ -59,7 +60,7 @@ export function YearWrapBanner({ businessId }: { businessId?: string | null }) {
           <Button
             asChild
             size="sm"
-            className="rounded-full bg-[#F47125] hover:bg-[#E05E14] text-white font-bold gap-1.5 px-4 shadow-md shadow-orange-500/25"
+            className="rounded-md bg-[#F47125] hover:bg-[#E05E14] text-white font-semibold gap-1.5 px-4"
           >
             <Link href="/year-wrap">
               <span>Watch {wrapYear} Wrap</span>
@@ -70,7 +71,7 @@ export function YearWrapBanner({ businessId }: { businessId?: string | null }) {
             type="button"
             onClick={handleDismiss}
             aria-label="Dismiss Year Wrapped banner"
-            className="h-8 w-8 rounded-full hover:bg-white/10 inline-flex items-center justify-center text-white/60 hover:text-white cursor-pointer transition-colors"
+            className="h-8 w-8 rounded-md hover:bg-muted inline-flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
           >
             <X className="h-4 w-4" />
           </button>

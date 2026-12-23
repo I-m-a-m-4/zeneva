@@ -87,6 +87,52 @@ export interface YearWrapData {
     title: string;
     tagline: string;
   };
+  /** Deep, non-obvious stories that never appear in standard reports. */
+  uniqueInsights: {
+    firstSale: { dateLabel: string; timeLabel: string; amount: number; firstItemName: string } | null;
+    whaleReceipt: {
+      dateLabel: string;
+      amount: number;
+      itemCount: number;
+      multipleOfAvg: number;
+      customerName?: string | null;
+    } | null;
+    powerDuo: {
+      productA: string;
+      productB: string;
+      pairCount: number;
+    } | null;
+    hiddenMarginGem: {
+      name: string;
+      marginPct: number;
+      profit: number;
+      units: number;
+    } | null;
+    earliestSale: { timeLabel: string; dateLabel: string } | null;
+    latestSale: { timeLabel: string; dateLabel: string } | null;
+    busiestSingleHour: {
+      dateLabel: string;
+      hourLabel: string;
+      orders: number;
+      revenue: number;
+    } | null;
+    paydayEffect: {
+      paydayDailyAvg: number;
+      midMonthDailyAvg: number;
+      liftPct: number;
+    } | null;
+    biggestMonthlyJump: {
+      fromMonth: string;
+      toMonth: string;
+      jumpPct: number;
+      fromRev: number;
+      toRev: number;
+    } | null;
+    weekendVsWeekday: {
+      weekendSharePct: number;
+      weekdaySharePct: number;
+    } | null;
+  };
   suggestedTargets: { value: number; label: string }[];
   defaultTargetRevenue: number;
 }
@@ -230,6 +276,20 @@ export function computeYearWrap(params: {
   const paymentMap = new Map<string, { amount: number; count: number }>();
   const activeDayKeys: string[] = [];
 
+  // Deep unique-insight accumulators
+  let firstSaleTracker: { ms: number; date: Date; amount: number; firstItemName: string } | null = null;
+  let whaleTracker: { date: Date; amount: number; itemCount: number; customerName?: string | null } | null = null;
+  let earliestTimeTracker: { minsOfDay: number; date: Date } | null = null;
+  let latestTimeTracker: { minsOfDay: number; date: Date } | null = null;
+  const singleHourMap = new Map<string, { date: Date; hour: number; orders: number; revenue: number }>();
+  const pairCountMap = new Map<string, { a: string; b: string; count: number }>();
+  let paydayRev = 0;
+  const paydayDaySet = new Set<string>();
+  let midMonthRev = 0;
+  const midMonthDaySet = new Set<string>();
+  let weekendRev = 0;
+  let weekdayRev = 0;
+
   let totalRevenue = 0;
   let totalCogs = 0;
   let totalOrders = 0;
@@ -270,6 +330,71 @@ export function computeYearWrap(params: {
 
     const bucketHour = Math.floor(dt.getHours() / 2) * 2;
     twoHourBuckets.set(bucketHour, (twoHourBuckets.get(bucketHour) || 0) + 1);
+
+    // Track first sale of the year, whale receipt, earliest/latest counter times, busiest single hour, payday & weekend split
+    const tsMs = dt.getTime();
+    const rawItems = Array.isArray(r.items) ? r.items : [];
+    const totalItemQty = rawItems.reduce((s, it) => s + Math.max(0, Number(it.quantity || 0)), 0);
+    if (!firstSaleTracker || tsMs < firstSaleTracker.ms) {
+      firstSaleTracker = {
+        ms: tsMs,
+        date: dt,
+        amount: rev,
+        firstItemName: rawItems[0]?.name || 'Order',
+      };
+    }
+    if (!whaleTracker || rev > whaleTracker.amount) {
+      const wCust = (r.customer?.name || (r.customerId ? customerNameById.get(r.customerId) : '') || '').trim();
+      whaleTracker = {
+        date: dt,
+        amount: rev,
+        itemCount: totalItemQty || rawItems.length || 1,
+        customerName:
+          wCust && !['walk-in', 'walk-in customer', 'guest'].includes(wCust.toLowerCase()) ? wCust : null,
+      };
+    }
+
+    const minsOfDay = dt.getHours() * 60 + dt.getMinutes();
+    if (!earliestTimeTracker || minsOfDay < earliestTimeTracker.minsOfDay) {
+      earliestTimeTracker = { minsOfDay, date: dt };
+    }
+    if (!latestTimeTracker || minsOfDay > latestTimeTracker.minsOfDay) {
+      latestTimeTracker = { minsOfDay, date: dt };
+    }
+
+    const hourKey = `${isoDay}-${dt.getHours()}`;
+    const shEntry = singleHourMap.get(hourKey) || { date: dt, hour: dt.getHours(), orders: 0, revenue: 0 };
+    shEntry.orders += 1;
+    shEntry.revenue += rev;
+    singleHourMap.set(hourKey, shEntry);
+
+    const dom = dt.getDate();
+    if (dom >= 25 || dom <= 5) {
+      paydayRev += rev;
+      paydayDaySet.add(isoDay);
+    } else {
+      midMonthRev += rev;
+      midMonthDaySet.add(isoDay);
+    }
+
+    if (dow === 0 || dow === 6) weekendRev += rev;
+    else weekdayRev += rev;
+
+    // Product co-occurrence pairs (Unstoppable Duo)
+    if (rawItems.length >= 2) {
+      const uniqueNames = Array.from(
+        new Set(rawItems.map((it) => String(it.name || '').trim()).filter(Boolean)),
+      ).slice(0, 8);
+      for (let i = 0; i < uniqueNames.length; i++) {
+        for (let j = i + 1; j < uniqueNames.length; j++) {
+          const [a, b] = uniqueNames[i] < uniqueNames[j] ? [uniqueNames[i], uniqueNames[j]] : [uniqueNames[j], uniqueNames[i]];
+          const pKey = `${a}|||${b}`;
+          const cur = pairCountMap.get(pKey) || { a, b, count: 0 };
+          cur.count += 1;
+          pairCountMap.set(pKey, cur);
+        }
+      }
+    }
 
     // Payment method
     const pm = String(r.paymentMethod || 'Cash');
@@ -492,6 +617,113 @@ export function computeYearWrap(params: {
   const suggestedTargets = buildSuggestedTargets(totalRevenue, currencySymbol);
   const defaultTargetRevenue = suggestedTargets[suggestedTargets.length - 1]?.value || Math.max(totalRevenue * 2, 10_000_000);
 
+  // Assemble deep unique insights
+  const fmtDateShort = (d: Date) =>
+    d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const fmtClock = (d: Date) =>
+    d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const fmtHourRange = (h: number) => {
+    const f = (hr: number) => {
+      const n = ((hr % 24) + 24) % 24;
+      if (n === 0) return '12 AM';
+      if (n === 12) return '12 PM';
+      return n > 12 ? `${n - 12} PM` : `${n} AM`;
+    };
+    return `${f(h)} – ${f(h + 1)}`;
+  };
+
+  const firstSale = firstSaleTracker
+    ? {
+        dateLabel: fmtDateShort(firstSaleTracker.date),
+        timeLabel: fmtClock(firstSaleTracker.date),
+        amount: firstSaleTracker.amount,
+        firstItemName: firstSaleTracker.firstItemName,
+      }
+    : null;
+
+  const whaleReceipt =
+    whaleTracker && avgOrderValue > 0
+      ? {
+          dateLabel: fmtDateShort(whaleTracker.date),
+          amount: whaleTracker.amount,
+          itemCount: whaleTracker.itemCount,
+          multipleOfAvg: whaleTracker.amount / avgOrderValue,
+          customerName: whaleTracker.customerName,
+        }
+      : null;
+
+  const topPair = Array.from(pairCountMap.values()).sort((a, b) => b.count - a.count)[0];
+  const powerDuo =
+    topPair && topPair.count >= 2
+      ? { productA: topPair.a, productB: topPair.b, pairCount: topPair.count }
+      : null;
+
+  // Hidden Margin Gem: product outside top-2 revenue with >= 3 units sold and highest realistic gross margin (<= 92%)
+  const top2Ids = new Set(topProductsByRevenue.slice(0, 2).map((p) => p.productId));
+  const gemCandidate = allProducts
+    .filter((p) => !top2Ids.has(p.productId) && p.revenue > 0 && p.profit > 0 && p.units >= 3)
+    .map((p) => ({ ...p, marginPct: (p.profit / p.revenue) * 100 }))
+    .filter((p) => p.marginPct >= 15 && p.marginPct <= 92)
+    .sort((a, b) => b.marginPct * Math.log10(b.profit + 10) - a.marginPct * Math.log10(a.profit + 10))[0];
+  const hiddenMarginGem = gemCandidate
+    ? {
+        name: gemCandidate.name,
+        marginPct: gemCandidate.marginPct,
+        profit: gemCandidate.profit,
+        units: gemCandidate.units,
+      }
+    : null;
+
+  const topHourBurst = Array.from(singleHourMap.values()).sort(
+    (a, b) => b.orders - a.orders || b.revenue - a.revenue,
+  )[0];
+  const busiestSingleHour =
+    topHourBurst && topHourBurst.orders >= 2
+      ? {
+          dateLabel: fmtDateShort(topHourBurst.date),
+          hourLabel: fmtHourRange(topHourBurst.hour),
+          orders: topHourBurst.orders,
+          revenue: topHourBurst.revenue,
+        }
+      : null;
+
+  const paydayDailyAvg = paydayDaySet.size > 0 ? paydayRev / paydayDaySet.size : 0;
+  const midMonthDailyAvg = midMonthDaySet.size > 0 ? midMonthRev / midMonthDaySet.size : 0;
+  const paydayEffect =
+    paydayDaySet.size >= 3 && midMonthDaySet.size >= 3 && midMonthDailyAvg > 0
+      ? {
+          paydayDailyAvg,
+          midMonthDailyAvg,
+          liftPct: ((paydayDailyAvg - midMonthDailyAvg) / midMonthDailyAvg) * 100,
+        }
+      : null;
+
+  let biggestMonthlyJump: YearWrapData['uniqueInsights']['biggestMonthlyJump'] = null;
+  for (let i = 1; i < months.length; i++) {
+    const prev = months[i - 1];
+    const cur = months[i];
+    if (prev.revenue > 0 && cur.revenue > prev.revenue) {
+      const jumpPct = ((cur.revenue - prev.revenue) / prev.revenue) * 100;
+      if (!biggestMonthlyJump || jumpPct > biggestMonthlyJump.jumpPct) {
+        biggestMonthlyJump = {
+          fromMonth: prev.fullLabel,
+          toMonth: cur.fullLabel,
+          jumpPct,
+          fromRev: prev.revenue,
+          toRev: cur.revenue,
+        };
+      }
+    }
+  }
+
+  const weekendVsWeekday =
+    totalRevenue > 0
+      ? {
+          weekendSharePct: (weekendRev / totalRevenue) * 100,
+          weekdaySharePct: (weekdayRev / totalRevenue) * 100,
+        }
+      : null;
+
   return {
     year,
     businessName: (businessName || 'Your Store').replace(/\s+Business$/i, '').trim(),
@@ -526,6 +758,22 @@ export function computeYearWrap(params: {
     topCashier,
     paymentMix,
     persona,
+    uniqueInsights: {
+      firstSale,
+      whaleReceipt,
+      powerDuo,
+      hiddenMarginGem,
+      earliestSale: earliestTimeTracker
+        ? { timeLabel: fmtClock(earliestTimeTracker.date), dateLabel: fmtDateShort(earliestTimeTracker.date) }
+        : null,
+      latestSale: latestTimeTracker
+        ? { timeLabel: fmtClock(latestTimeTracker.date), dateLabel: fmtDateShort(latestTimeTracker.date) }
+        : null,
+      busiestSingleHour,
+      paydayEffect,
+      biggestMonthlyJump,
+      weekendVsWeekday,
+    },
     suggestedTargets,
     defaultTargetRevenue,
   };
