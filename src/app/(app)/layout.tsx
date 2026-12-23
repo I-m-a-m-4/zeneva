@@ -836,6 +836,7 @@ export default function AuthenticatedLayout({
     const ROUTE_PERMISSIONS: Record<string, string[]> = {
       '/dashboard': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
     '/kitchen': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
+    '/year-wrap': ['admin', 'owner', 'super-admin'],
       '/inventory/debts': ['admin', 'manager', 'owner', 'super-admin'],
       '/inventory/troubleshoot': ['admin', 'manager', 'owner', 'super-admin'],
       '/inventory/add': ['admin', 'manager', 'owner', 'super-admin'],
@@ -1506,6 +1507,7 @@ export default function AuthenticatedLayout({
   const ROUTE_PERMISSIONS: Record<string, string[]> = {
     '/dashboard': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
     '/kitchen': ['admin', 'manager', 'vendor_operator', 'owner', 'super-admin'],
+    '/year-wrap': ['admin', 'owner', 'super-admin'],
     '/inventory/debts': ['admin', 'manager', 'owner', 'super-admin'],
     '/inventory/troubleshoot': ['admin', 'manager', 'owner', 'super-admin'],
     '/inventory/add': ['admin', 'manager', 'owner', 'super-admin'],

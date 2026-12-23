@@ -7,6 +7,7 @@ import PageTitle from '@/components/shared/page-title';
 import SummaryCard from '@/components/dashboard/summary-card';
 import TodaysFocus from '@/components/dashboard/todays-focus';
 import { OperationalAlertsRow } from '@/components/dashboard/operational-alerts-row';
+import { YearWrapBanner } from '@/components/wrap/year-wrap-banner';
 import {
   DollarSign,
   Package,
@@ -590,6 +591,9 @@ export default function DashboardPage() {
           </Button>
         </div>
       </PageTitle>
+
+      {/* Year in Business Wrapped launch banner — strictly gated behind !isRestricted */}
+      {!isRestricted && <YearWrapBanner businessId={business?.id} />}
 
       {/* The one thing worth doing today, from the business rating. Gated with the
           revenue cards below — it quotes money, so it follows the same permission. */}

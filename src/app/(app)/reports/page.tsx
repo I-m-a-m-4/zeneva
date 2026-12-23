@@ -1548,7 +1548,20 @@ export default function ReportsDashboard() {
 
     return (
         <div ref={dashboardRef} className="flex flex-col gap-6 bg-background p-1">
-            <PageTitle title={t('reports.title')} subtitle={t('reports.subtitle')} />
+            <PageTitle title={t('reports.title')} subtitle={t('reports.subtitle')}>
+                {isOwnerOrAdmin && (
+                    <Button
+                        asChild
+                        size="sm"
+                        className="no-capture rounded-full bg-gradient-to-r from-[#F47125] to-amber-500 hover:from-[#E05E14] hover:to-amber-600 text-white font-semibold shadow-sm gap-1.5"
+                    >
+                        <Link href="/year-wrap">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>Year Wrapped</span>
+                        </Link>
+                    </Button>
+                )}
+            </PageTitle>
 
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full flex flex-col flex-grow">
                 <div className="flex flex-wrap items-center justify-between gap-4 no-capture border-b pb-4 mb-6">
