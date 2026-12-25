@@ -71,9 +71,26 @@ if (isStressTestLab && !auth.emulatorConfig) {
  * browser; inside the Tauri shells we already know which one survives, so skip
  * the race rather than depend on a probe that can misfire.
  */
+function isDesktopTauriShell(): boolean {
+  if (typeof window === 'undefined') return false;
+  const inTauri =
+    !!(window as any).__TAURI_INTERNALS__ ||
+    window.location.protocol === 'tauri:' ||
+    window.location.hostname === 'tauri.localhost';
+  if (!inTauri) return false;
+  const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || '');
+  return !isMobile;
+}
+
 function transportSettings(): FirestoreSettings {
   const inTauriShell =
-    typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
+    typeof window !== 'undefined' &&
+    (!!(window as any).__TAURI_INTERNALS__ ||
+      window.location.protocol === 'tauri:' ||
+      window.location.hostname === 'tauri.localhost');
+  if (inTauriShell && !isStressTestLab) {
+    return { experimentalForceLongPolling: true };
+  }
   return { experimentalAutoDetectLongPolling: true };
 }
 
@@ -83,11 +100,18 @@ function transportSettings(): FirestoreSettings {
  * snapshot came back from cache and the document is not in it, which means one
  * read landing before the connection is up used to leave the whole app blank.
  *
- * The persistent cache survives restarts, so the UI paints from disk straight
- * away and the network only has to catch it up. Falls back to memory where
- * IndexedDB is unavailable (private browsing, hardened webviews).
+ * On Web / Mobile PWA, the persistent IndexedDB cache survives restarts so the
+ * UI paints straight away. On Desktop Tauri (Windows WebView2 / macOS WKWebView),
+ * SQLite (`zeneva.db`) ALREADY persists the entire offline catalog, customers,
+ * receipts, and write queue natively in Rust — while WebView2's IndexedDB backing
+ * store suffers from file-lock corruption, multi-minute lease stalls, and
+ * Firestore SDK `INTERNAL ASSERTION FAILED (b815)` crashes. Using `memoryLocalCache`
+ * on Desktop Tauri removes the redundant IndexedDB bottleneck completely.
  */
 function cacheSettings(): FirestoreSettings {
+  if (isDesktopTauriShell()) {
+    return { localCache: memoryLocalCache() };
+  }
   try {
     if (!isServer && typeof indexedDB !== 'undefined') {
       return {

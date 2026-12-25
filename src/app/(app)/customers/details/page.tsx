@@ -126,9 +126,9 @@ function CustomerDetailContent() {
     // FETCH FULL RECEIPT HISTORY FOR THIS CUSTOMER
     const [allCustomerReceipts, setAllCustomerReceipts] = React.useState<Receipt[]>(() => {
         if (!allReceipts || !customerId) return [];
-        return allReceipts.filter(r => r.customer?.id === customerId);
+        return allReceipts.filter(r => r.customer?.id === customerId || r.customerId === customerId);
     });
-    const [isFetchingReceipts, setIsFetchingReceipts] = React.useState(true);
+    const [isFetchingReceipts, setIsFetchingReceipts] = React.useState(false);
 
     // Sync incoming receipts reactive to pos-context hydration (updating existing docs when payments/refunds change!)
     React.useEffect(() => {
@@ -148,6 +148,7 @@ function CustomerDetailContent() {
 
     React.useEffect(() => {
         if (!firestore || !customerId || !business?.id) return;
+        let cancelled = false;
 
         const fetchFullHistory = async () => {
             setIsFetchingReceipts(true);
@@ -157,13 +158,13 @@ function CustomerDetailContent() {
             if (isTauri) {
                 try {
                     const localReceipts = await getCachedCustomerReceipts(business.id, customerId);
-                    if (localReceipts.length > 0) {
+                    if (!cancelled && localReceipts.length > 0) {
                         setAllCustomerReceipts(prev => {
-                            const merged = [...prev];
+                            const byId = new Map(prev.map(existing => [existing.id, existing]));
                             localReceipts.forEach(lr => {
-                                if (!merged.some(m => m.id === lr.id)) merged.push(lr);
+                                if (!byId.has(lr.id)) byId.set(lr.id, lr);
                             });
-                            return merged.sort((a, b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
+                            return Array.from(byId.values()).sort((a, b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
                         });
                     }
                 } catch (err) {
@@ -174,7 +175,7 @@ function CustomerDetailContent() {
             // 2. If offline, do not attempt to contact Firestore which causes hang
             const isOnline = typeof navigator !== 'undefined' && navigator.onLine;
             if (!isOnline) {
-                setIsFetchingReceipts(false);
+                if (!cancelled) setIsFetchingReceipts(false);
                 return;
             }
 
@@ -185,7 +186,14 @@ function CustomerDetailContent() {
                     where('customer.id', '==', customerId),
                     orderBy('createdAt', 'desc')
                 );
-                const snap = await getDocs(q);
+                // Hard 10s ceiling so a congested connection never leaves the customer page hanging
+                const snap = await Promise.race([
+                    getDocs(q),
+                    new Promise<never>((_, reject) =>
+                        setTimeout(() => reject(new Error('Customer receipt refresh timed out')), 10_000)
+                    ),
+                ]);
+                if (cancelled) return;
                 const docs = snap.docs.map(d => ({ ...d.data(), id: d.id } as Receipt));
                 
                 setAllCustomerReceipts(prev => {
@@ -206,13 +214,14 @@ function CustomerDetailContent() {
                     return Array.from(byId.values()).sort((a,b) => safeToDate(b.createdAt).getTime() - safeToDate(a.createdAt).getTime());
                 });
             } catch (err) {
-                console.error("Failed to fetch customer history from Firestore:", err);
+                console.warn("Customer history refresh skipped:", err);
             } finally {
-                setIsFetchingReceipts(false);
+                if (!cancelled) setIsFetchingReceipts(false);
             }
         };
 
         fetchFullHistory();
+        return () => { cancelled = true; };
     }, [firestore, customerId, business?.id]);
 
     const receipts = allCustomerReceipts;
@@ -484,7 +493,9 @@ function CustomerDetailContent() {
         return withDebt.filter(s => s !== 'never-seen').slice(0, 3);
     }, [displayCustomer, customers, allReceipts, totalDebt]);
 
-    const isLoading = isPosLoading || isFetchingReceipts || isFetchingCustomer || !firestore;
+    // Local-first: render immediately as soon as the customer record is available locally.
+    // Background Firestore receipt refresh updates history in place without blanking the page.
+    const isLoading = !displayCustomer && (isPosLoading || isFetchingCustomer || !firestore);
     const canDelete = currentUserProfile?.role === 'admin' || currentUserProfile?.role === 'manager';
 
     if (isLoading) {
@@ -783,9 +794,17 @@ function CustomerDetailContent() {
                 </div>
 
                 <Card className="md:col-span-2 bg-card border-border/60 shadow-sm">
-                    <CardHeader>
-                        <CardTitle>{t('customers.purchaseHistory')}</CardTitle>
-                        <CardDescription>{t('customers.purchaseHistoryDesc')}</CardDescription>
+                    <CardHeader className="flex flex-row items-start justify-between gap-2">
+                        <div>
+                            <CardTitle>{t('customers.purchaseHistory')}</CardTitle>
+                            <CardDescription>{t('customers.purchaseHistoryDesc')}</CardDescription>
+                        </div>
+                        {isFetchingReceipts && (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 pt-1">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                                Syncing…
+                            </span>
+                        )}
                     </CardHeader>
                     <CardContent className="max-h-[380px] overflow-y-auto pr-2 scrollbar-thin">
                         <Table>

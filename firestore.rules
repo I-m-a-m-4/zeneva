@@ -562,7 +562,7 @@ service cloud.firestore {
                       fieldsUnchanged(['businessId'].toSet()) &&
                       (
                         hasPermission('view_customers') ||
-                        ((hasPermission('record_sales') || hasPermission('void_sales')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalSpent', 'loyaltyPoints', 'updatedAt']))
+                        ((hasPermission('record_sales') || hasPermission('void_sales')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalSpent', 'loyaltyPoints', 'lastPurchaseDate', 'updatedAt']))
                       ));
       allow delete: if isSuperAdmin() || (isUserAuthenticated() && (resource == null || (
                       isRequestingUserManager() &&

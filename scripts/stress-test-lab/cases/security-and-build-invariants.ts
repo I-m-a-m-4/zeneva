@@ -345,5 +345,41 @@ export async function run(_context: LabContext) {
   assert.equal(isActiveRegisteredBusiness({ id: 'del_1', name: 'Old', status: 'deleted' }), false);
   assert.equal(isActiveRegisteredBusiness({ id: 'real_unnamed', ownerId: 'u_1', status: 'active', plan: 'starter' }), true);
   assert.equal(isActiveRegisteredBusiness({ id: 'real_named', name: 'Innolight Global Ltd', status: 'active' }), true);
+
+  // ── 9. Desktop Cloud-Sync & Online Responsiveness Invariants (Innolight 364-Queue Postmortem) ──
+  const firebaseInstanceSrc = readFileSync(join(projectRoot, 'src/firebase/instance.ts'), 'utf8');
+  assert.ok(
+    firebaseInstanceSrc.includes('experimentalForceLongPolling: true') &&
+      firebaseInstanceSrc.includes('isDesktopTauriShell()') &&
+      firebaseInstanceSrc.includes('return { localCache: memoryLocalCache() };'),
+    'src/firebase/instance.ts must use experimentalForceLongPolling and memoryLocalCache on Desktop Tauri shells to avoid WebView2 IndexedDB deadlocks and WebChannel stalls',
+  );
+
+  const posContextSrc = readFileSync(join(projectRoot, 'src/context/pos-context.tsx'), 'utf8');
+  for (const marker of [
+    'QUEUE_REQUEST_TIMEOUT_MS',
+    'QUEUE_BACKOFF_SCHEDULE_MS',
+    'readInParallel(',
+    'commitChunkSuccess(',
+    'quarantineAction(',
+    'removeActionsFromOfflineQueue(',
+    'yieldToMainThread(',
+    'queueRetryTimerRef',
+    'retryFailedActions',
+  ]) {
+    assert.ok(posContextSrc.includes(marker), `pos-context.tsx missing critical sync-resilience invariant: ${marker}`);
+  }
+  assert.equal(
+    posContextSrc.includes('clearFailedActions: () => {}') || posContextSrc.includes('removeFromQueue: () => {}'),
+    false,
+    'pos-context.tsx must expose real clearFailedActions and removeFromQueue handlers, not no-op stubs',
+  );
+
+  const customerDetailSrc = readFileSync(join(projectRoot, 'src/app/(app)/customers/details/page.tsx'), 'utf8');
+  assert.equal(
+    /const isLoading\s*=\s*isPosLoading\s*\|\|\s*isFetchingReceipts/.test(customerDetailSrc),
+    false,
+    'Customer details page must render immediately from local/SQLite customer state instead of blanking behind Firestore getDocs',
+  );
 }
 

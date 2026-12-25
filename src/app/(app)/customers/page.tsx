@@ -235,21 +235,30 @@ export default function CustomersPage() {
     }
   }, [isPosLoading, displayCustomers, isNative, customers]);
 
-  // Global Search Logic
+  // Global Search Logic — skip remote round-trips when the search input is empty
   React.useEffect(() => {
+    if (!searchTerm.trim()) {
+      setSearchedCustomers(null);
+      setIsSearching(false);
+      return;
+    }
+    let cancelled = false;
     const delayDebounceFn = setTimeout(async () => {
       setIsSearching(true);
       try {
         const results = await searchCustomers(searchTerm);
-        setSearchedCustomers(results);
+        if (!cancelled) setSearchedCustomers(results);
       } catch (err) {
         console.error("Global search failed:", err);
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
-    }, 500);
+    }, 350);
 
-    return () => clearTimeout(delayDebounceFn);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounceFn);
+    };
   }, [searchTerm, searchCustomers]);
 
   /**

@@ -1160,7 +1160,8 @@ export async function getOfflineQueue(businessId?: string) {
         payload,
         description: r.description,
         timestamp: r.timestamp,
-        status: r.status
+        // Normalize stale 'processing' rows from an interrupted shutdown back to 'pending'
+        status: r.status === 'processing' ? 'pending' : r.status
       });
     }
     return queue;
@@ -1206,6 +1207,37 @@ export async function removeActionFromOfflineQueue(actionId: string) {
     await executeWithRetry(db, 'DELETE FROM sync_queue WHERE id = $1', [actionId]);
   } catch (err) {
     console.error('SQLite Queue Delete Error:', err);
+  }
+}
+
+/**
+ * Batch-deletes multiple committed queue actions in minimal IPC round trips.
+ * Chunks below SQLite's bind-variable cap so draining 500+ actions stays instant.
+ */
+export async function removeActionsFromOfflineQueue(actionIds: string[]) {
+  const db = await getOfflineDb();
+  if (!db || actionIds.length === 0) return;
+
+  const CHUNK_SIZE = 200;
+  try {
+    for (let i = 0; i < actionIds.length; i += CHUNK_SIZE) {
+      const slice = actionIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = slice.map((_, idx) => `$${idx + 1}`).join(', ');
+      await executeWithRetry(db, `DELETE FROM sync_queue WHERE id IN (${placeholders})`, slice);
+    }
+  } catch (err) {
+    console.error('SQLite Batch Queue Delete Error:', err);
+  }
+}
+
+export async function updateOfflineQueueActionStatus(actionId: string, status: string) {
+  const db = await getOfflineDb();
+  if (!db || !actionId) return;
+
+  try {
+    await executeWithRetry(db, 'UPDATE sync_queue SET status = $1 WHERE id = $2', [status, actionId]);
+  } catch (err) {
+    console.error('SQLite Queue Status Update Error:', err);
   }
 }
 

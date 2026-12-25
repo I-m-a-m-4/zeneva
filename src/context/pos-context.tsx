@@ -8,7 +8,7 @@ import { addBatchToProduct, deductBatchesFEFO, hasActiveBatches, restoreBatchesO
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
 import { getAuth } from 'firebase/auth';
-import { collection, doc, query, where, orderBy, limit, addDoc, updateDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, increment, getDoc, getDocFromServer, setDoc, getDocs, startAfter, getAggregateFromServer, count, sum, Timestamp } from 'firebase/firestore';
+import { collection, doc, query, where, orderBy, limit, addDoc, updateDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, increment, getDoc, getDocFromServer, setDoc, getDocs, startAfter, getAggregateFromServer, count, sum, Timestamp, type Transaction } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
 import { logAuditEvent } from '@/lib/audit';
 import { secureStorage } from '@/lib/secure-storage';
@@ -33,6 +33,8 @@ import {   syncProductsToOffline,
   saveActionToOfflineQueue,
   getOfflineQueue,
   removeActionFromOfflineQueue,
+  removeActionsFromOfflineQueue,
+  updateOfflineQueueActionStatus,
   getMonthlyRevenue,
   clearAllTables,
   deleteReceiptFromOffline,
@@ -213,6 +215,62 @@ function actionBelongsToBusiness(action: any, businessId: string | null | undefi
   return !owner || owner === businessId;
 }
 
+const QUEUE_REQUEST_TIMEOUT_MS = 25_000;
+const QUEUE_SECONDARY_TIMEOUT_MS = 10_000;
+const QUEUE_SALE_CHUNK_SIZE = 3;
+const QUEUE_AUDIT_BATCH_SIZE = 25;
+const QUEUE_BACKOFF_SCHEDULE_MS = [3_000, 6_000, 12_000, 24_000, 30_000];
+const PERMANENT_FIRESTORE_CODES = new Set([
+  'permission-denied',
+  'not-found',
+  'already-exists',
+  'invalid-argument',
+  'failed-precondition',
+  'out-of-range',
+]);
+const TRANSIENT_FIRESTORE_CODES = new Set([
+  'unavailable',
+  'deadline-exceeded',
+  'aborted',
+  'resource-exhausted',
+  'cancelled',
+  'unknown',
+  'internal',
+  'timeout',
+]);
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err: any = new Error(`${label} timed out after ${Math.round(ms / 1000)}s`);
+      err.code = 'timeout';
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function yieldToMainThread(ms = 24): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function describeQueueError(err: any): string {
+  const code = err?.code ? String(err.code) : '';
+  const msg = err?.message ? String(err.message) : String(err || 'Sync failed');
+  const compact = msg.length > 140 ? `${msg.slice(0, 140)}…` : msg;
+  return code && !compact.toLowerCase().includes(code.toLowerCase()) ? `${compact} (${code})` : compact;
+}
+
+export interface QueueSyncProgress {
+  total: number;
+  synced: number;
+  lastError: string | null;
+  nextRetryAt: number | null;
+}
+
 interface POSContextType {
   business: BusinessInstance | null;
   products: Product[] | null;
@@ -346,8 +404,10 @@ interface POSContextType {
   isCatalogUnverified: boolean;
   /** Re-runs the full product sync from a failed state. */
   retryProductSync: () => void;
-  processQueue: () => Promise<void>;
+  processQueue: (options?: { manual?: boolean }) => Promise<void>;
   clearFailedActions: () => void;
+  retryFailedActions: () => void;
+  queueSyncProgress: QueueSyncProgress;
   optimisticProducts: Product[];
   updateQueuedAction: (id: string, updates: Partial<QueuedAction>) => void;
   addProductWithImage: (productData: any, imageFile: File | null) => Promise<void>;
@@ -688,6 +748,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [queueMirrorChecked, setQueueMirrorChecked] = useState(false);
   const [isQueueProcessing, setIsQueueProcessing] = useState(false);
   const isProcessingQueueRef = useRef(false);
+  const queueRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queueBackoffAttemptRef = useRef<number>(0);
+  const queueStallPassesRef = useRef<number>(0);
+  const queueActionFailuresRef = useRef<Map<string, number>>(new Map());
+  const processQueueRef = useRef<((options?: { manual?: boolean }) => Promise<void>) | null>(null);
+  const [queueSyncProgress, setQueueSyncProgress] = useState<QueueSyncProgress>({
+    total: 0,
+    synced: 0,
+    lastError: null,
+    nextRetryAt: null,
+  });
   const lastPresenceTouchRef = useRef<number>(0);
   const [syncedProducts, setSyncedProducts] = useState<Product[]>(() => bootCache<Product[]>('pos_synced_products') || []);
   const [syncedCustomers, setSyncedCustomers] = useState<Customer[]>(() => bootCache<Customer[]>('pos_synced_customers') || []);
@@ -1110,44 +1181,61 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [user?.uid, offlineProfile?.id]);
 
   useEffect(() => {
-    const stored = secureStorage.setItem('pos_queued_actions', queuedActions);
     queuedActionsRef.current = queuedActions;
 
-    /*
-     * A fallback copy of the queue, kept only while localStorage is refusing it.
-     *
-     * `secureStorage.setItem` swallowed `QuotaExceededError` until it was made to
-     * report, and on web the multi-megabyte `pos_synced_*` blobs share the same
-     * ~5MB budget. The five bulk collections all have an `idb` sibling and survive
-     * that; the queue had none, so a shop over quota queued a delete, reloaded, and
-     * the delete was simply gone — the product back on the shelf, nothing to show
-     * why. Desktop has its own SQLite copy via `saveActionToOfflineQueue`; this is
-     * what covers web and the PWA.
-     *
-     * Written *only* on a failed localStorage write, and removed as soon as one
-     * succeeds. That is what makes recovery unambiguous: if the key exists at all,
-     * it is a queue localStorage could not hold, so it is the authoritative copy
-     * and can be adopted outright. A mirror maintained unconditionally would be
-     * indistinguishable from a stale one, and adopting that replays committed work
-     * — a double-counted sale.
-     *
-     * Both branches wait for `queueMirrorChecked`. This effect runs on mount, long
-     * before the recovery read below resolves, so an ungated `remove` would delete
-     * the very copy it is there to recover. `queueMirrorChecked` is a *dependency*
-     * rather than a ref for exactly that reason: when the read finishes, this
-     * effect re-runs against the same queue and retries the write, so a failure
-     * that happened during the mount window still gets a fallback copy. Dropping
-     * it from the deps reopens that hole silently.
-     */
-    if (!queueMirrorChecked) return;
-    if (!stored) {
-      queueFallbackActiveRef.current = true;
-      idb.set('pos_queued_actions', queuedActions).catch(() => {});
-    } else if (queueFallbackActiveRef.current) {
-      queueFallbackActiveRef.current = false;
-      idb.remove('pos_queued_actions').catch(() => {});
+    // On Desktop Tauri with a healthy SQLite database, `sync_queue` in zeneva.db
+    // ALREADY persists every queued action atomically on enqueue/dequeue. Skipping
+    // synchronous pure-JS `CryptoJS.AES.encrypt(JSON.stringify(364_actions))` on the
+    // main thread eliminates the multi-second UI freeze while syncing large backlogs.
+    if (isDesktopApp && sqliteOk === true) {
+      if (queueMirrorChecked) {
+        try {
+          if (typeof window !== 'undefined' && localStorage.getItem('pos_queued_actions') !== null) {
+            secureStorage.removeItem('pos_queued_actions');
+          }
+        } catch {}
+        if (queueFallbackActiveRef.current) {
+          queueFallbackActiveRef.current = false;
+          idb.remove('pos_queued_actions').catch(() => {});
+        }
+      }
+      return;
     }
-  }, [queuedActions, queueMirrorChecked]);
+
+    const persistToWebStorage = () => {
+      const latest = queuedActionsRef.current;
+      const stored = secureStorage.setItem('pos_queued_actions', latest);
+      if (!queueMirrorChecked) return;
+      if (!stored) {
+        queueFallbackActiveRef.current = true;
+        idb.set('pos_queued_actions', latest).catch(() => {});
+      } else if (queueFallbackActiveRef.current) {
+        queueFallbackActiveRef.current = false;
+        idb.remove('pos_queued_actions').catch(() => {});
+      }
+    };
+
+    // Small queues persist immediately; large backlogs debounce 300ms so rapid
+    // progress ticks never block clicks/typing with repeated AES encryption.
+    if (queuedActions.length <= 5) {
+      persistToWebStorage();
+      return;
+    }
+
+    const timer = setTimeout(persistToWebStorage, 300);
+    const flushNow = () => persistToWebStorage();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', flushNow);
+      window.addEventListener('beforeunload', flushNow);
+    }
+    return () => {
+      clearTimeout(timer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', flushNow);
+        window.removeEventListener('beforeunload', flushNow);
+      }
+    };
+  }, [queuedActions, queueMirrorChecked, isDesktopApp, sqliteOk]);
 
   /**
    * Adopts pending writes that only ever reached the IndexedDB fallback.
@@ -2716,10 +2804,19 @@ export function POSProvider({ children }: { children: ReactNode }) {
     return Math.floor(amount * (business?.settings?.pointsPerUnit || 0));
   }, [business]);
 
-  const processQueue = useCallback(async () => {
+  const processQueue = useCallback(async (options?: { manual?: boolean }) => {
     const effectiveProfile = currentUserProfile || offlineProfile;
-    if (isProcessingQueueRef.current || isQueueProcessing || !isRealOnline || !firestore || !businessId || !effectiveProfile) return;
-    const currentQueue = queuedActionsRef.current.length > 0 ? queuedActionsRef.current : queuedActions;
+    if (isProcessingQueueRef.current || !isRealOnline || !firestore || !businessId || !effectiveProfile) return;
+
+    if (options?.manual) {
+      queueBackoffAttemptRef.current = 0;
+      if (queueRetryTimerRef.current) {
+        clearTimeout(queueRetryTimerRef.current);
+        queueRetryTimerRef.current = null;
+      }
+    }
+
+    const currentQueue = queuedActionsRef.current;
     /*
      * Only replay this session's tenant. Queued work from another tenant stays
      * pending until its owner signs back in - see `queueActionBusinessId`.
@@ -2727,16 +2824,117 @@ export function POSProvider({ children }: { children: ReactNode }) {
     const pending = currentQueue.filter(
       a => a.status === 'pending' && actionBelongsToBusiness(a, businessId)
     );
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      setQueueSyncProgress(prev =>
+        prev.total === 0 && prev.synced === 0 && !prev.nextRetryAt
+          ? prev
+          : { total: 0, synced: 0, lastError: null, nextRetryAt: null }
+      );
+      return;
+    }
+
+    if (queueRetryTimerRef.current) {
+      clearTimeout(queueRetryTimerRef.current);
+      queueRetryTimerRef.current = null;
+    }
+
     isProcessingQueueRef.current = true;
     setIsQueueProcessing(true);
 
-    // Synchronously mark pending actions as 'processing' so immediate re-triggers cannot re-process them
+    const runTotal = pending.length;
+    let runSynced = 0;
+    let haltedByTransientError = false;
+    let lastErrorMessage: string | null = null;
+
+    setQueueSyncProgress({ total: runTotal, synced: 0, lastError: null, nextRetryAt: null });
+
+    // Synchronously mark pending actions as 'processing' in the ref so immediate re-triggers cannot re-process them
     const pendingIds = new Set(pending.map(a => a.id));
-    queuedActionsRef.current = queuedActionsRef.current.map(a => 
+    queuedActionsRef.current = queuedActionsRef.current.map(a =>
       pendingIds.has(a.id) ? { ...a, status: 'processing' as const } : a
     );
-    
+
+    const runTimedTransaction = <T,>(
+      updateFunction: (transaction: Transaction) => Promise<T>,
+      label = 'Firestore transaction',
+    ): Promise<T> =>
+      withTimeout(runTransaction(firestore, updateFunction), QUEUE_REQUEST_TIMEOUT_MS, label);
+
+    const commitChunkSuccess = async (committedIds: string[]) => {
+      if (committedIds.length === 0) return;
+      const idSet = new Set(committedIds);
+      committedIds.forEach(id => queueActionFailuresRef.current.delete(id));
+      queueBackoffAttemptRef.current = 0;
+      queueStallPassesRef.current = 0;
+      runSynced += committedIds.length;
+
+      // Immediately update ref + React state + SQLite so the badge ticks down live
+      // (e.g. 364 -> 361 -> 358 -> ... -> 0) and committed progress survives any crash/shutdown.
+      queuedActionsRef.current = queuedActionsRef.current.filter(a => !idSet.has(a.id));
+      setQueuedActions(prev => {
+        const next = prev.filter(a => !idSet.has(a.id));
+        return next.length === prev.length ? prev : next;
+      });
+      setQueueSyncProgress({
+        total: runTotal,
+        synced: runSynced,
+        lastError: null,
+        nextRetryAt: null,
+      });
+
+      if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+        await removeActionsFromOfflineQueue(committedIds);
+      }
+
+      if (user?.uid && !isImpersonating) {
+        const nowTs = Date.now();
+        if (nowTs - lastPresenceTouchRef.current > 60_000) {
+          lastPresenceTouchRef.current = nowTs;
+          updateDoc(doc(firestore, 'users', user.uid), {
+            lastSeen: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
+    };
+
+    const quarantineAction = async (
+      action: QueuedAction,
+      reason: string,
+      errCode: string,
+      shouldDiscardPermanent = false,
+    ) => {
+      queueActionFailuresRef.current.delete(action.id);
+      if (shouldDiscardPermanent) {
+        await commitChunkSuccess([action.id]);
+        return;
+      }
+      queuedActionsRef.current = queuedActionsRef.current.map(a =>
+        a.id === action.id ? { ...a, status: 'failed' as const, errorMessage: reason } : a
+      );
+      setQueuedActions(prev =>
+        prev.map(a =>
+          a.id === action.id ? { ...a, status: 'failed' as const, errorMessage: reason } : a
+        )
+      );
+      if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+        await updateOfflineQueueActionStatus(action.id, 'failed');
+      }
+      reportAnomaly(
+        `queued_write_quarantined_${action.type}`,
+        `Queued ${action.type} (${action.id}) failed repeatedly and was quarantined so remaining items can sync: ${reason}`,
+        {
+          userId: effectiveProfile?.id || user?.uid,
+          businessId,
+          details: {
+            actionType: action.type,
+            actionId: action.id,
+            errorCode: errCode || 'unknown',
+            role: effectiveProfile?.role ?? null,
+          },
+        }
+      );
+    };
+
     try {
       const dispatchWebhooksForProducts = async (productIds: Set<string>) => {
         try {
@@ -2752,7 +2950,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
             }).catch(console.error);
 
             // Dispatch to custom external integration if configured
-            const bSettings = (business?.settings || {}) as any;
+            const bSettings = ((initialBusiness || offlineBusiness)?.settings || {}) as any;
             if (bSettings.customPushUrl && bSettings.customApiKey) {
               const updates = updatedProducts.map(p => ({
                 id: p.id,
@@ -2769,560 +2967,596 @@ export function POSProvider({ children }: { children: ReactNode }) {
         } catch (err) { console.error('Webhook dispatch failed', err); }
       };
 
-      // PERFORMANCE & COST OPTIMIZATION:
-      // Efficiently gather sequential 'complete-sale' triggers into unified Firestore batches.
-      // This guarantees transactional consistency while collapsing high-traffic writes.
-      const operationalSequence: any[][] = [];
-      let activeSalesAccum: any[] = [];
+      // PERFORMANCE & RELIABILITY OPTIMIZATION:
+      // 1. Group sequential 'complete-sale' into compact 3-sale transactions (avoids Firestore 60s
+      //    transaction timeouts on 20-item wholesale pharmacy baskets while staying 3x faster than 1-by-1).
+      // 2. Group sequential 'add-audit-log' into 25-item writeBatches so audit trails never stall sales.
+      const operationalSequence: QueuedAction[][] = [];
+      let activeSalesAccum: QueuedAction[] = [];
+      let activeAuditsAccum: QueuedAction[] = [];
+
+      const flushAccumulators = () => {
+        if (activeSalesAccum.length > 0) {
+          operationalSequence.push(activeSalesAccum);
+          activeSalesAccum = [];
+        }
+        if (activeAuditsAccum.length > 0) {
+          operationalSequence.push(activeAuditsAccum);
+          activeAuditsAccum = [];
+        }
+      };
 
       for (const action of pending) {
         if (action.type === 'complete-sale') {
+          if (activeAuditsAccum.length > 0) {
+            operationalSequence.push(activeAuditsAccum);
+            activeAuditsAccum = [];
+          }
           activeSalesAccum.push(action);
-          if (activeSalesAccum.length >= 10) { // Groups up to 10 sales into ONE network payload
+          if (activeSalesAccum.length >= QUEUE_SALE_CHUNK_SIZE) {
             operationalSequence.push(activeSalesAccum);
             activeSalesAccum = [];
           }
-        } else {
-          // Flush cumulative sale block before interrupting with different operations
+        } else if (action.type === 'add-audit-log') {
           if (activeSalesAccum.length > 0) {
             operationalSequence.push(activeSalesAccum);
             activeSalesAccum = [];
           }
-          operationalSequence.push([action]); // Individual execution path for administrative security
+          activeAuditsAccum.push(action);
+          if (activeAuditsAccum.length >= QUEUE_AUDIT_BATCH_SIZE) {
+            operationalSequence.push(activeAuditsAccum);
+            activeAuditsAccum = [];
+          }
+        } else {
+          flushAccumulators();
+          operationalSequence.push([action]);
         }
       }
-      if (activeSalesAccum.length > 0) operationalSequence.push(activeSalesAccum);
+      flushAccumulators();
 
-      const successfullyCommitIds: string[] = [];
+      const executeSaleChunk = async (chunk: QueuedAction[]) => {
+        let combinedSold = new Map<string, number>();
+        let legacyAbsoluteStocks = new Map<string, number>();
+        let batchSaleUpdates = new Map<string, { batches: ProductBatch[]; expiryDate: string | null }>();
+        let consolidatedCust = new Map<string, { totalSpent: number, loyaltyPoints?: number, lastPurchaseAt?: Timestamp }>();
+        let aggregateSales = 0;
+        let aggregateRev = 0;
+        let aggregateUnits = 0;
+        let processedChunk: QueuedAction[] = [];
+
+        const result = await withTimeout(
+          runTransaction(firestore, async (transaction) => {
+            // Inline parallel reader (20 concurrent gets per wave) so the extracted
+            // saleTransaction callback stays self-contained inside VM test harnesses.
+            const readInParallel = async <T, R>(items: T[], reader: (item: T) => Promise<R>): Promise<R[]> => {
+              const out: R[] = [];
+              for (let i = 0; i < items.length; i += 20) {
+                out.push(...(await Promise.all(items.slice(i, i + 20).map(reader))));
+              }
+              return out;
+            };
+
+            // Read phase 1: Deduplicate & read all receipt docs in PARALLEL
+            const dedupedChunk: QueuedAction[] = [];
+            const seenReceipts = new Set<string>();
+            for (const action of chunk) {
+              const receiptId = action.payload?.receiptData?.id;
+              if (!receiptId || seenReceipts.has(receiptId)) continue;
+              seenReceipts.add(receiptId);
+              dedupedChunk.push(action);
+            }
+
+            const receiptSnaps = await readInParallel(
+              dedupedChunk,
+              (action) => transaction.get(doc(firestore, 'receipts', action.payload.receiptData.id)),
+            );
+
+            const liveActions: QueuedAction[] = [];
+            dedupedChunk.forEach((action, idx) => {
+              if (!receiptSnaps[idx].exists()) liveActions.push(action);
+            });
+
+            const sold = new Map<string, number>();
+            const legacy = new Map<string, number>();
+            const cust = new Map<string, { totalSpent: number, loyaltyPoints?: number, lastPurchaseAt?: Timestamp }>();
+            let sales = 0;
+            let rev = 0;
+            let units = 0;
+
+            const resolveSaleDate = (action: any) => {
+              const rawCreatedAt = action.payload.receiptData.createdAt;
+              const clientDate = rawCreatedAt ? safeToDate(rawCreatedAt) : null;
+              const hasClientDate = !!clientDate && clientDate.getTime() > 0;
+              const isOlderThanSync = hasClientDate && (Date.now() - clientDate!.getTime()) > 120_000;
+              return hasClientDate && (action.payload.receiptData.isBackdated || isOlderThanSync)
+                ? Timestamp.fromDate(clientDate!)
+                : serverTimestamp();
+            };
+
+            liveActions.forEach(action => {
+              (action.payload.productUpdates || []).forEach((u: any) => {
+                if (!u?.id || u.id === 'custom') return;
+                const unitsSold = Number(u.quantitySold);
+                if (Number.isFinite(unitsSold) && unitsSold > 0) {
+                  sold.set(u.id, (sold.get(u.id) || 0) + unitsSold);
+                } else if (u.newStock !== undefined && Number.isFinite(Number(u.newStock))) {
+                  legacy.set(u.id, Number(u.newStock));
+                }
+              });
+
+              if (!action.payload.receiptData?.isDebtAdjustment) {
+                sales += 1;
+                rev += (action.payload.receiptData.total || 0);
+                units += (action.payload.receiptData.items?.reduce((a: number, item: any) => a + (item.quantity || 0), 0) || 0);
+              }
+
+              const cu = action.payload.customerUpdate;
+              if (cu && cu.id && cu.id !== 'walk-in') {
+                const existing = cust.get(cu.id) || { totalSpent: 0 };
+                const dateVal = resolveSaleDate(action);
+                const saleAt = dateVal instanceof Timestamp ? dateVal : undefined;
+                cust.set(cu.id, {
+                  totalSpent: existing.totalSpent + (cu.totalSpent || 0),
+                  loyaltyPoints: cu.loyaltyPoints !== undefined ? cu.loyaltyPoints : existing.loyaltyPoints,
+                  lastPurchaseAt:
+                    saleAt && (!existing.lastPurchaseAt || saleAt.toMillis() > existing.lastPurchaseAt.toMillis())
+                      ? saleAt
+                      : existing.lastPurchaseAt,
+                });
+              }
+            });
+
+            // Read phase 2: Read every product & customer in PARALLEL so 15-item pharmacy baskets
+            // resolve in 1 round-trip instead of 60+ sequential round-trips.
+            const productIds = Array.from(new Set([...sold.keys(), ...legacy.keys()]));
+            const customerIds = Array.from(cust.keys());
+
+            const [productSnaps, customerSnaps] = await Promise.all([
+              readInParallel(productIds, (pId) => transaction.get(doc(firestore, 'products', pId))),
+              readInParallel(customerIds, (cId) => transaction.get(doc(firestore, 'customers', cId))),
+            ]);
+
+            const balance = new Map<string, number>();
+            const liveProductData = new Map<string, Record<string, any>>();
+            productIds.forEach((pId, idx) => {
+              const productSnap = productSnaps[idx];
+              if (productSnap.exists()) {
+                const pData = productSnap.data();
+                balance.set(pId, Number(pData.stock) || 0);
+                liveProductData.set(pId, pData);
+              }
+            });
+
+            const liveCustomerIds = new Set<string>();
+            customerIds.forEach((cId, idx) => {
+              if (customerSnaps[idx].exists()) liveCustomerIds.add(cId);
+            });
+
+            // Write phase
+            liveActions.forEach(action => {
+              const rRef = doc(firestore, 'receipts', action.payload.receiptData.id);
+              const dateVal = resolveSaleDate(action);
+
+              transaction.set(rRef, {
+                ...action.payload.receiptData,
+                businessId: businessId,
+                createdAt: dateVal
+              });
+
+              if (action.payload.receiptData?.stockDeducted === false) return;
+              const itemsByProduct = new Map<string, { name: string; quantity: number; movedUnits: number; priceOverridden: boolean; priceOverrideNote: string | null }>();
+              action.payload.receiptData.items?.forEach((item: any) => {
+                if (!item.productId || item.productId === 'custom') return;
+                const multiplier = Number(item.multiplier) || 1;
+                const entry = itemsByProduct.get(item.productId) || {
+                  name: item.name || 'Unknown',
+                  quantity: 0,
+                  movedUnits: 0,
+                  priceOverridden: false,
+                  priceOverrideNote: null as string | null,
+                };
+                entry.name = item.name || entry.name;
+                entry.quantity += Number(item.quantity) || 0;
+                entry.movedUnits += (Number(item.quantity) || 0) * multiplier;
+                entry.priceOverridden = entry.priceOverridden || !!item.priceOverridden;
+                entry.priceOverrideNote = item.priceOverrideNote || entry.priceOverrideNote;
+                itemsByProduct.set(item.productId, entry);
+              });
+
+              itemsByProduct.forEach((entry, productId) => {
+                const txDocId = `sale_${action.payload.receiptData.id}_${productId}`;
+                const txRef = doc(firestore, 'inventory_transactions', txDocId);
+                const previous = balance.get(productId);
+                const row: any = {
+                  businessId,
+                  productId,
+                  productName: entry.name,
+                  type: 'out',
+                  quantity: entry.quantity,
+                  date: dateVal,
+                  recordedAt: serverTimestamp(),
+                  notes: action.payload.receiptData.receiptNumber ? `Sale (Receipt #${action.payload.receiptData.receiptNumber})` : 'Sale',
+                  referenceId: action.payload.receiptData.id,
+                  createdBy: action.payload.receiptData.cashierName || action.payload.receiptData.createdBy || '',
+                  createdById: action.payload.receiptData.createdBy || '',
+                  cashierName: action.payload.receiptData.cashierName || '',
+                  priceOverridden: entry.priceOverridden,
+                  priceOverrideNote: entry.priceOverrideNote
+                };
+                if (previous !== undefined && entry.movedUnits > 0) {
+                  row.previousStock = previous;
+                  row.closingStock = previous - entry.movedUnits;
+                  if (entry.movedUnits !== entry.quantity) row.unitsMoved = entry.movedUnits;
+                  balance.set(productId, previous - entry.movedUnits);
+                }
+                transaction.set(txRef, row);
+              });
+            });
+
+            const txBatchUpdates = new Map<string, { batches: ProductBatch[]; expiryDate: string | null }>();
+            sold.forEach((unitsSold, pId) => {
+              // Skip products that no longer exist on Firestore so a deleted product never
+              // aborts and discards a real completed sale with NOT_FOUND.
+              const liveProd = liveProductData.get(pId);
+              if (!liveProd) return;
+              if (hasActiveBatches(liveProd as any)) {
+                const fefo = deductBatchesFEFO({
+                  product: liveProd as any,
+                  quantitySold: unitsSold,
+                  liveStockOverride: Number(liveProd.stock) || 0,
+                });
+                txBatchUpdates.set(pId, { batches: fefo.nextBatches, expiryDate: fefo.nextExpiryDate });
+                transaction.update(doc(firestore, 'products', pId), {
+                  stock: increment(-unitsSold),
+                  batches: fefo.nextBatches,
+                  expiryDate: fefo.nextExpiryDate,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                transaction.update(doc(firestore, 'products', pId), { stock: increment(-unitsSold), updatedAt: serverTimestamp() });
+              }
+            });
+
+            legacy.forEach((stockVal, pId) => {
+              if (!liveProductData.has(pId)) return;
+              transaction.update(doc(firestore, 'products', pId), { stock: stockVal, updatedAt: serverTimestamp() });
+            });
+
+            cust.forEach((data, cId) => {
+              // Skip customers that were deleted/merged on another device so the sale still commits.
+              if (!liveCustomerIds.has(cId)) return;
+              const updatesObj: any = { updatedAt: serverTimestamp() };
+              if (data.totalSpent > 0) updatesObj.totalSpent = increment(data.totalSpent);
+              if (data.loyaltyPoints !== undefined) updatesObj.loyaltyPoints = data.loyaltyPoints;
+              updatesObj.lastPurchaseDate = data.lastPurchaseAt ?? serverTimestamp();
+              transaction.update(doc(firestore, 'customers', cId), updatesObj);
+            });
+
+            return { processed: liveActions, sold, legacy, txBatchUpdates, cust, sales, rev, units };
+          }),
+          QUEUE_REQUEST_TIMEOUT_MS,
+          `complete-sale (${chunk.length})`,
+        );
+
+        processedChunk = result.processed;
+        combinedSold = result.sold;
+        legacyAbsoluteStocks = result.legacy;
+        batchSaleUpdates = result.txBatchUpdates;
+        consolidatedCust = result.cust;
+        aggregateSales = result.sales;
+        aggregateRev = result.rev;
+        aggregateUnits = result.units;
+
+        // Dispatch webhooks for updated products (non-blocking)
+        const chunkProductIds = new Set<string>();
+        processedChunk.forEach(a => a.payload.productUpdates?.forEach((u: any) => u?.id && chunkProductIds.add(u.id)));
+        if (chunkProductIds.size > 0) dispatchWebhooksForProducts(chunkProductIds);
+
+        // Secondary Non-Critical Operations (Stats & Auto Draft PO)
+        try {
+          const secondaryBatch = writeBatch(firestore);
+          let hasSecondaryWrites = false;
+
+          if (aggregateSales > 0 || aggregateRev > 0 || aggregateUnits > 0) {
+            secondaryBatch.set(doc(firestore, 'businessInstances', businessId, 'stats', 'overall'), {
+              totalSales: increment(aggregateSales),
+              totalRevenue: increment(aggregateRev),
+              totalUnitsSold: increment(aggregateUnits)
+            }, { merge: true });
+            hasSecondaryWrites = true;
+          }
+
+          const productsBelowThreshold = new Map<string, { product: Product, orderQty: number }>();
+          processedChunk.forEach(action => {
+            (action.payload.productUpdates || []).forEach((u: any) => {
+               const units = Number(u.quantitySold);
+               const pId = u.id;
+               const product = syncedProductsRef.current.find((p: Product) => p.id === pId);
+               if (product && typeof product.lowStockThreshold === 'number' && product.lowStockThreshold > 0 && typeof product.stock === 'number') {
+                   const currentStock = product.stock;
+                   const newStock = currentStock - units;
+                   if (newStock <= product.lowStockThreshold && currentStock > product.lowStockThreshold) {
+                       const suggestedQty = Math.max(1, (product.lowStockThreshold * 2) - newStock);
+                       productsBelowThreshold.set(product.id, { product, orderQty: suggestedQty });
+                   }
+               }
+            });
+          });
+
+          if (productsBelowThreshold.size > 0) {
+             const reorderItems = Array.from(productsBelowThreshold.values()).map(({ product, orderQty }) => ({
+                productId: product.id,
+                name: product.name,
+                sku: product.sku || 'N/A',
+                currentStock: product.stock - (processedChunk.find(a => a.payload.productUpdates?.find((u: any) => u.id === product.id))?.payload.productUpdates?.find((u: any) => u.id === product.id)?.quantitySold || 0),
+                reorderPoint: product.lowStockThreshold,
+                costPrice: product.costPrice || product.price || 0,
+                orderQty: orderQty
+             }));
+             const totalCost = reorderItems.reduce((sum, item) => sum + (item.costPrice * item.orderQty), 0);
+             const poRef = doc(collection(firestore, 'businessInstances', businessId, 'purchaseOrders'));
+             secondaryBatch.set(poRef, {
+                supplierName: 'General Supplier',
+                supplierPhone: '',
+                supplierEmail: '',
+                items: reorderItems,
+                totalCost,
+                status: 'draft',
+                notes: 'Automatic draft PO for low stock items generated from POS sale.',
+                createdBy: 'System (Auto)',
+                createdAt: serverTimestamp()
+             });
+             hasSecondaryWrites = true;
+          }
+
+          if (hasSecondaryWrites) {
+            await withTimeout(secondaryBatch.commit(), QUEUE_SECONDARY_TIMEOUT_MS, 'secondary stats batch');
+          }
+        } catch (secondaryError) {
+          console.warn("POS Queue :: Non-critical stats/notification update skipped. Sale was safely recorded.", secondaryError);
+        }
+
+        // Apply local caches immediately for the committed sales
+        const finalizedReceipts = processedChunk.map(c => {
+          const rd = c.payload.receiptData;
+          return {
+             ...rd,
+             createdAt: safeToDate(rd.createdAt) || new Date()
+          };
+        });
+
+        if (finalizedReceipts.length > 0) {
+          setSyncedReceipts(prev => {
+            const deduped = [...prev];
+            finalizedReceipts.forEach(r => {
+              if (!deduped.some(d => d.id === r.id)) deduped.unshift(r);
+            });
+            return deduped;
+          });
+          if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+            syncReceiptsToOffline(businessId, finalizedReceipts).catch(() => {});
+          }
+        }
+
+        if (combinedSold.size > 0 || legacyAbsoluteStocks.size > 0) {
+          const changedProducts: Product[] = [];
+          setSyncedProducts(prev => {
+             const fresh = [...prev];
+             combinedSold.forEach((units, productId) => {
+               const idx = fresh.findIndex(p => p.id === productId);
+               if (idx !== -1) {
+                 const batchPatch = batchSaleUpdates.get(productId);
+                 fresh[idx] = {
+                   ...fresh[idx],
+                   stock: (Number(fresh[idx].stock) || 0) - units,
+                   ...(batchPatch ? { batches: batchPatch.batches, expiryDate: batchPatch.expiryDate } : {}),
+                 };
+                 changedProducts.push(fresh[idx]);
+               }
+             });
+             legacyAbsoluteStocks.forEach((stockVal, productId) => {
+               const idx = fresh.findIndex(p => p.id === productId);
+               if (idx !== -1) {
+                 fresh[idx] = { ...fresh[idx], stock: stockVal };
+                 changedProducts.push(fresh[idx]);
+               }
+             });
+             return fresh;
+          });
+          if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__ && changedProducts.length > 0) {
+            syncProductsToOffline(businessId, changedProducts).catch(() => {});
+          }
+        }
+
+        if (consolidatedCust.size > 0) {
+          setSyncedCustomers(prev => {
+             const fresh = [...prev];
+             consolidatedCust.forEach((cData, cId) => {
+               const idx = fresh.findIndex(c => c.id === cId);
+               if (idx !== -1) {
+                 fresh[idx] = {
+                   ...fresh[idx],
+                   totalSpent: (Number(fresh[idx].totalSpent) || 0) + cData.totalSpent,
+                   loyaltyPoints: cData.loyaltyPoints !== undefined ? cData.loyaltyPoints : fresh[idx].loyaltyPoints
+                 };
+               }
+             });
+             return fresh;
+          });
+        }
+
+        // Flush progress live right now so the badge counts down immediately!
+        await commitChunkSuccess(chunk.map(c => c.id));
+      };
 
       // Execute each defined operation sequence loop
       for (const chunk of operationalSequence) {
-        const batch = writeBatch(firestore);
+        if (!isRealOnlineRef.current) {
+          haltedByTransientError = true;
+          lastErrorMessage = 'Connection dropped during sync.';
+          break;
+        }
 
         // ----------------------------------------------------------------
-        // MODE A: The Sale Aggregation Pipeline
+        // MODE A: The Sale Aggregation Pipeline (with automatic 1-by-1 fallback)
         // ----------------------------------------------------------------
-        if (chunk.length > 1 || (chunk.length === 1 && chunk[0].type === 'complete-sale')) {
-          
-          /*
-           * Units sold per product across this chunk, written as
-           * `increment(-units)`.
-           *
-           * This used to be a map of *absolute* post-sale stock figures that the
-           * selling device computed from its own cached stock, written straight to
-           * Firestore. Two tills selling the same item therefore both wrote a
-           * number derived from a stale read and the later commit erased the
-           * earlier one outright — the shop's stock silently drifted up by
-           * whatever the other till had sold. That is the "stock doesn't update
-           * across users" report, and only a relative write fixes it: an increment
-           * composes with whatever else landed in between.
-           *
-           * A sale queued by a build that predates `quantitySold` has no relative
-           * figure to use, so those fall back to the absolute write via
-           * `legacyAbsoluteStocks` rather than guessing a delta — a wrong guess
-           * here corrupts a stock count permanently.
-           */
-          let combinedSold = new Map<string, number>();
-          let legacyAbsoluteStocks = new Map<string, number>();
-          let batchSaleUpdates = new Map<string, { batches: ProductBatch[]; expiryDate: string | null }>();
-          let consolidatedCust = new Map<string, { totalSpent: number, loyaltyPoints?: number, lastPurchaseAt?: Timestamp }>();
-          let aggregateSales = 0;
-          let aggregateRev = 0;
-          let aggregateUnits = 0;
-          let processedChunk: any[] = [];
-
+        if (chunk[0].type === 'complete-sale') {
           try {
-            /*
-             * A transaction, not a batch: deciding whether a sale still needs to
-             * run and applying its stock decrement must be one atomic step.
-             *
-             * A replay used to re-execute the whole batch - receipt, journal and
-             * `increment(-qty)` - because nothing checked whether the sale was
-             * already on the server. Ten executions of a 3-unit line is exactly
-             * how CIMETIDINE reached -45. Here every receipt is read inside the
-             * transaction and one that already exists is skipped; a concurrent
-             * writer makes the transaction retry and re-read rather than let a
-             * second decrement through.
-             */
-            const result = await runTransaction(firestore, async (transaction) => {
-              // Read phase - all reads must precede any write in a transaction.
-              const liveActions: any[] = [];
-              const seenReceipts = new Set<string>();
-              for (const action of chunk) {
-                const receiptId = action.payload.receiptData.id;
-                /*
-                 * Two queue entries for one receipt are the same sale. The read
-                 * below cannot see a write made later in this same transaction,
-                 * so collapse duplicates here or the stock would come off twice.
-                 */
-                if (seenReceipts.has(receiptId)) continue;
-                seenReceipts.add(receiptId);
+            await executeSaleChunk(chunk);
+          } catch (chunkErr: any) {
+            // If a multi-sale batch failed, fall back to executing each sale 1-by-1 so
+            // one bad/conflicting sale never blocks or discards the other sales.
+            if (chunk.length > 1) {
+              console.warn(`⚠️ POS Queue :: ${chunk.length}-sale chunk failed (${chunkErr?.code || chunkErr?.message}). Falling back to 1-by-1 mode.`);
+              let shouldAbortRun = false;
+              for (const singleSale of chunk) {
+                try {
+                  await executeSaleChunk([singleSale]);
+                } catch (singleErr: any) {
+                  console.error(`❌ POS Queue Engine :: Single sale failed [${singleSale.id}]:`, singleErr);
+                  const errCode = String(singleErr?.code || '');
+                  const reason = describeQueueError(singleErr);
+                  lastErrorMessage = reason;
+                  const isPermanent = PERMANENT_FIRESTORE_CODES.has(errCode);
+                  const isTransient = TRANSIENT_FIRESTORE_CODES.has(errCode) || /network|fetch|offline|timeout|timed out/i.test(reason);
+                  const attempts = (queueActionFailuresRef.current.get(singleSale.id) || 0) + 1;
+                  queueActionFailuresRef.current.set(singleSale.id, attempts);
 
-                const receiptSnap = await transaction.get(
-                  doc(firestore, 'receipts', receiptId)
-                );
-                // Existing receipt => this sale already committed. Skipping it
-                // makes a replay a no-op instead of a second stock decrement.
-                if (!receiptSnap.exists()) liveActions.push(action);
-              }
-
-              const sold = new Map<string, number>();
-              const legacy = new Map<string, number>();
-              const cust = new Map<string, { totalSpent: number, loyaltyPoints?: number, lastPurchaseAt?: Timestamp }>();
-              let sales = 0;
-              let rev = 0;
-              let units = 0;
-
-              /*
-               * Preserve the date the sale actually belongs to.
-               *
-               * Two cases must beat the server clock, which is only correct for a
-               * sale recorded and synced in the same moment:
-               *   1. The admin backdated it (isBackdated).
-               *   2. It sat in the offline queue - a sale rung up on Monday and
-               *      synced on Wednesday is a Monday sale, not a Wednesday one.
-               * Case 2 also covers actions queued by an older build that predates
-               * the isBackdated flag, which would otherwise be stamped with the
-               * sync time and appear to "lose" the date the cashier chose.
-               */
-              const resolveSaleDate = (action: any) => {
-                const rawCreatedAt = action.payload.receiptData.createdAt;
-                const clientDate = rawCreatedAt ? safeToDate(rawCreatedAt) : null;
-                // safeToDate returns epoch 0 for anything unparseable - never trust that.
-                const hasClientDate = !!clientDate && clientDate.getTime() > 0;
-                const isOlderThanSync = hasClientDate && (Date.now() - clientDate!.getTime()) > 120_000;
-                return hasClientDate && (action.payload.receiptData.isBackdated || isOlderThanSync)
-                  ? Timestamp.fromDate(clientDate!)
-                  : serverTimestamp();
-              };
-
-              // Aggregate before writing: a transaction may not read after its
-              // first write, and the product reads below feed the journal balances.
-              liveActions.forEach(action => {
-                // Cascade product stock movements. Units are *summed*, because two
-                // sales of the same product in one chunk must both come off the shelf
-                // — a map of absolute figures collapsed them to the last one.
-                (action.payload.productUpdates || []).forEach((u: any) => {
-                  const unitsSold = Number(u.quantitySold);
-                  if (Number.isFinite(unitsSold) && unitsSold > 0) {
-                    sold.set(u.id, (sold.get(u.id) || 0) + unitsSold);
-                  } else {
-                    legacy.set(u.id, u.newStock);
-                  }
-                });
-
-                // Cumulate operational metrics (skip opening/manual debt adjustments so old book balances never distort daily sales)
-                if (!action.payload.receiptData?.isDebtAdjustment) {
-                  sales += 1;
-                  rev += (action.payload.receiptData.total || 0);
-                  units += (action.payload.receiptData.items?.reduce((a: number, item: any) => a + (item.quantity || 0), 0) || 0);
-                }
-
-                // Aggregate Customer Ledger Deltas
-                const cu = action.payload.customerUpdate;
-                if (cu && cu.id) {
-                  const existing = cust.get(cu.id) || { totalSpent: 0 };
-                  // The date is either a real Timestamp (a backdated sale, or one
-                  // that sat in the offline queue) or a serverTimestamp sentinel,
-                  // which cannot be read or compared client-side. Only the former
-                  // can be ordered here; the sentinel case is left undefined and
-                  // resolved at flush time. Taking the max matters because several
-                  // sales to the same customer consolidate into one write.
-                  const dateVal = resolveSaleDate(action);
-                  const saleAt = dateVal instanceof Timestamp ? dateVal : undefined;
-                  cust.set(cu.id, {
-                    totalSpent: existing.totalSpent + (cu.totalSpent || 0),
-                    loyaltyPoints: cu.loyaltyPoints !== undefined ? cu.loyaltyPoints : existing.loyaltyPoints,
-                    lastPurchaseAt:
-                      saleAt && (!existing.lastPurchaseAt || saleAt.toMillis() > existing.lastPurchaseAt.toMillis())
-                        ? saleAt
-                        : existing.lastPurchaseAt,
-                  });
-                }
-              });
-
-              /*
-               * Read every product this chunk sells so each journal row can carry
-               * the balance it produced.
-               *
-               * The stock write itself stays `increment(-units)` so concurrent
-               * tills compose instead of overwriting each other. This read is the
-               * shelf count this transaction starts from; `closingStock` is where
-               * it leaves that product. Sale rows used to carry no balance at all,
-               * which forced the stock-history screen to reconstruct one from
-               * dates - and a backdated sale made that reconstruction invent a
-               * "System Reconciliation" adjustment that never happened.
-               */
-              const balance = new Map<string, number>();
-              const liveProductData = new Map<string, Record<string, any>>();
-              for (const pId of new Set([...sold.keys(), ...legacy.keys()])) {
-                const productSnap = await transaction.get(doc(firestore, 'products', pId));
-                if (productSnap.exists()) {
-                  const pData = productSnap.data();
-                  balance.set(pId, Number(pData.stock) || 0);
-                  liveProductData.set(pId, pData);
-                }
-              }
-
-              liveActions.forEach(action => {
-                // Write Discrete Receipt Record
-                const rRef = doc(firestore, 'receipts', action.payload.receiptData.id);
-                const dateVal = resolveSaleDate(action);
-
-                /*
-                 * Safe as a plain set: the read phase above proved this document
-                 * does not exist, and the transaction's snapshot isolation means a
-                 * concurrent commit of the same receipt aborts and retries us.
-                 */
-                transaction.set(rRef, {
-                  ...action.payload.receiptData,
-                  businessId: businessId,
-                  createdAt: dateVal
-                });
-
-                // Log Stock Movements (Idempotent write keyed by receipt ID and product ID)
-                //
-                // Aggregated per product: a receipt can carry the same product on
-                // two lines (different units, or the same item scanned twice), and
-                // both lines share one journal document id. Writing per line let
-                // the second line overwrite the first, so the ledger recorded a
-                // smaller movement than the stock actually lost.
-                if (action.payload.receiptData?.stockDeducted === false) return;
-                const itemsByProduct = new Map<string, { name: string; quantity: number; movedUnits: number; priceOverridden: boolean; priceOverrideNote: string | null }>();
-                action.payload.receiptData.items?.forEach((item: any) => {
-                  if (!item.productId) return;
-                  const multiplier = Number(item.multiplier) || 1;
-                  const entry = itemsByProduct.get(item.productId) || {
-                    name: item.name || 'Unknown',
-                    quantity: 0,
-                    movedUnits: 0,
-                    priceOverridden: false,
-                    priceOverrideNote: null as string | null,
-                  };
-                  entry.name = item.name || entry.name;
-                  entry.quantity += Number(item.quantity) || 0;
-                  // `quantity` is what the cashier typed; a unit conversion (box →
-                  // pieces) moves `multiplier` times that off the shelf.
-                  entry.movedUnits += (Number(item.quantity) || 0) * multiplier;
-                  entry.priceOverridden = entry.priceOverridden || !!item.priceOverridden;
-                  entry.priceOverrideNote = item.priceOverrideNote || entry.priceOverrideNote;
-                  itemsByProduct.set(item.productId, entry);
-                });
-
-                itemsByProduct.forEach((entry, productId) => {
-                  const txDocId = `sale_${action.payload.receiptData.id}_${productId}`;
-                  const txRef = doc(firestore, 'inventory_transactions', txDocId);
-                  const previous = balance.get(productId);
-                  const row: any = {
-                    businessId,
-                    productId,
-                    productName: entry.name,
-                    type: 'out',
-                    quantity: entry.quantity,
-                    date: dateVal,
-                    // When the row was written. `date` alone cannot order the
-                    // ledger because backdating and offline sync both move it
-                    // into the past.
-                    recordedAt: serverTimestamp(),
-                    notes: action.payload.receiptData.receiptNumber ? `Sale (Receipt #${action.payload.receiptData.receiptNumber})` : 'Sale',
-                    referenceId: action.payload.receiptData.id,
-                    createdBy: action.payload.receiptData.cashierName || action.payload.receiptData.createdBy || '',
-                    createdById: action.payload.receiptData.createdBy || '',
-                    cashierName: action.payload.receiptData.cashierName || '',
-                    priceOverridden: entry.priceOverridden,
-                    priceOverrideNote: entry.priceOverrideNote
-                  };
-                  if (previous !== undefined && entry.movedUnits > 0) {
-                    row.previousStock = previous;
-                    row.closingStock = previous - entry.movedUnits;
-                    if (entry.movedUnits !== entry.quantity) row.unitsMoved = entry.movedUnits;
-                    balance.set(productId, previous - entry.movedUnits);
-                  }
-                  transaction.set(txRef, row);
-                });
-              });
-
-              // Flush the aggregation buffers through the same transaction, so the
-              // receipt, the stock decrement and the customer ledger all move
-              // together or not at all.
-              //
-              // Relative for anything that told us how many units moved, so a
-              // concurrent till's sale is added to rather than overwritten. The
-              // legacy map is only ever populated by actions queued before
-              // `quantitySold` existed, and a product cannot be in both.
-              const txBatchUpdates = new Map<string, { batches: ProductBatch[]; expiryDate: string | null }>();
-              sold.forEach((unitsSold, pId) => {
-                const liveProd = liveProductData.get(pId);
-                if (liveProd && hasActiveBatches(liveProd as any)) {
-                  const fefo = deductBatchesFEFO({
-                    product: liveProd as any,
-                    quantitySold: unitsSold,
-                    liveStockOverride: Number(liveProd.stock) || 0,
-                  });
-                  txBatchUpdates.set(pId, { batches: fefo.nextBatches, expiryDate: fefo.nextExpiryDate });
-                  transaction.update(doc(firestore, 'products', pId), {
-                    stock: increment(-unitsSold),
-                    batches: fefo.nextBatches,
-                    expiryDate: fefo.nextExpiryDate,
-                    updatedAt: serverTimestamp(),
-                  });
-                } else {
-                  transaction.update(doc(firestore, 'products', pId), { stock: increment(-unitsSold), updatedAt: serverTimestamp() });
-                }
-              });
-
-              legacy.forEach((stockVal, pId) => {
-                transaction.update(doc(firestore, 'products', pId), { stock: stockVal, updatedAt: serverTimestamp() });
-              });
-
-              cust.forEach((data, cId) => {
-                const updatesObj: any = { updatedAt: serverTimestamp() };
-                if (data.totalSpent > 0) updatesObj.totalSpent = increment(data.totalSpent);
-                if (data.loyaltyPoints !== undefined) updatesObj.loyaltyPoints = data.loyaltyPoints;
-                /**
-                 * `lastPurchaseDate` was declared on `Customer` and read in four places
-                 * but **never written to Firestore** — the only assignment was inside the
-                 * `allCustomers` optimistic memo, which lives in memory and evaporates on
-                 * reload. So Zen AI's `getAtRiskCustomers` filtered on a field that was
-                 * always undefined and returned zero rows every time, and any "days
-                 * since last purchase" feature was dead on arrival.
-                 *
-                 * Taken from the receipt's own date rather than the clock, so a backdated
-                 * or long-queued offline sale records when it actually happened.
-                 */
-                updatesObj.lastPurchaseDate = data.lastPurchaseAt ?? serverTimestamp();
-                transaction.update(doc(firestore, 'customers', cId), updatesObj);
-              });
-
-              return { processed: liveActions, sold, legacy, txBatchUpdates, cust, sales, rev, units };
-            });
-
-            processedChunk = result.processed;
-            combinedSold = result.sold;
-            legacyAbsoluteStocks = result.legacy;
-            batchSaleUpdates = result.txBatchUpdates;
-            consolidatedCust = result.cust;
-            aggregateSales = result.sales;
-            aggregateRev = result.rev;
-            aggregateUnits = result.units;
-
-            // Dispatch webhooks for updated products
-            const chunkProductIds = new Set<string>();
-            processedChunk.forEach(a => a.payload.productUpdates?.forEach((u: any) => chunkProductIds.add(u.id)));
-            if (chunkProductIds.size > 0) dispatchWebhooksForProducts(chunkProductIds);
-
-            // ----------------------------------------------------------------
-            // Secondary Non-Critical Operations (Stats & Notifications)
-            // We run these separately so a permission error for a vendor operator
-            // doesn't cause the entire sale batch to fail and get stuck in the queue.
-            // ----------------------------------------------------------------
-            try {
-              const secondaryBatch = writeBatch(firestore);
-              let hasSecondaryWrites = false;
-
-              if (aggregateSales > 0 || aggregateRev > 0 || aggregateUnits > 0) {
-                secondaryBatch.set(doc(firestore, 'businessInstances', businessId, 'stats', 'overall'), {
-                  totalSales: increment(aggregateSales),
-                  totalRevenue: increment(aggregateRev),
-                  totalUnitsSold: increment(aggregateUnits)
-                }, { merge: true });
-                hasSecondaryWrites = true;
-              }
-
-              // Automatic Draft Purchase Order Generation for low stock items
-              const productsBelowThreshold = new Map<string, { product: Product, orderQty: number }>();
-
-              processedChunk.forEach(action => {
-                (action.payload.productUpdates || []).forEach((u: any) => {
-                   const units = Number(u.quantitySold);
-                   const pId = u.id;
-                   const product = syncedProductsRef.current.find((p: Product) => p.id === pId); 
-                   if (product && typeof product.lowStockThreshold === 'number' && product.lowStockThreshold > 0 && typeof product.stock === 'number') {
-                       const currentStock = product.stock;
-                       const newStock = currentStock - units;
-                       if (newStock <= product.lowStockThreshold && currentStock > product.lowStockThreshold) {
-                           const suggestedQty = Math.max(1, (product.lowStockThreshold * 2) - newStock);
-                           productsBelowThreshold.set(product.id, { product, orderQty: suggestedQty });
-                       }
-                   }
-                });
-              });
-
-              if (productsBelowThreshold.size > 0) {
-                 const reorderItems = Array.from(productsBelowThreshold.values()).map(({ product, orderQty }) => {
-                    return {
-                        productId: product.id,
-                        name: product.name,
-                        sku: product.sku || 'N/A',
-                        currentStock: product.stock - (processedChunk.find(a => a.payload.productUpdates.find((u: any) => u.id === product.id))?.payload.productUpdates.find((u: any) => u.id === product.id)?.quantitySold || 0),
-                        reorderPoint: product.lowStockThreshold,
-                        costPrice: product.costPrice || product.price || 0,
-                        orderQty: orderQty
-                    };
-                 });
-                 const totalCost = reorderItems.reduce((sum, item) => sum + (item.costPrice * item.orderQty), 0);
-                 
-                 const poRef = doc(collection(firestore, 'businessInstances', businessId, 'purchaseOrders'));
-                 secondaryBatch.set(poRef, {
-                    supplierName: 'General Supplier',
-                    supplierPhone: '',
-                    supplierEmail: '',
-                    items: reorderItems,
-                    totalCost,
-                    status: 'draft',
-                    notes: 'Automatic draft PO for low stock items generated from POS sale.',
-                    createdBy: 'System (Auto)',
-                    createdAt: serverTimestamp()
-                 });
-                 hasSecondaryWrites = true;
-              }
-
-              // Low-stock alerting used to happen here, with `doc(collection(...))` —
-              // a fresh random id per sale, so the same product raised a brand-new
-              // notification every time anyone sold one of it, and only ever to
-              // whoever was at the till. It now lives in src/lib/notification-rules.ts
-              // behind a deterministic per-product-per-day id, evaluated against the
-              // stock the context already holds, so a repeat is an idempotent
-              // overwrite and the owner is covered too.
-
-              if (hasSecondaryWrites) await secondaryBatch.commit();
-            } catch (secondaryError) {
-              console.warn("POS Queue :: Non-critical stats/notification update failed (likely RBAC). Sale was safely recorded.", secondaryError);
-            }
-
-            // Mark chunk as successfully processed
-            chunk.forEach(c => successfullyCommitIds.push(c.id));
-
-            // 🚀 OPTIMIZATION FIX: Re-inject transaction records into the local edge cache
-            // since real-time Firestore listeners have been severed to eliminate cost overruns.
-            const finalizedReceipts = processedChunk.map(c => {
-              const rd = c.payload.receiptData;
-              return {
-                 ...rd,
-                 createdAt: safeToDate(rd.createdAt) || new Date() // Formally coerce timestamps into healthy JS Dates
-              };
-            });
-
-            // 1. Instant UI population for the Receipts Page
-            setSyncedReceipts(prev => {
-              const deduped = [...prev];
-              finalizedReceipts.forEach(r => {
-                const exists = deduped.some(d => d.id === r.id);
-                if (!exists) deduped.unshift(r); // Adds new records to top
-              });
-              return deduped;
-            });
-
-            // 2. Fast-track locally synchronized stock reductions to avoid edge-desync
-            //
-            // Relative here too, and for a second reason beyond matching the write:
-            // Relative here too, and for a second reason beyond matching the write:
-            // several sales of one product in a chunk are summed, where a map of
-            // absolute figures kept only the last and under-counted the units that
-            // actually left the shelf.
-            if (combinedSold.size > 0 || legacyAbsoluteStocks.size > 0) {
-              setSyncedProducts(prev => {
-                 const fresh = [...prev];
-                 combinedSold.forEach((units, productId) => {
-                   const idx = fresh.findIndex(p => p.id === productId);
-                   if (idx !== -1) {
-                     const batchPatch = batchSaleUpdates.get(productId);
-                     fresh[idx] = {
-                       ...fresh[idx],
-                       stock: (Number(fresh[idx].stock) || 0) - units,
-                       ...(batchPatch ? { batches: batchPatch.batches, expiryDate: batchPatch.expiryDate } : {}),
-                     };
-                   }
-                 });
-                 legacyAbsoluteStocks.forEach((stockVal, productId) => {
-                   const idx = fresh.findIndex(p => p.id === productId);
-                   if (idx !== -1) fresh[idx] = { ...fresh[idx], stock: stockVal };
-                 });
-                 return fresh;
-              });
-              if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__ && batchSaleUpdates.size > 0) {
-                batchSaleUpdates.forEach((batchPatch, productId) => {
-                  const current = syncedProductsRef.current.find(p => p.id === productId);
-                  const soldQty = combinedSold.get(productId) || 0;
-                  if (current) {
-                    syncProductToOffline(businessId, {
-                      ...current,
-                      stock: (Number(current.stock) || 0) - soldQty,
-                      batches: batchPatch.batches,
-                      expiryDate: batchPatch.expiryDate,
+                  if (isPermanent) {
+                    await quarantineAction(singleSale, reason, errCode, false);
+                    toast({
+                      title: 'Sale Requires Attention',
+                      description: `A queued sale was rejected by the server (${errCode}). Open the Sync Queue to inspect or retry it.`,
+                      variant: 'destructive',
                     });
+                    continue;
                   }
+                  if (!isTransient && attempts >= 2) {
+                    await quarantineAction(singleSale, reason, errCode, false);
+                    continue;
+                  }
+                  if (attempts >= 4 && runSynced > 0) {
+                    await quarantineAction(singleSale, reason, errCode, false);
+                    continue;
+                  }
+                  haltedByTransientError = true;
+                  shouldAbortRun = true;
+                  break;
+                }
+                await yieldToMainThread(24);
+              }
+              if (shouldAbortRun) break;
+            } else {
+              const singleSale = chunk[0];
+              console.error(`❌ POS Queue Engine :: Single sale failed [${singleSale.id}]:`, chunkErr);
+              const errCode = String(chunkErr?.code || '');
+              const reason = describeQueueError(chunkErr);
+              lastErrorMessage = reason;
+              const isPermanent = PERMANENT_FIRESTORE_CODES.has(errCode);
+              const isTransient = TRANSIENT_FIRESTORE_CODES.has(errCode) || /network|fetch|offline|timeout|timed out/i.test(reason);
+              const attempts = (queueActionFailuresRef.current.get(singleSale.id) || 0) + 1;
+              queueActionFailuresRef.current.set(singleSale.id, attempts);
+
+              if (isPermanent) {
+                await quarantineAction(singleSale, reason, errCode, false);
+                toast({
+                  title: 'Sale Requires Attention',
+                  description: `A queued sale was rejected by the server (${errCode}). Open the Sync Queue to inspect or retry it.`,
+                  variant: 'destructive',
                 });
+                continue;
+              }
+              if (!isTransient && attempts >= 2) {
+                await quarantineAction(singleSale, reason, errCode, false);
+                continue;
+              }
+              if (attempts >= 4 && runSynced > 0) {
+                await quarantineAction(singleSale, reason, errCode, false);
+                continue;
+              }
+              haltedByTransientError = true;
+              break;
+            }
+          }
+          await yieldToMainThread(24);
+          continue;
+        }
+
+        // ----------------------------------------------------------------
+        // MODE A2: Batched Audit Logs (up to 25 per commit, duplicate-safe)
+        // ----------------------------------------------------------------
+        if (chunk[0].type === 'add-audit-log') {
+          try {
+            const auditBatch = writeBatch(firestore);
+            for (const act of chunk) {
+              const logDocId = act.id ? `audit_${act.id}` : undefined;
+              const docRef = logDocId
+                ? doc(firestore, 'businessInstances', businessId, 'auditLogs', logDocId)
+                : doc(collection(firestore, 'businessInstances', businessId, 'auditLogs'));
+              auditBatch.set(docRef, { ...act.payload, createdAt: serverTimestamp() });
+            }
+            await withTimeout(auditBatch.commit(), QUEUE_REQUEST_TIMEOUT_MS, `audit batch (${chunk.length})`);
+            await commitChunkSuccess(chunk.map(a => a.id));
+          } catch (auditBatchErr: any) {
+            // Audit logs have `allow update: if false`, so retrying an already-written deterministic
+            // `audit_${id}` throws `permission-denied`. Fall back 1-by-1 and discard benign duplicates.
+            let shouldAbortRun = false;
+            for (const act of chunk) {
+              try {
+                const logDocId = act.id ? `audit_${act.id}` : undefined;
+                const docRef = logDocId
+                  ? doc(firestore, 'businessInstances', businessId, 'auditLogs', logDocId)
+                  : doc(collection(firestore, 'businessInstances', businessId, 'auditLogs'));
+                await withTimeout(
+                  setDoc(docRef, { ...act.payload, createdAt: serverTimestamp() }),
+                  QUEUE_REQUEST_TIMEOUT_MS,
+                  'add-audit-log',
+                );
+                await commitChunkSuccess([act.id]);
+              } catch (singleAuditErr: any) {
+                const errCode = String(singleAuditErr?.code || '');
+                if (PERMANENT_FIRESTORE_CODES.has(errCode)) {
+                  // Benign duplicate replay on immutable auditLogs collection — clear cleanly.
+                  await commitChunkSuccess([act.id]);
+                  continue;
+                }
+                lastErrorMessage = describeQueueError(singleAuditErr);
+                haltedByTransientError = true;
+                shouldAbortRun = true;
+                break;
               }
             }
-
-            // 3. Cascade customer total-spend velocity changes directly to local state
-            if (consolidatedCust.size > 0) {
-              setSyncedCustomers(prev => {
-                 const fresh = [...prev];
-                 consolidatedCust.forEach((cData, cId) => {
-                   const idx = fresh.findIndex(c => c.id === cId);
-                   if (idx !== -1) {
-                     fresh[idx] = {
-                       ...fresh[idx],
-                       totalSpent: (Number(fresh[idx].totalSpent) || 0) + cData.totalSpent,
-                       loyaltyPoints: cData.loyaltyPoints !== undefined ? cData.loyaltyPoints : fresh[idx].loyaltyPoints
-                     };
-                   }
-                 });
-                 return fresh;
-              });
-            }
-
-          } catch (execError: any) {
-            console.error("❌ POS Queue Engine :: Batch write execution failed.", execError);
-            
-            // Detect non-retryable permanent errors (e.g. Permission Denied, Resource Exhausted, Failed Precondition)
-            const errCode = execError?.code || '';
-            const isPermanentError = ['permission-denied', 'not-found', 'already-exists', 'invalid-argument', 'failed-precondition'].includes(errCode);
-
-            if (isPermanentError) {
-              console.warn("⚠️ Permanent Firestore rejection on aggregate batch. Discarding chunk to unblock queue.");
-              chunk.forEach(action => successfullyCommitIds.push(action.id)); // Discard to unblock queue
-
-              /*
-               * A discarded sale chunk is money the shop rang up and Firestore
-               * never took. Nothing recorded that before this, so the same
-               * silence that hid refused product writes hid lost sales too.
-               */
-              reportAnomaly(
-                'queued_write_rejected_complete-sale',
-                `Firestore refused a batch of ${chunk.length} queued sale(s) with code "${execError?.code || 'unknown'}": ${execError?.message || 'no message'}. The batch was discarded, so those sales are lost.`,
-                {
-                  userId: effectiveProfile?.id || user?.uid,
-                  businessId,
-                  details: {
-                    actionType: 'complete-sale',
-                    errorCode: execError?.code || 'unknown',
-                    role: effectiveProfile?.role ?? null,
-                    saleCount: chunk.length,
-                    receiptIds: chunk.map((c: any) => c.payload?.receiptData?.id ?? null),
-                  },
-                }
-              );
-
-              toast({
-                title: "Sync Rejection",
-                description: `The server rejected a batch of actions: ${execError.message || 'Permission Denied'}.`,
-                variant: "destructive"
-              });
-              continue; // Skip breaking, continue processing remainder
-            }
-            
-            break; // Stop further processing on this tick for temporary network/server blips to preserve safe retry
+            if (shouldAbortRun) break;
           }
+          await yieldToMainThread(24);
+          continue;
         }
         
         // ----------------------------------------------------------------
         // MODE B: Single Secure Command (Inherits 100% of original logic)
         // ----------------------------------------------------------------
-        else if (chunk.length === 1) {
-          const action = chunk[0];
+        const action = chunk[0];
+        const rawBatch = writeBatch(firestore);
+        let hasBatchWrites = false;
+        const batch = {
+          set: (...args: any[]) => {
+            hasBatchWrites = true;
+            return (rawBatch.set as any)(...args);
+          },
+          update: (...args: any[]) => {
+            hasBatchWrites = true;
+            return (rawBatch.update as any)(...args);
+          },
+          delete: (...args: any[]) => {
+            hasBatchWrites = true;
+            return (rawBatch.delete as any)(...args);
+          },
+          commit: () =>
+            hasBatchWrites
+              ? withTimeout(rawBatch.commit(), QUEUE_REQUEST_TIMEOUT_MS, `batch.commit (${action.type})`)
+              : Promise.resolve(),
+        };
+        {
           try {
             /*
              * Nothing local happens until the server has agreed.
@@ -3480,7 +3714,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                   let finalAppliedValues: Record<string, any> = { ...values };
                   let appliedStock: number | undefined = undefined;
 
-                  await runTransaction(firestore, async (transaction) => {
+                  await runTimedTransaction(async (transaction) => {
                     const productRef = doc(firestore, 'products', targetId);
                     const invTransRef = doc(firestore, 'inventory_transactions', `inv_auto_${action.id}`);
 
@@ -3583,7 +3817,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 const batchId = action.payload.batchId || `batch_${action.id}`;
                 let appliedBatchPatch: { batches: ProductBatch[]; expiryDate: string | null } | null = null;
 
-                await runTransaction(firestore, async (transaction) => {
+                await runTimedTransaction(async (transaction) => {
                   const journalRef = doc(firestore, 'inventory_transactions', `adjust_${action.id}`);
                   /*
                    * The journal row is written in this same transaction, so it
@@ -3814,7 +4048,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                     restock.set(item.productId, entry);
                   });
 
-                  await runTransaction(firestore, async (transaction) => {
+                  await runTimedTransaction(async (transaction) => {
                     const receiptRef = doc(firestore, 'receipts', action.payload.receiptId);
                     /*
                      * The receipt's existence is the void's anchor. Reading it in
@@ -3893,7 +4127,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 let syncedReceiptDoc: Receipt | null = null;
                 let appliedRestocks: Array<{ productId: string; baseUnits: number; batches?: ProductBatch[]; expiryDate?: string | null }> = [];
 
-                await runTransaction(firestore, async (transaction) => {
+                await runTimedTransaction(async (transaction) => {
                   const receiptRef = doc(firestore, 'receipts', receiptId);
                   const receiptSnap = await transaction.get(receiptRef);
                   if (!receiptSnap.exists()) return;
@@ -4144,7 +4378,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
                 let syncedReceiptDoc: Receipt | null = null;
 
-                await runTransaction(firestore, async (transaction) => {
+                await runTimedTransaction(async (transaction) => {
                   const receiptRef = doc(firestore, 'receipts', receiptId);
                   const receiptSnap = await transaction.get(receiptRef);
                   if (!receiptSnap.exists()) return;
@@ -4321,8 +4555,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
             }
 
             await batch.commit();
-            successfullyCommitIds.push(action.id);
             await applyLocal?.();
+            await commitChunkSuccess([action.id]);
 
             // Webhook dispatches
             if (action.type === 'update-product') dispatchWebhooksForProducts(new Set([action.payload.productId]));
@@ -4342,23 +4576,23 @@ export function POSProvider({ children }: { children: ReactNode }) {
           } catch (singularErr: any) {
             console.error(`❌ Standalone sync step failed [${action.type}]:`, singularErr);
 
-            // Detect non-retryable permanent errors (e.g. Permission Denied, Not Found, Failed Precondition)
-            const errCode = singularErr?.code || '';
-            const isPermanentError = ['permission-denied', 'not-found', 'already-exists', 'invalid-argument', 'failed-precondition'].includes(errCode);
+            const errCode = String(singularErr?.code || '');
+            const reason = describeQueueError(singularErr);
+            lastErrorMessage = reason;
+            const isPermanentError = PERMANENT_FIRESTORE_CODES.has(errCode);
+            const isTransientError = TRANSIENT_FIRESTORE_CODES.has(errCode) || /network|fetch|offline|timeout|timed out/i.test(reason);
+            const attempts = (queueActionFailuresRef.current.get(action.id) || 0) + 1;
+            queueActionFailuresRef.current.set(action.id, attempts);
 
             if (isPermanentError) {
+              // Benign duplicate replay on immutable auditLogs collection
+              if (action.type === 'add-audit-log') {
+                await commitChunkSuccess([action.id]);
+                continue;
+              }
               console.warn(`⚠️ Permanent Firestore rejection for ${action.type} [ID: ${action.id}]. Discarding to unblock queue.`);
-              successfullyCommitIds.push(action.id); // Remove from state queue to unblock remaining actions
+              await commitChunkSuccess([action.id]);
 
-              /*
-               * Tell the platform owner. A refused write used to leave nothing
-               * behind but a toast the user dismissed, which is why this has
-               * been reported three times and diagnosed none: `error_logs` is
-               * the channel that reaches the owner, and an anomaly is exactly
-               * this — a condition, not an exception. Keyed by action type so a
-               * refused delete and a refused create are separately visible;
-               * throttled per code per device per day by `reportAnomaly`.
-               */
               reportAnomaly(
                 `queued_write_rejected_${action.type}`,
                 `Firestore refused a queued ${action.type} with code "${errCode || 'unknown'}": ${singularErr?.message || 'no message'}. The action was discarded, so this write is lost.`,
@@ -4380,53 +4614,129 @@ export function POSProvider({ children }: { children: ReactNode }) {
                 description: `${rejectionBody(action.type)} (${errCode || 'rejected by server'})`,
                 variant: "destructive"
               });
-              continue; // Resume execution of the remaining queue
+              continue;
             }
 
-            break; // Preserve synchronous safety for temporary network errors
+            // Head-of-line poison guard: non-network/payload crashes (2 attempts) or single-item
+            // deadlocks when other items already succeeded (4 attempts) get quarantined so the rest
+            // of the queue keeps flowing instead of stalling forever.
+            if ((!isTransientError && attempts >= 2) || (attempts >= 4 && runSynced > 0)) {
+              await quarantineAction(action, reason, errCode, false);
+              continue;
+            }
+
+            haltedByTransientError = true;
+            break;
+          }
+          await yieldToMainThread(24);
+        }
+      }
+
+      // Reset any remaining in-flight markers in the ref back to 'pending' (without
+      // touching React state when nothing committed — avoids pointless re-renders & AES writes!)
+      queuedActionsRef.current = queuedActionsRef.current.map(a =>
+        a.status === 'processing' ? { ...a, status: 'pending' as const } : a
+      );
+
+      if (haltedByTransientError) {
+        if (runSynced === 0) {
+          queueStallPassesRef.current += 1;
+          if (queueStallPassesRef.current === 3) {
+            reportAnomaly(
+              'queue_sync_stalled',
+              `Sync queue stalled for 3 consecutive passes (${pending.length} pending, 0 uploaded). Last error: ${lastErrorMessage || 'unknown'}`,
+              {
+                userId: effectiveProfile?.id || user?.uid,
+                businessId,
+                details: {
+                  pendingCount: pending.length,
+                  headActionType: pending[0]?.type ?? null,
+                  lastError: lastErrorMessage,
+                  platform: isNativeApp() ? 'native' : 'web',
+                },
+              }
+            );
           }
         }
+        const backoffIdx = Math.min(queueBackoffAttemptRef.current, QUEUE_BACKOFF_SCHEDULE_MS.length - 1);
+        const delayMs = QUEUE_BACKOFF_SCHEDULE_MS[backoffIdx];
+        queueBackoffAttemptRef.current = Math.min(queueBackoffAttemptRef.current + 1, QUEUE_BACKOFF_SCHEDULE_MS.length - 1);
+        const nextRetryAt = Date.now() + delayMs;
+        setQueueSyncProgress({
+          total: runTotal,
+          synced: runSynced,
+          lastError: lastErrorMessage || 'Waiting for a stable connection…',
+          nextRetryAt,
+        });
+        queueRetryTimerRef.current = setTimeout(() => {
+          queueRetryTimerRef.current = null;
+          processQueueRef.current?.();
+        }, delayMs);
+      } else {
+        setQueueSyncProgress({ total: 0, synced: 0, lastError: null, nextRetryAt: null });
       }
-
-      // State Resolution Phase
-      const successes = new Set(successfullyCommitIds);
-      // Synchronously filter queuedActionsRef.current so subsequent ticks see the committed items removed
-      queuedActionsRef.current = queuedActionsRef.current.filter(a => !successes.has(a.id));
-
-      // Keep `users/{uid}.lastSeen` fresh whenever a real user successfully syncs
-      // queued actions (sales, product edits, stock adjustments), so offline or
-      // flaky-network activity still registers in admin Recent Activity.
-      if (successfullyCommitIds.length > 0 && user?.uid && !isImpersonating) {
-        const nowTs = Date.now();
-        if (nowTs - lastPresenceTouchRef.current > 60_000) {
-          lastPresenceTouchRef.current = nowTs;
-          updateDoc(doc(firestore, 'users', user.uid), {
-            lastSeen: serverTimestamp(),
-          }).catch(() => {});
-        }
-      }
-
-      setQueuedActions(prev => {
-        const failCount = pending.length - successfullyCommitIds.length;
-
-        if (failCount > 0) {
-           // We simply notify internal log and naturally leave unresolved items in React state queue to auto-trigger retry 
-           console.warn(`Queue resolved with ${failCount} items remaining due to retry conditions.`);
-        }
-
-        if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
-          successfullyCommitIds.forEach(id => removeActionFromOfflineQueue(id));
-        }
-
-        // Retain non-committed items for safe transparent retries
-        return prev.filter(a => !successes.has(a.id));
-      });
 
     } finally {
       isProcessingQueueRef.current = false;
       setIsQueueProcessing(false);
     }
-  }, [isQueueProcessing, queuedActions, firestore, businessId, currentUserProfile, offlineProfile, products, syncedProducts, toast, isRealOnline, user, isImpersonating]);
+  }, [firestore, businessId, currentUserProfile, offlineProfile, initialBusiness, offlineBusiness, toast, isRealOnline, user, isImpersonating]);
+
+  useEffect(() => {
+    processQueueRef.current = processQueue;
+  }, [processQueue]);
+
+  const removeFromQueue = useCallback((id: string) => {
+    queueActionFailuresRef.current.delete(id);
+    queuedActionsRef.current = queuedActionsRef.current.filter(a => a.id !== id);
+    setQueuedActions(prev => prev.filter(a => a.id !== id));
+    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+      removeActionFromOfflineQueue(id).catch(() => {});
+    }
+  }, []);
+
+  const clearFailedActions = useCallback(() => {
+    const failedIds = queuedActionsRef.current
+      .filter(a => a.status === 'failed' && actionBelongsToBusiness(a, businessId))
+      .map(a => a.id);
+    if (failedIds.length === 0) return;
+    const failedSet = new Set(failedIds);
+    failedIds.forEach(id => queueActionFailuresRef.current.delete(id));
+    queuedActionsRef.current = queuedActionsRef.current.filter(a => !failedSet.has(a.id));
+    setQueuedActions(prev => prev.filter(a => !failedSet.has(a.id)));
+    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+      removeActionsFromOfflineQueue(failedIds).catch(() => {});
+    }
+  }, [businessId]);
+
+  const retryFailedActions = useCallback(() => {
+    const failedIds = queuedActionsRef.current
+      .filter(a => a.status === 'failed' && actionBelongsToBusiness(a, businessId))
+      .map(a => a.id);
+    if (failedIds.length === 0) {
+      processQueue({ manual: true });
+      return;
+    }
+    const failedSet = new Set(failedIds);
+    failedIds.forEach(id => queueActionFailuresRef.current.delete(id));
+    queuedActionsRef.current = queuedActionsRef.current.map(a =>
+      failedSet.has(a.id) ? { ...a, status: 'pending' as const, errorMessage: undefined } : a
+    );
+    setQueuedActions(prev =>
+      prev.map(a =>
+        failedSet.has(a.id) ? { ...a, status: 'pending' as const, errorMessage: undefined } : a
+      )
+    );
+    if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+      failedIds.forEach(id => updateOfflineQueueActionStatus(id, 'pending').catch(() => {}));
+    }
+    setTimeout(() => processQueueRef.current?.({ manual: true }), 50);
+  }, [businessId, processQueue]);
+
+  const updateQueuedAction = useCallback((id: string, updates: Partial<QueuedAction>) => {
+    queuedActionsRef.current = queuedActionsRef.current.map(a => (a.id === id ? { ...a, ...updates } : a));
+    setQueuedActions(prev => prev.map(a => (a.id === id ? { ...a, ...updates } : a)));
+  }, []);
 
 
   const addToQueue = useCallback((action: any, description: string) => {
@@ -4548,9 +4858,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
     }
     
-    // Proactive Sync: If online, trigger processQueue in the next tick
-    if (isRealOnline) {
-        setTimeout(() => processQueue(), 100);
+    // Proactive Sync: If online and not currently waiting on backoff, trigger processQueue in the next tick
+    if (isRealOnline && !queueRetryTimerRef.current) {
+        setTimeout(() => processQueueRef.current?.(), 100);
     }
     
     return id;
@@ -5334,8 +5644,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
       getOfflineQueue(targetBusinessId).then(queue => {
         if (!isStillCurrent()) return;
         if (queue.length > 0) {
-          setQueuedActions(prev => [...prev, ...queue.filter(a => !prev.find(p => p.id === a.id))]);
-          if (isRealOnline) processQueue();
+          const existingIds = new Set(queuedActionsRef.current.map(p => p.id));
+          const additions = queue.filter(a => !existingIds.has(a.id));
+          if (additions.length > 0) {
+            queuedActionsRef.current = [...queuedActionsRef.current, ...additions];
+            setQueuedActions(prev => {
+              const seen = new Set(prev.map(p => p.id));
+              return [...prev, ...queue.filter(a => !seen.has(a.id))];
+            });
+          }
+          if (isRealOnlineRef.current) processQueueRef.current?.();
         }
       });
 
@@ -5570,70 +5888,95 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [user, isUserLoading, effectiveUserId, lastUserId, resetPOS, nuclearReset]);
 
   useEffect(() => {
-    const handleOnline = () => processQueue();
+    const handleOnline = () => processQueueRef.current?.({ manual: true });
     window.addEventListener('online', handleOnline);
-    
-    // Auto-trigger processQueue when actions are added if online
-    if (isRealOnline && queuedActions.some(a => a.status === 'pending') && !isQueueProcessing) {
+
+    // Auto-trigger processQueue when online & pending items exist, RESPECTING any active
+    // exponential backoff timer so transient failures never enter a 0ms CPU spin-loop!
+    const hasPendingForTenant = queuedActions.some(
+      a => a.status === 'pending' && actionBelongsToBusiness(a, businessId)
+    );
+    if (isRealOnline && hasPendingForTenant && !isProcessingQueueRef.current && !queueRetryTimerRef.current) {
       processQueue();
     }
 
     return () => window.removeEventListener('online', handleOnline);
-  }, [processQueue, queuedActions, isQueueProcessing, isRealOnline]);
-  
-  // SQLite Continuity Sync
-  //
-  // These are the *unfiltered* memos on purpose. The branch-filtered `products` /
-  // `customers` / `receipts` are what the UI renders, but persisting those means a
-  // multi-branch business only ever caches whichever branch happened to be active,
-  // and relaunching offline on another branch shows nothing.
+  }, [processQueue, queuedActions, isRealOnline, businessId]);
+
+  // Clean up any scheduled queue retry timer on unmount or business switch
   useEffect(() => {
-    if (!isNativeApp() || !businessId) return;
-    /*
-     * The reset below is asynchronous, and this effect runs in the same commit
-     * that changes `businessId`. Without this guard it re-persisted the previous
-     * tenant's in-memory rows under the new business id - the write landed after
-     * the wipe, so impersonated data survived on disk. Observed directly in the
-     * desktop database, where 224 customers and 225 receipts were filed under the
-     * admin's business but carried the impersonated tenant's id in their payload.
-     */
-    if (isResettingRef.current) return;
+    return () => {
+      if (queueRetryTimerRef.current) {
+        clearTimeout(queueRetryTimerRef.current);
+        queueRetryTimerRef.current = null;
+      }
+    };
+  }, [businessId]);
 
-    const owns = <T extends { businessId?: string }>(rows: T[]): T[] =>
-      rows.filter((row: any) => row?.businessId === businessId);
+  // SQLite Continuity Sync — split per collection and debounced so a single queue tick
+  // or sale NEVER triggers a synchronous 5-table full-database rewrite across Tauri IPC.
+  // Pending offline mutations are already durably persisted in `sync_queue` on `addToQueue`,
+  // so these mirror the base synced collections cleanly without thrashing SQLite.
+  useEffect(() => {
+    if (!isNativeApp() || !businessId || !isCacheHydrated || isResettingRef.current) return;
+    const rows = syncedProducts.filter((row: any) => row?.businessId === businessId);
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => {
+      if (!isResettingRef.current) syncProductsToOffline(businessId, rows);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [businessId, isCacheHydrated, syncedProducts]);
 
-    if (allProducts) {
-      const rows = owns(allProducts);
-      if (rows.length > 0) syncProductsToOffline(businessId, rows);
-    }
-    if (allCustomers) {
-      const rows = owns(allCustomers);
-      if (rows.length > 0) syncCustomersToOffline(businessId, rows);
-    }
-    if (allReceipts) {
-      const rows = owns(allReceipts);
-      if (rows.length > 0) syncReceiptsToOffline(businessId, rows);
-    }
-    if (users) {
-      const rows = owns(users);
-      if (rows.length > 0) syncUsersToOffline(businessId, rows);
-    }
-    if (auditLogs) {
-      const rows = owns(auditLogs);
-      if (rows.length > 0) syncAuditLogsToOffline(businessId, rows);
-    }
-    if (business && (business as any).id === businessId) syncBusinessToOffline(business);
+  useEffect(() => {
+    if (!isNativeApp() || !businessId || !isCacheHydrated || isResettingRef.current) return;
+    const rows = syncedCustomers.filter((row: any) => row?.businessId === businessId);
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => {
+      if (!isResettingRef.current) syncCustomersToOffline(businessId, rows);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [businessId, isCacheHydrated, syncedCustomers]);
 
-    /*
-     * Persist the *base* stats, never the memo that overlays pending sales.
-     * Writing the overlay meant an offline relaunch re-added the same queued sale
-     * on top of totals that already included it.
-     */
+  useEffect(() => {
+    if (!isNativeApp() || !businessId || !isCacheHydrated || isResettingRef.current) return;
+    const rows = syncedReceipts.filter((row: any) => row?.businessId === businessId);
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => {
+      if (!isResettingRef.current) syncReceiptsToOffline(businessId, rows);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [businessId, isCacheHydrated, syncedReceipts]);
+
+  useEffect(() => {
+    if (!isNativeApp() || !businessId || !isCacheHydrated || isResettingRef.current) return;
+    const rows = users.filter((row: any) => row?.businessId === businessId);
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => {
+      if (!isResettingRef.current) syncUsersToOffline(businessId, rows);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [businessId, isCacheHydrated, users]);
+
+  useEffect(() => {
+    if (!isNativeApp() || !businessId || !isCacheHydrated || isResettingRef.current) return;
+    const rows = auditLogs.filter((row: any) => row?.businessId === businessId);
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => {
+      if (!isResettingRef.current) syncAuditLogsToOffline(businessId, rows);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [businessId, isCacheHydrated, auditLogs]);
+
+  useEffect(() => {
+    if (!isNativeApp() || !businessId || isResettingRef.current) return;
+    if (business && (business as any).id === businessId) {
+      syncBusinessToOffline(business);
+    }
     const baseStats = initialStats || offlineStats;
     if (baseStats && (baseStats as any).id === businessId) {
       syncStatsToOffline(businessId, baseStats);
     }
-  }, [businessId, allProducts, allCustomers, allReceipts, users, auditLogs, business, initialStats, offlineStats]);
+  }, [businessId, business, initialStats, offlineStats]);
 
   /*
    * The sync-status check below must know how many products are actually in hand
@@ -6679,7 +7022,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled,
     currencySymbol, currencyCode, triggerRefresh,
     isConfettiActive, triggerConfetti, setIsConfettiActive,
-    queuedActions: isMounted ? queuedActions : [], isQueueProcessing, addToQueue, processQueue, clearFailedActions: () => {}, updateQueuedAction: () => {}, addProductWithImage, removeFromQueue: () => {},
+    queuedActions: isMounted ? queuedActions : [], isQueueProcessing, addToQueue, processQueue, clearFailedActions, retryFailedActions, queueSyncProgress, updateQueuedAction, addProductWithImage, removeFromQueue,
     mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, optimisticProducts: [],
     isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync,
 
@@ -6702,7 +7045,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     stats: isMounted ? stats : null, 
     isSubscriptionActive: isMounted ? resolveSubscriptionActive(business) : true,
     isReadOnly: isMounted ? isCoreFeatureBlocked(business) : false
-  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, offlineProfileSettled, isCacheHydrated, isUserLoading, user, firestore, isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, voidReceipt, refundReceipt, recordReceiptPayment, users, auditLogs, isRealOnline, isDesktopApp, fetchFullCustomers]);
+  }), [business, products, receipts, customers, onlineOrders, allProducts, allReceipts, allCustomers, currentUserProfile, profile, offlineProfile, offlineProfileSettled, isCacheHydrated, isUserLoading, user, firestore, isWholesaleEnabled, canUseWholesalePricing, isPartialPaymentsEnabled, isConfettiActive, triggerRefresh, triggerConfetti, queuedActions, isQueueProcessing, addToQueue, processQueue, clearFailedActions, retryFailedActions, queueSyncProgress, updateQueuedAction, removeFromQueue, mutateBusiness, isSyncing, isFullSyncingCustomers, isFullSyncingProducts, isFullSyncingReceipts, isProductCatalogPending, productSyncError, isCatalogUnverified, retryProductSync, impersonatedUserId, isImpersonating, stats, currencySymbol, currencyCode, impersonateUser, stopImpersonation, searchCustomers, searchProducts, fetchReceiptsInRange, fetchDetailedAnalytics, fetchMonthlyAnalytics, isProfileReady, isLoadingBusiness, isLoadingProducts, isLoadingCustomers, isMounted, voidReceipt, refundReceipt, recordReceiptPayment, users, auditLogs, isRealOnline, isDesktopApp, fetchFullCustomers]);
 
   const value: POSContextType = useMemo(() => ({
     ...catalogValue,

@@ -127,15 +127,29 @@ export async function run(context: LabContext) {
   assert.equal(postRepairA.rows.some((r: any) => r.id === 'misfiled-b-sku'), false, 'Misfiled row must no longer appear under Tenant A');
   assert.equal(postRepairB.rows.some((r: any) => r.id === 'misfiled-b-sku'), true, 'Misfiled row must be preserved and re-filed under its true owner Tenant B');
 
-  // 6. Crash / reopen durability + clean partial drain
+  // 6. Crash / reopen durability + batch partial drain + status quarantine + stale 'processing' recovery
+  store.db
+    .prepare('INSERT OR REPLACE INTO sync_queue (id, action_type, payload, description, timestamp, status, business_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('crashed-in-flight-sale', 'complete-sale', JSON.stringify({ receiptData: { id: 'rec-crash', businessId: tenantA, total: 1500 } }), 'Interrupted upload', baseTs + 999_000, 'processing', tenantA);
   store.close();
   const reopened = await context.openStore('poison-queue');
   const reopenedA = await reopened.api.getOfflineQueue(tenantA);
-  assert.equal(reopenedA.length, 61, 'All 61 Tenant A pending actions must survive restart intact');
-  for (const action of reopenedA.slice(0, 20)) {
-    await reopened.api.removeActionFromOfflineQueue(action.id);
-  }
-  assert.equal((await reopened.api.getOfflineQueue(tenantA)).length, 41, 'Draining 20 actions must leave exactly 41 pending');
+  assert.equal(reopenedA.length, 62, 'All 61 Tenant A pending actions + 1 recovered processing action must survive restart intact');
+  const recoveredCrashRow = reopenedA.find((a: any) => a.id === 'crashed-in-flight-sale');
+  assert.equal(recoveredCrashRow?.status, 'pending', 'Stale processing row from a crash must normalize back to pending on boot');
+
+  // Batch delete 20 committed rows in minimal SQLite round-trips
+  await reopened.api.removeActionsFromOfflineQueue(reopenedA.slice(0, 20).map((a: any) => a.id));
+  assert.equal((await reopened.api.getOfflineQueue(tenantA)).length, 42, 'Batch draining 20 actions must leave exactly 42');
   assert.equal((await reopened.api.getOfflineQueue(tenantB)).length, 41, 'Draining Tenant A must never disturb Tenant B queue');
+
+  // Persist quarantined 'failed' status so poison items never block remaining pending items across restarts
+  const poisonTargetId = reopenedA[20].id;
+  await reopened.api.updateOfflineQueueActionStatus(poisonTargetId, 'failed');
+  const afterFail = await reopened.api.getOfflineQueue(tenantA);
+  assert.equal(afterFail.find((a: any) => a.id === poisonTargetId)?.status, 'failed', 'Quarantined action status must persist in SQLite');
+  await reopened.api.updateOfflineQueueActionStatus(poisonTargetId, 'pending');
+  const afterRetryReset = await reopened.api.getOfflineQueue(tenantA);
+  assert.equal(afterRetryReset.find((a: any) => a.id === poisonTargetId)?.status, 'pending', 'Retry reset must restore status to pending');
 }
 
